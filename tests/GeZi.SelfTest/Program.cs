@@ -697,6 +697,36 @@ namespace GeZi.SelfTest
             Check("diag.classify_summary",
                 a.SummaryText.IndexOf("自动归因", StringComparison.Ordinal) >= 0
                 && a.DetailText.IndexOf("分类得分", StringComparison.Ordinal) >= 0);
+
+            var c139 = DiagnosisClassifier.Analyze("10:00:00  移动云盘错误码 200000401", null, info);
+            Check("diag.classify_c139_login", c139.PrimaryCategory == DiagnosisClassifier.Account, c139.PrimaryCategory);
+            var c139p = DiagnosisClassifier.Analyze("10:00:00  移动云盘提取码错误 9188", null, info);
+            Check("diag.classify_c139_passcode", c139p.PrimaryCategory == DiagnosisClassifier.Service, c139p.PrimaryCategory);
+            var c139c = DiagnosisClassifier.Analyze("10:00:00  移动云盘请求构造错误 9530", null, info);
+            Check("diag.classify_c139_construct", c139c.PrimaryCategory == DiagnosisClassifier.Software, c139c.PrimaryCategory);
+
+            var p115a = DiagnosisClassifier.Analyze("10:00:00  115 登录已失效，请重新网页登录", null, info);
+            Check("diag.classify_115_login", p115a.PrimaryCategory == DiagnosisClassifier.Account, p115a.PrimaryCategory);
+            var p115s = DiagnosisClassifier.Analyze("10:00:00  115 提取码错误或缺失", null, info);
+            Check("diag.classify_115_share", p115s.PrimaryCategory == DiagnosisClassifier.Service, p115s.PrimaryCategory);
+            var p115p = DiagnosisClassifier.Analyze("10:00:00  115 请求未成功（4100001）：请先同意分享协议", null, info);
+            Check("diag.classify_115_agreement", p115p.PrimaryCategory == DiagnosisClassifier.Service, p115p.PrimaryCategory);
+
+            var tya = DiagnosisClassifier.Analyze("10:00:00  天翼错误码 InvalidSessionKey", null, info);
+            Check("diag.classify_tianyi_login", tya.PrimaryCategory == DiagnosisClassifier.Account, tya.PrimaryCategory);
+            var tys = DiagnosisClassifier.Analyze("10:00:00  天翼分享已失效 ShareExpired", null, info);
+            Check("diag.classify_tianyi_share", tys.PrimaryCategory == DiagnosisClassifier.Service, tys.PrimaryCategory);
+            var tyip = DiagnosisClassifier.Analyze("10:00:00  天翼登录 IP 与当前请求 IP 不一致（check ip error）", null, info);
+            Check("diag.classify_tianyi_ip", tyip.PrimaryCategory == DiagnosisClassifier.Account, tyip.PrimaryCategory);
+
+            var ppa = DiagnosisClassifier.Analyze("10:00:00  PikPak 续期失败 error=invalid_refresh_token", null, info);
+            Check("diag.classify_pikpak_login", ppa.PrimaryCategory == DiagnosisClassifier.Account, ppa.PrimaryCategory);
+            var ppc = DiagnosisClassifier.Analyze("10:00:00  PikPak 要求人机验证 captcha_required", null, info);
+            Check("diag.classify_pikpak_captcha", ppc.PrimaryCategory == DiagnosisClassifier.Account, ppc.PrimaryCategory);
+            var pps = DiagnosisClassifier.Analyze("10:00:00  PikPak 转存失败（restore）", null, info);
+            Check("diag.classify_pikpak_share", pps.PrimaryCategory == DiagnosisClassifier.Service, pps.PrimaryCategory);
+            var ppn = DiagnosisClassifier.Analyze("10:00:00  PikPak 代理检测：检测到代理规则把 mypikpak.com 走了直连", null, info);
+            Check("diag.classify_pikpak_proxy", ppn.PrimaryCategory == DiagnosisClassifier.Network, ppn.PrimaryCategory);
         }
 
         /// <summary>多网盘分享链接识别。这部分不需要任何账号，是新增网盘能力里 唯一能"离线证明正确"的环节，所以覆盖要扎实。</summary>

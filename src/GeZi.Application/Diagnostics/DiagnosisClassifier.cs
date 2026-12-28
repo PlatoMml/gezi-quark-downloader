@@ -89,6 +89,21 @@ namespace GeZi.Services
             Add(r, Account, "http_403",
                 @"HTTP\s*403|Forbidden|没有权限访问", 3,
                 "检查账号权限/分享权限；重新登录后再试。");
+            Add(r, Account, "c139_expired",
+                @"1809111401|200000401|200000413|1909011501|200050432|1010010002|200000415|01000003|01000002|04510001|响应不是 JSON（会话可能已过期）|移动云盘.*(登录|会话).*(失效|过期)|139.*(登录|会话).*(失效|过期)", 5,
+                "移动云盘登录态失效：重新登录移动云盘后再试。");
+            Add(r, Account, "pan115_login",
+                @"115 登录已失效|115 返回了验证页面|115 请求受限|990001|115.*验证.*(失败|超时)|115.*风控", 5,
+                "115 登录态失效/需要验证：重新网页登录 115，完成验证后再试。");
+            Add(r, Account, "tianyi_login",
+                @"InvalidSessionKey|CommonInvalidSessionKey|SafeAccessLoginTimeout|InvalidAccessToken|AccessTokenHasExpired|AccessTokenHasExired|FamilyAccessTokenInvalid|UserNotLogin|InvalidDeviceStatus|天翼会话已过期|天翼响应不是 JSON|check ip error|天翼登录 IP 与当前请求 IP 不一致", 5,
+                "天翼登录态失效/IP 不一致：关闭代理或换同一网络出口后重新登录天翼。");
+            Add(r, Account, "pikpak_login",
+                @"invalid_refresh_token|unauthenticated|4126|PikPak 登录态失效|PikPak 未登录|PikPak 续期失败|PikPak 校验失败|PikPak 登录失败|PikPak 未返回 refresh_token", 5,
+                "PikPak 登录态失效：重新网页登录 PikPak；若走代理，确认 mypikpak.com 走代理。");
+            Add(r, Account, "pikpak_captcha",
+                @"captcha_required|captcha_invalid|captcha_token_invalid|PikPak 验证码校验失败|PikPak 要求人机验证|PikPak 需人机验证|PikPak 验证码申请失败", 4,
+                "PikPak 要求人机验证：在网页登录完成验证，或换网络/代理后重试。");
 
             // ---------- 网络 / 代理 ----------
             Add(r, Network, "dns",
@@ -109,6 +124,9 @@ namespace GeZi.Services
             Add(r, Network, "reset",
                 @"An error occurred while sending the request|远程主机强迫关闭|connection reset|连接被重置|连接中断", 4,
                 "连接被重置：检查代理/防火墙/运营商拦截；换网络或稍后重试。");
+            Add(r, Network, "pikpak_proxy",
+                @"PikPak 代理检测|mypikpak\.com 走了直连|代理规则.*直连|mypikpak.*直连", 5,
+                "PikPak 代理规则把 mypikpak.com 走了直连：在代理软件切「全局」，或在规则里让 mypikpak.com 走代理。");
 
             // ---------- 网盘服务端 / 分享 ----------
             Add(r, Service, "http_5xx",
@@ -126,6 +144,21 @@ namespace GeZi.Services
             Add(r, Service, "23018",
                 @"23018", 3,
                 "网盘接口 23018：直链大小受限或容量不足；检查账号容量/换分享。");
+            Add(r, Service, "c139_transfer",
+                @"139 转存任务失败|139 部分文件转存失败|139 转存任务超时|139 转存未确认文件|139 转存后未返回下载地址|139 临时目录创建失败|139 转存未返回任务 ID|139 转存副本未就绪|异步任务失败|异步任务超时未完成|分享未返回直链（redrUrl 为空）|未返回下载地址", 4,
+                "移动云盘转存/取链失败：检查账号空间、分享是否失效、稍后重试；保留 detail.log。");
+            Add(r, Service, "c139_passcode",
+                @"9188|139.*提取码", 4,
+                "移动云盘提取码错误/缺失：重新输入提取码。");
+            Add(r, Service, "pan115_share",
+                @"115 提取码错误或缺失|115 文件或分享已失效|115 未返回可用下载地址|115 下载标识缺失|115 未返回下载信息|115 创建临时文件夹失败|115 无法创建 GeZi 中转文件夹|115 转存未确认文件|115 请求未成功|115 请求被重定向但未返回结果|115 请求失败|4100001|4100008|4100002|4100012", 4,
+                "115 分享/转存/取链失败：检查提取码、分享是否失效、账号空间；4100001 需先在 115 官网同意分享协议。");
+            Add(r, Service, "tianyi_share",
+                @"ShareNotFound|ShareInfoNotFound|ShareExpired|ShareExpiredError|ShareCanceled|ShareNotFoundFlatDir|AccessCodeError|ShareAccessCodeError|ShareAccessCodeNotMatch|ShareAuditWaiting|天翼分享未返回 shareId|天翼转存副本未就绪|天翼未返回 taskId|天翼批量任务部分失败|天翼批量任务未全部成功|天翼目标目录有同名文件|天翼批量任务失败|天翼批量任务超时|天翼未返回直链|天翼临时目录创建失败", 4,
+                "天翼分享/转存/取链失败：检查提取码、分享是否失效、目标目录同名文件；稍后重试。");
+            Add(r, Service, "pikpak_share",
+                @"PikPak 分享打不开|PikPak 转存失败|PikPak 转存任务超时|PikPak 转存副本未就绪|PikPak 未返回直链|PikPak 临时目录创建失败|PikPak 未选中可转存的文件", 4,
+                "PikPak 分享/转存/取链失败：检查提取码、分享是否失效、账号空间；稍后重试。");
 
             // ---------- 电脑本地 / 权限 / 磁盘 ----------
             Add(r, Local, "access",
@@ -163,6 +196,9 @@ namespace GeZi.Services
             Add(r, Software, "dispatcher",
                 @"DispatcherUnhandledException|空引用|索引越界", 4,
                 "界面线程异常：重启软件；若反复出现，导出诊断包。");
+            Add(r, Software, "c139_construct",
+                @"9530|请求构造错误|分享响应无法解析", 4,
+                "移动云盘请求构造/响应解析异常：更新软件或把 detail.log 发给维护者。");
 
             // ---------- 下载引擎 / 限速 / 卡 99 ----------
             Add(r, Engine, "severe",
