@@ -4041,3 +4041,20 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **什么没验证**：八家真机 × 100 文件 × 并发 1/2/3 的实际取链/转存批次数量与「已取链未完成 <= 并发数」；续传分批、直链弹窗分批、多直链（AltLinks>1）分批；等待空槽期间暂停/取消/删除任务；同时开多批下载时的全局水位；ChainRun.Seal 与最后一块收尾竞态；UI 忙碌态与续传提示时机。
 
 **下一步**：真机按八家 × 并发 1/2/3 跑 100 文件，观察日志「取链批次上限」「已加入下载队列（累计）」与任务列表是否始终只有并发数个已取链任务；再测续传/直链弹窗/多直链。
+
+---
+
+## 2026-12-28 第四十七轮：检查更新夸克下载改走正常转存逻辑
+
+**用户要求**：检查更新里的「夸克下载」也按正常夸克下载逻辑：有空间先转存再下载、下完删转存；没空间或转存失败自动免转存。
+
+**改法**：
+- RunUpdateDownloadAsync：已登录先 EnsureUpdateTransitFolderAsync（GeZi 中转目录）→ SaveShareAndGetFidsAsync → NoteStoredId 落盘 → GetUpdateSavedLinkAsync 用转存 fid 取直链；容量不足/转存失败/转存后取链失败自动 GetShareDownloadAsync 免转存。
+- LinkRefresher 优先复用已转存副本取新链，失败退回分享直链；补 CookieProvider、MaxConnections、UrlIssuedUtc/UrlExpiresUnix 与取消令牌。
+- 下载结束/取消/失败在 finally 调 CleanupStoredByKindAsync 清理转存副本（遵守自动清理设置与恢复日志）；保留 SkipPersist、独立 DownloadScheduler(1)、更新弹窗/灵动岛进度。
+
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 873ee091d1d664b8b0b4ab85946cb1a2；启动 8 秒进程存活（PID 15428），startup-error.log 字节数未增加。
+
+**什么没验证**：真机点「检查更新→夸克下载」的转存/取链/下载/清理全链路；夸克网盘有空间、容量不足、转存失败、转存后取链失败、取消、断网、关闭自动清理、崩溃后恢复日志补删；未实际触发更新下载。
+
+**下一步**：真机登录夸克后点检查更新→夸克下载，看日志「更新包转存」「已清理临时转存」与网盘 GeZi 目录；再测容量不足/关闭自动清理/取消。

@@ -385,3 +385,7 @@ Icons.xaml 是全项目唯一图标源（24×24 viewBox、1.7 描边规格），
 **60. 取链批次上限 = 同时下载任务数（2026-12-28 用户拍板）。**
 8 家网盘统一：每次取链/转存的文件数上限 = 当前调度器实际并发数（DownloadScheduler.MaxConcurrent，1/2/3，机械盘可能 1）；已取链未完成（Queued + Downloading + Paused + Cancelling，暂停仍占调度槽）始终 <= 并发数，空几个槽只补几个，禁止再按首块 8/之后 30 预取，禁止 downloading==0 放行和 10 秒逃生阀提前取下一批。普通分享批量下载、续传、直链弹窗都走同一水位；动态批次数用 ChainRun.Seal() 收尾；RunJobsCoreAsync 任何提前返回（如磁盘不足取消）都必须 NotifyChunkDone，否则链不收尾。改水位/取链逻辑必须同时检查这三条路径，不能只改 QueueInChunksAsync。
 位置：MainWindow.Download（WatermarkNeed/WatermarkSatisfied/WaitForWatermarkAsync）、MainWindow.Download.Fetch（QueueInChunksAsync/StartDownloadFromItems）、MainWindow.Pending.Resume（ResumePendingBatchAsync/CommitResumedJobs）、MainWindow.Tasks（ChainRun.Seal）、DownloadScheduler.MaxConcurrent。
+
+**61. 检查更新夸克下载必须走正常夸克转存逻辑（2026-12-28 用户拍板）。**
+检查更新里的「夸克下载」不得再直接只走 GetShareDownloadAsync 免转存：已登录先转存到 GeZi 中转文件夹，用转存后的 fid 取直链，下载结束/取消/失败后清理转存副本（遵守自动清理设置与恢复日志）；容量不足、转存失败或转存后取链失败才自动降级免转存。保留更新包独立下载（SkipPersist、独立 DownloadScheduler(1)、更新弹窗/灵动岛进度），不要塞进任务列表。改更新下载必须同时检查转存、容量降级、换链复用转存副本、终态清理四条。
+位置：MainWindow.UpdateDownload（RunUpdateDownloadAsync、EnsureUpdateTransitFolderAsync、GetUpdateSavedLinkAsync、CleanupUpdateTransferAsync）。
