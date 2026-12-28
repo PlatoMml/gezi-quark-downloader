@@ -13,3 +13,14 @@ internal sealed class SlowReconnectException : Exception
         MeasuredBps = measuredBps;
     }
 }
+
+/// <summary>限速降并发时，超额 worker 主动让出连接（片回队，等并发升回再领）。</summary>
+/// <remarks>
+/// 2026-12-28：原来复用 SlowReconnectException("throttle pause")，被 catch 当成慢连接
+/// 直接递归重连，且不检查 _shouldPause / 不退避 / 不消耗重连额度，形成重连风暴。
+/// 单独类型，由 Download() 在 SlowReconnectException 之前捕获并等待。
+/// </remarks>
+internal sealed class ThrottlePauseException : Exception
+{
+    public ThrottlePauseException(string message) : base(message) { }
+}

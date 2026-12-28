@@ -112,20 +112,40 @@ internal class ChunkDownloader
             }
             return await Download(downloadRequest, pause, cancelToken).ConfigureAwait(false);
         }
+        catch (ThrottlePauseException)
+        {
+            // 2026-12-28：限速降并发让出的 worker 不重连、不计慢连接次数；
+            // 等并发升回（或取消）再继续，避免「throttle pause → 递归 Download → 立刻再 pause」风暴。
+            int waitMs = 100;
+            while (_shouldPause != null && _shouldPause())
+            {
+                cancelToken.ThrowIfCancellationRequested();
+                await Task.Delay(waitMs, cancelToken).ConfigureAwait(false);
+                if (waitMs < 500) waitMs = Math.Min(500, waitMs * 2);
+            }
+            return await Download(downloadRequest, pause, cancelToken).ConfigureAwait(false);
+        }
         catch (SlowReconnectException slow)
         {
-            // 2026-11-05：慢连接换连接——零退避零代价。
-            // 区别见 YunX PreemptedException 语义：
+            // 2026-11-05：慢连接换连接。
+            // 2026-12-28：零退避会形成重连风暴；至少给 50ms 让出 CPU/握手，且限速暂停期间不重连。
             int slowDelay = _configuration.SlowReconnectDelayMs;
+            if (slowDelay < 50) slowDelay = 50;
             _logger?.LogWarning(
-                $"分片 {Chunk.Id} 慢连接换连接（" + (slowDelay > 0 ? slowDelay + "ms 退避" : "零退避")
+                $"分片 {Chunk.Id} 慢连接换连接（" + slowDelay + "ms 退避"
                 + "），已下 " + Chunk.Position + "/" + Chunk.Length
                 + "，剩余 " + Chunk.EmptyLength + "，实测 " + slow.MeasuredBps.ToString("F0") + " B/s");
-            // 2026-11-22：直链同主机时零退避＝反复握手。
-            if (slowDelay > 0)
+            if (_shouldPause != null && _shouldPause())
             {
-                await Task.Delay(slowDelay, cancelToken).ConfigureAwait(false);
+                int waitMs = 100;
+                while (_shouldPause != null && _shouldPause())
+                {
+                    cancelToken.ThrowIfCancellationRequested();
+                    await Task.Delay(waitMs, cancelToken).ConfigureAwait(false);
+                    if (waitMs < 500) waitMs = Math.Min(500, waitMs * 2);
+                }
             }
+            await Task.Delay(slowDelay, cancelToken).ConfigureAwait(false);
             return await Download(downloadRequest, pause, cancelToken).ConfigureAwait(false);
         }
         // 2026-11-07 修「暂停/删除刷几十条 [critical] 分片 N 致命错误」：
@@ -230,6 +250,9 @@ internal class ChunkDownloader
     private async Task DownloadChunk(Request downloadRequest, PauseToken pauseToken, CancellationToken cancelToken)
     {
         cancelToken.ThrowIfCancellationRequested();
+        // 2026-12-28：限速降并发时先检查再建连，避免超额 worker 反复 OpenAsync 后立刻 pause。
+        if (_shouldPause != null && _shouldPause())
+            throw new ThrottlePauseException("throttle pause before open");
         _logger?.LogDebug($"开始下载分片 {Chunk.Id}");
         if (Chunk.IsDownloadCompleted() == false)
         {
@@ -443,7 +466,7 @@ internal class ChunkDownloader
                 if (_shouldPause != null && _shouldPause())
                 {
                     stream.Close();
-                    throw new SlowReconnectException("throttle pause", 0);
+                    throw new ThrottlePauseException("throttle pause");
                 }
 
                 // 2026-12-27：0 B/s 强制换连接（绕开限速期抑制与全局限速闸门，仍受每片次数上限约束）。

@@ -11,6 +11,20 @@ namespace GeZi.DownloadEngine.Planning
         /// <summary>实际能开出的最大并发连接数。</summary>
         public const int MaxRealConcurrency = 2048;
 
+        /// <summary>2026-12-28：按文件大小反推「有用并发」——小文件不空转，大文件保持用户并发。</summary>
+        public static int UsefulConcurrency(long total, int requested)
+        {
+            int req = requested > 0 ? Math.Min(requested, MaxRealConcurrency) : 1;
+            if (total <= 0) return req;
+            long minSeg = total < 8L * 1024 * 1024 ? 512L * 1024
+                : total < 64L * 1024 * 1024 ? 256L * 1024
+                : 128L * 1024;
+            long useful = total / minSeg;
+            if (useful < 1) useful = 1;
+            if (useful > MaxRealConcurrency) useful = MaxRealConcurrency;
+            return (int)Math.Min(req, useful);
+        }
+
         /// <summary>把文件切成若干区间，供多 worker 以「工作窃取」方式领取。</summary>
         /// <param name="total">文件总字节数。</param>
         /// <param name="threads">用户请求的并发数（会被 夹取）。</param>

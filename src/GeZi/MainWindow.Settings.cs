@@ -699,7 +699,7 @@ namespace GeZi
         {
             if (_settingsPage == null)
             {
-                try { SettingsStore.Save(_settings); } catch { }
+                try { SettingsStore.Save(_settings); } catch { /* 设置页未加载时保存失败不阻塞返回 */ }
                 return;
             }
             try

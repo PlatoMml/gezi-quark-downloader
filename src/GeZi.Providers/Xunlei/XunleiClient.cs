@@ -85,6 +85,10 @@ namespace GeZi.Providers.Xunlei
             // 实测：缺 device_id 报 "device_id is empty"。
             _deviceId = deviceId ?? "";
             _appDeviceId = appDeviceId ?? "";
+            // 2026-12-28：App 路线 captcha_sign 必须 32 位 hex 设备号；缺省/网页设备号时生成一个，
+            // 避免回退到 wdi10.… 被服务端 400 invalid captcha_sign。
+            if (!XunleiProtocol.IsIdentifier(_appDeviceId) && !XunleiProtocol.IsIdentifier(_deviceId))
+                _appDeviceId = XunleiProtocol.NewIdentifier();
 
             _handler = new HttpClientHandler
             {

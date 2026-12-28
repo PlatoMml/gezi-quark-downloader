@@ -169,7 +169,7 @@ namespace GeZi
                         : _settings.XunleiDeviceId;
                     var probe = AttachXunleiCaptcha(
                         new XunleiClient(newToken, _settings.XunleiCaptchaToken, null, deviceId,
-                            null, null, null, _settings.XunleiDeviceId));
+                            null, null, null, EnsureXunleiAppDeviceId()));
 
                     var again = await probe.ValidateAsync().ConfigureAwait(true);
                     bool valid = again.Item1;

@@ -223,6 +223,30 @@ namespace GeZi
             {
                 await ParseShareCoreAsync().ConfigureAwait(true);
             }
+            catch (OperationCanceledException)
+            {
+                Log("已取消解析。");
+            }
+            catch (Exception ex)
+            {
+                string reason = ErrorText.Describe(ex);
+                Log("解析失败：" + reason);
+                LogDetail("解析失败详情：" + ex);
+                try
+                {
+                    string hint = ErrorText.PermissionHint(ex);
+                    AppDialog.Show(this,
+                        "解析分享失败。\n\n原因：" + reason
+                        + (string.IsNullOrEmpty(hint) ? "" : "\n\n" + hint),
+                        "解析失败",
+                        System.Windows.MessageBoxButton.OK,
+                        System.Windows.MessageBoxImage.Information);
+                }
+                catch
+                {
+                    // 弹窗自身失败时不再抛回 UI 线程
+                }
+            }
             finally
             {
                 _parseInFlight = false;
@@ -549,7 +573,15 @@ namespace GeZi
             _curFid = dir.Fid;
             _pathList.Add(dir.Name);
             UpdatePathText();
-            await LoadDirAsync(dir.Fid);
+            try
+            {
+                await LoadDirAsync(dir.Fid);
+            }
+            catch (Exception ex)
+            {
+                Log("进入目录失败：" + ErrorText.Describe(ex));
+                LogDetail("进入目录失败详情：" + ex);
+            }
         }
 
         /// <summary>双击文件夹进入子目录。 🚨 这是**原版行为**：第三方分支 v2.4 把它改成了「单击直接进入」 并删掉了本处理器，我们**不采纳**那个改动 —— 单击保持"选中"，双击才进目录。</summary>
@@ -765,6 +797,11 @@ namespace GeZi
                 _dirCache.Remove(DirCacheKey(_curFid));
                 await LoadDirAsync(_curFid);
             }
+            catch (Exception ex)
+            {
+                Log("刷新目录失败：" + ErrorText.Describe(ex));
+                LogDetail("刷新目录失败详情：" + ex);
+            }
             finally
             {
                 await EndBusyAsync(_downloadPage.DriveRefreshBtn, t0);
@@ -788,6 +825,11 @@ namespace GeZi
                     _pathList.RemoveAt(_pathList.Count - 1);
                 UpdatePathText();
                 await LoadDirAsync(_curFid);
+            }
+            catch (Exception ex)
+            {
+                Log("返回上级目录失败：" + ErrorText.Describe(ex));
+                LogDetail("返回上级目录失败详情：" + ex);
             }
             finally
             {

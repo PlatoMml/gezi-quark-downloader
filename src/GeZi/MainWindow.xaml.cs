@@ -713,11 +713,16 @@ namespace GeZi
             if (!string.Equals(resolved, _settings.OutDir, StringComparison.OrdinalIgnoreCase))
             {
                 // 记原目录，可写即切回。
-                if (!string.IsNullOrEmpty(_settings.OutDir))
-                    _settings.OutDirFallbackFrom = _settings.OutDir;
+                string oldOutDir = _settings.OutDir;
+                string why = "";
+                if (!string.IsNullOrEmpty(oldOutDir))
+                    Util.IsWritable(oldOutDir, out why);
+                if (!string.IsNullOrEmpty(oldOutDir))
+                    _settings.OutDirFallbackFrom = oldOutDir;
                 _settings.OutDir = resolved;
                 SettingsStore.Save(_settings);
-                Log("下载目录不可写（可能是 Windows「受控文件夹访问」拦截），已临时改用: " + resolved
+                Log("下载目录不可写（" + (string.IsNullOrEmpty(why) ? "可能是 Windows「受控文件夹访问」拦截" : why)
+                    + "），已临时改用: " + resolved
                     + "（原目录已保留，恢复可写后下次启动会切回）");
             }
 
@@ -844,14 +849,14 @@ namespace GeZi
                 // 2026-12-26：最小化到任务栏时同样裁剪工作集。
                 StateChanged += (s2, e2) =>
                 {
-                    try { if (WindowState == WindowState.Minimized) TrimWorkingSet(); } catch { }
+                    try { if (WindowState == WindowState.Minimized) TrimWorkingSet(); } catch { /* 裁剪工作集失败不影响窗口状态 */ }
                 };
 
                 // 2026-12-26：启动解析 XAML 产生大量临时对象，空闲时回收一次。
                 Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,
                     new Action(() =>
                     {
-                        try { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); } catch { }
+                        try { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); } catch { /* 空闲回收失败不影响运行 */ }
                     }));
 
                 // 再点 exe 拉窗口的消息钩子、

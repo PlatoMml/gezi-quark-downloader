@@ -715,7 +715,7 @@ namespace GeZi
                     provider = AttachXunleiCaptcha(
                         new XunleiClient(xunleiToken, xunleiCaptcha, null, xunleiDeviceId,
                             null, _settings.XunleiRefreshToken, _settings.XunleiWebRefreshToken,
-                            _settings.XunleiDeviceId));
+                            EnsureXunleiAppDeviceId()));
                 }
                 else
                 {

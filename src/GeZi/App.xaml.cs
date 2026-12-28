@@ -70,7 +70,7 @@ namespace GeZi
                     AppDomain.CurrentDomain.BaseDirectory, "startup-error.log");
                 AppendRolling(path,
                     DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  [" + where + "]\r\n"
-                    + ex + "\r\n\r\n",
+                    + GeZi.Core.Support.PackRedactor.Redact(ex.ToString()) + "\r\n\r\n",
                     FatalLogMaxBytes);
             }
             catch
@@ -147,6 +147,33 @@ namespace GeZi
             DispatcherUnhandledException += (s, args) =>
             {
                 LogFatal("DispatcherUnhandledException", args.Exception);
+                // 2026-12-28：取链业务异常（如迅雷 file_invisible）不再显示「程序遇到一个内部错误」，
+                // 直接给用户可行动的中文原因；原始异常已脱敏落盘。
+                if (args.Exception is GeZi.Core.Api.QuarkApiException)
+                {
+                    try
+                    {
+                        AppDialog.Show(Current != null ? Current.MainWindow : null,
+                            "取直链失败：" + ErrorText.Describe(args.Exception)
+                            + "。\n\n已记录到日志。请检查账号空间/登录态/分享文件后重试。",
+                            "鸽子下载", MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
+                    catch
+                    {
+                        try
+                        {
+                            MessageBox.Show("取直链失败：" + ErrorText.Describe(args.Exception)
+                                + "。\n\n已记录到日志，请检查账号空间/登录态/分享文件后重试。",
+                                "鸽子下载", MessageBoxButton.OK, MessageBoxImage.Information);
+                        }
+                        catch
+                        {
+                            // 弹窗自身失败时不再抛回 UI 线程
+                        }
+                    }
+                    args.Handled = true;
+                    return;
+                }
                 // 改用自绘对话框保持外观统一。此处可能在主窗口建立前触发，
                 // owner 传当前活动窗口（可能为 null → 自动居中屏幕）。
                 try

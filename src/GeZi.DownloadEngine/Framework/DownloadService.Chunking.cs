@@ -94,6 +94,9 @@ public partial class DownloadService : AbstractDownloadService
     /// <summary>上次扫到的「第一个没下完的分片下标」。</summary>
     private int _allDoneScanHint;
 
+    /// <summary>2026-12-28：全片完成缓存。capNow 让出 worker 每 200ms 查一次，不能每次全表遍历。</summary>
+    private volatile bool _allDoneCached;
+
     /// <summary>分片表的「进展签名」：和 + 异或 + 片数，几微秒就能算完 4096 片。</summary>
     internal static long ProgressSignatureOf(IList<Chunk> chunks)
     {
@@ -116,6 +119,7 @@ public partial class DownloadService : AbstractDownloadService
     /// <summary>是否所有分片都已下完。</summary>
     private bool AllChunksDone()
     {
+        if (_allDoneCached) return true;
         int index;
         if (TryFindUnfinishedChunk(Package.Chunks, _allDoneScanHint, out index))
         {
@@ -131,6 +135,7 @@ public partial class DownloadService : AbstractDownloadService
                 return false;
         }
 
+        _allDoneCached = true;
         return true;
     }
 
@@ -176,15 +181,27 @@ public partial class DownloadService : AbstractDownloadService
     /// <summary>这家网盘降并发无效（每连接限速，降了更慢）—— 记住，以后不再降。</summary>
     private bool _throttleIneffective;
 
+    /// <summary>2026-12-28：退出限速后的冷却截止（避免 skip 分支下一轮立刻重新进入）。</summary>
+    private DateTime _throttleCooldownUntilUtc = DateTime.MinValue;
+
+    /// <summary>2026-12-28：限速提示去重（降并发无效时不再每轮刷一条）。</summary>
+    private DateTime _lastThrottleNoticeUtc = DateTime.MinValue;
+
     /// <summary>进入限速自适应（2026-12-21）。</summary>
     private void EnterThrottleMode(double baselineBps)
     {
         if (_throttleMode)
             return;
-        // 这家网盘已经证明「降并发无效」（每连接限速），不再降，只提示。
+        if (DateTime.UtcNow < _throttleCooldownUntilUtc)
+            return;
+        // 这家网盘已经证明「降并发无效」（每连接限速），不再降，只提示（60 秒最多一条）。
         if (_throttleIneffective)
         {
-            Notify("限速中（该网盘降并发无效，保持 " + (Options.UserParallelCount > 0 ? Options.UserParallelCount : Options.ParallelCount) + " 并发）");
+            if ((DateTime.UtcNow - _lastThrottleNoticeUtc).TotalSeconds >= 60)
+            {
+                _lastThrottleNoticeUtc = DateTime.UtcNow;
+                Notify("限速中（该网盘降并发无效，保持 " + (Options.UserParallelCount > 0 ? Options.UserParallelCount : Options.ParallelCount) + " 并发）");
+            }
             return;
         }
         _throttleMode = true;
@@ -194,8 +211,9 @@ public partial class DownloadService : AbstractDownloadService
         H2ChunkTransport.AddSuppressRetire(true);
 
         int user = Options.UserParallelCount > 0 ? Options.UserParallelCount : Options.ParallelCount;
-        // 按网盘分家：夸克/UC 是 512 路摊薄，降 1/4；阿里 64 路降 1/2；
-        // 迅雷/115网盘本来就只有 16 路，再降只会更慢，不动。
+        // 按网盘分家：夸克/UC 512 路摊薄，降 1/4；阿里 64 路降 1/2；
+        // 其余网盘（迅雷/移动/115/天翼/PikPak）只温和降 1/4，保底 16 路 ——
+        // 稳定性优先，但不把用户要的速度一刀切砍没。
         int reduced;
         if (Options.PanKind == (int)GeZi.Core.Api.PanKind.Quark
             || Options.PanKind == (int)GeZi.Core.Api.PanKind.Uc)
@@ -203,7 +221,7 @@ public partial class DownloadService : AbstractDownloadService
         else if (Options.PanKind == (int)GeZi.Core.Api.PanKind.Aliyun)
             reduced = Math.Max(32, user / 2);
         else
-            reduced = user;
+            reduced = Math.Max(16, user * 3 / 4);
 
         if (reduced < user)
         {
@@ -218,6 +236,8 @@ public partial class DownloadService : AbstractDownloadService
         if (!_throttleMode)
             return;
         _throttleMode = false;
+        _slowBelowFloorRounds = 0;
+        _throttleCooldownUntilUtc = DateTime.UtcNow.AddSeconds(30);
         Options.SuppressRetire = false;
         H2ChunkTransport.AddSuppressRetire(false);
 
@@ -786,6 +806,7 @@ public partial class DownloadService : AbstractDownloadService
             };
             tail.Position = carried;   // 尾片继承原片已写进它区间的字节，不多算也不少算
 
+            _allDoneCached = false;
             queue.Enqueue(tail);
             _splitChunks[tail.Id] = tail;
             _logger?.LogDebug($"末段补片：分片 {chunk.Id} 切出尾部 {tail.Id}（{tailBytes} 字节，{tailStart}-{curEnd}，转记 {carried} 字节）");
@@ -828,6 +849,7 @@ public partial class DownloadService : AbstractDownloadService
             };
             tail.Position = carried;
 
+            _allDoneCached = false;
             queue.Enqueue(tail);
             _splitChunks[tail.Id] = tail;
             _logger?.LogDebug($"抢占分片 {chunk.Id}：在 {mid} 处切开，尾部 {tail.Id}（{curEnd - mid} 字节，转记 {carried} 字节）");

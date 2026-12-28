@@ -371,7 +371,7 @@ namespace GeZi
                             new XunleiClient(token, _settings.XunleiCaptchaToken, null,
                                 _settings.XunleiDeviceId,
                                 null, _settings.XunleiRefreshToken, _settings.XunleiWebRefreshToken,
-                                _settings.XunleiDeviceId));
+                                EnsureXunleiAppDeviceId()));
                     }
                 case PanKind.C139:
                 case PanKind.Tianyi:

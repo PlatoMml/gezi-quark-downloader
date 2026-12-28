@@ -20,7 +20,10 @@ namespace GeZi.DownloadEngine
     public static class FusionDownloader
     {
         /// <summary>h2 通道下的慢速绝对下限（字节/秒）。</summary>
-        private const long H2SlowFloorBps = 2L * 1024;
+        public const long H2SlowFloorBps = 2L * 1024;
+
+        /// <summary>2026-12-28：单任务降速自愈上限，避免无限换链。</summary>
+        private const int MaxSelfHealPerTask = 12;
 
         /// <summary>未指定线程数时的默认并发。</summary>
         public const int DefaultThreads = 16;
@@ -97,6 +100,14 @@ namespace GeZi.DownloadEngine
             if (eff < 1)
             {
                 eff = 1;
+            }
+            // 2026-12-28：小文件按最小分片反推「有用并发」，避免 11MB 也开 512 路空转；
+            // 大文件不降，速度优先。
+            int useful = ChunkSplitter.UsefulConcurrency(job.ExpectedSize, eff);
+            if (useful < eff)
+            {
+                log?.Invoke("[并发] 文件较小（" + job.ExpectedSize + " 字节），并发从 " + eff + " 降到 " + useful + "（避免空转）");
+                eff = useful;
             }
 
             // 直链自愈（2026-10-28）：签名直链，夸克/UC TTL 300 秒；9.5GB 26MB/s 必过期
@@ -389,6 +400,7 @@ namespace GeZi.DownloadEngine
                             if (lowStreak >= neededStreak
                                 && worthHealing
                                 && healCooledDown
+                                && selfHealCount < MaxSelfHealPerTask
                                 && Interlocked.CompareExchange(ref selfHealNeeded, 1, 0) == 0)
                             {
                                 if (healAction == GeZi.Core.Support.SlowHealAction.None)
@@ -406,12 +418,12 @@ namespace GeZi.DownloadEngine
                                 {
                                 log?.Invoke(string.Format(
                                     "降速自愈：{0}，平滑 {1:0.0} MB/s（本轮峰值 {2:0.0}，全局 {3:0.0}），"
-                                    + "持续 {4:0} 秒，热切换直链（第 {5} 次，不限次数）…",
+                                    + "持续 {4:0} 秒，热切换直链（第 {5} 次，上限 {6} 次）…",
                                     lowAbs
                                         ? ("跌破 " + (AbsoluteFloorBps / 1048576.0).ToString("0.0") + " MB/s")
                                         : "跌破本轮峰值 40%",
                                     smoothNow / 1048576.0, peakBps / 1048576.0, globalPeakBps / 1048576.0,
-                                    neededStreak * 2, selfHealCount + 1));
+                                    neededStreak * 2, selfHealCount + 1, MaxSelfHealPerTask));
 
                                 // 2026-11-22 换链不再断本轮。原 CancelAsync 判死 DownloadService、外层 new，四层代价并发：
                                 var healService = service;
@@ -658,9 +670,9 @@ namespace GeZi.DownloadEngine
                         if (peakSmoothBps >= 5.0 * 1024 * 1024) healFutileStreak = 0;
                         else healFutileStreak++;
                         log?.Invoke(string.Format(
-                            "降速自愈：{0}，继续续传（第 {1} 次，不限次数；池内 {2} 条）",
+                            "降速自愈：{0}，继续续传（第 {1} 次，上限 {2} 次；池内 {3} 条）",
                             fromPool ? "已切池内下一条直链" : "已换新直链",
-                            selfHealCount,
+                            selfHealCount, MaxSelfHealPerTask,
                             PoolLeft()));
                         continue;
                     }
@@ -1037,9 +1049,8 @@ namespace GeZi.DownloadEngine
                 LowestSpeedLimitSeconds = 10,
                 // 2026-12-21：h2（夸克/UC）三条直链同主机，换连接只是重新握手，额度降到 2。
                 MaxSpeedReconnects = job.UseH2 ? 2 : 3,
-                // 2026-11-22 撤销「同主机 1500ms 退避」：512 路成片出现（350 条），空等 1.5 秒，
-                // 每 10 秒一轮⇒15% 退避（MaxSpeedReconnects 限次）。
-                SlowReconnectDelayMs = 0,
+                // 2026-12-28：零退避会形成重连风暴；至少 50ms 让出 CPU/握手，仍远快于 1.5 秒。
+                SlowReconnectDelayMs = 50,
                 // 整体限速：多数同低⇒IP 配额低，抢占无用。
                 OverallSlowMinSamples = 4,
                 OverallSlowHoldMs = 30_000,

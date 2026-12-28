@@ -575,34 +575,34 @@ public partial class DownloadService : AbstractDownloadService
 
             if (done > _stallLastBytes)
             {
-                // 2026-12-27：低速中止 —— 只在收尾阶段启用，按「预计剩余时间」判，避免误杀正常慢速。
+                // 2026-12-27：低速中止 —— 收尾阶段按「预计剩余时间」判，避免误杀正常慢速。
+                // 2026-12-28：非收尾阶段补「极端低速」兜底（<1KB/s 且预计剩余时间超上限），
+                // 否则 1KB/s 非收尾会一直拖到停滞中止（120~360 秒）才动。
                 long endgameBytes = EndgameBytesFor(total);
-                if (remaining > 0 && remaining <= endgameBytes)
+                bool endgameNow = remaining > 0 && remaining <= endgameBytes;
+                double dt = Math.Max(0.001, (DateTime.UtcNow - _stallLastAdvanceUtc).TotalSeconds);
+                double bps = (done - _stallLastBytes) / dt;
+                int maxRemainSec = MaxRemainingSecondsFor(total);
+                bool severeSlow = !endgameNow && bps > 0 && bps < 1024 && remaining / bps > maxRemainSec;
+                if (remaining > 0 && (endgameNow || severeSlow) && bps > 0 && remaining / bps > maxRemainSec)
                 {
-                    double dt = Math.Max(0.001, (DateTime.UtcNow - _stallLastAdvanceUtc).TotalSeconds);
-                    double bps = (done - _stallLastBytes) / dt;
-                    int maxRemainSec = MaxRemainingSecondsFor(total);
-                    if (bps > 0 && remaining / bps > maxRemainSec)
+                    int needSec = endgameNow
+                        ? LowSpeedAbortSecondsFor(total)
+                        : Math.Max(120, LowSpeedAbortSecondsFor(total) * 2);
+                    if (_lowSpeedStartBytes < 0)
                     {
-                        if (_lowSpeedStartBytes < 0)
-                        {
-                            _lowSpeedStartBytes = done;
-                            _lowSpeedStartUtc = DateTime.UtcNow;
-                        }
-                        else if ((DateTime.UtcNow - _lowSpeedStartUtc).TotalSeconds >= LowSpeedAbortSecondsFor(total))
-                        {
-                            _stallAbortRequested = true;
-                            _logger?.LogError("低速中止：收尾阶段预计还要 "
-                                + ((long)(remaining / bps)) + " 秒（速度 " + bps.ToString("F0")
-                                + " B/s，已完成 " + done + "/" + total + " 字节），超过上限 "
-                                + maxRemainSec + " 秒。进度全部保留，接下来会重新取一张链再试。");
-                            try { _globalCancellationTokenSource.Cancel(); } catch { /* 取消失败不影响看门狗结论。 */ }
-                            return;
-                        }
+                        _lowSpeedStartBytes = done;
+                        _lowSpeedStartUtc = DateTime.UtcNow;
                     }
-                    else
+                    else if ((DateTime.UtcNow - _lowSpeedStartUtc).TotalSeconds >= needSec)
                     {
-                        _lowSpeedStartBytes = -1;
+                        _stallAbortRequested = true;
+                        _logger?.LogError("低速中止：" + (endgameNow ? "收尾阶段" : "极端低速") + "预计还要 "
+                            + ((long)(remaining / bps)) + " 秒（速度 " + bps.ToString("F0")
+                            + " B/s，已完成 " + done + "/" + total + " 字节），超过上限 "
+                            + maxRemainSec + " 秒。进度全部保留，接下来会重新取一张链再试。");
+                        try { _globalCancellationTokenSource.Cancel(); } catch { /* 取消失败不影响看门狗结论。 */ }
+                        return;
                     }
                 }
                 else
@@ -844,6 +844,9 @@ public partial class DownloadService : AbstractDownloadService
                     int capNow = _climbCap;
                     if (capNow > 0 && workerIndex >= capNow)
                     {
+                        // 2026-12-28：全片下完必须退出，否则高序号 worker 睡死、Task.WhenAll 永不完成（卡 99%）。
+                        if (AllChunksDone())
+                            break;
                         try { await Task.Delay(200, cancel).ConfigureAwait(false); }
                         catch (OperationCanceledException) { break; }
                         continue;

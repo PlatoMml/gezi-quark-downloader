@@ -72,7 +72,7 @@ namespace GeZi.Services
                     var done = await Task.WhenAny(getTask, Task.Delay(_timeout, ct)).ConfigureAwait(false);
                     if (done != getTask)
                     {
-                        try { request.Abort(); } catch { }
+                        try { request.Abort(); } catch { /* 超时后中止请求，异常不影响返回 null */ }
                         return null;
                     }
                     using (var resp = (HttpWebResponse)await getTask.ConfigureAwait(false))

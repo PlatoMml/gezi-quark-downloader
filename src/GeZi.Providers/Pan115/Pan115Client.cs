@@ -696,8 +696,8 @@ namespace GeZi.Providers.Pan115
         {
             if (_disposed) return;
             _disposed = true;
-            try { _http.Dispose(); } catch { }
-            try { _handler.Dispose(); } catch { }
+            try { _http.Dispose(); } catch { /* 释放阶段忽略异常，避免影响其余资源释放 */ }
+            try { _handler.Dispose(); } catch { /* 释放阶段忽略异常，避免影响其余资源释放 */ }
         }
     }
 }

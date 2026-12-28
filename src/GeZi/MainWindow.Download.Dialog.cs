@@ -374,6 +374,28 @@ namespace GeZi
             return RequireLogin(action);
         }
 
+        /// <summary>2026-12-28：下载/取链异常统一转中文提示，不再冒泡成「程序遇到一个内部错误」。</summary>
+        private void ShowDownloadError(string action, Exception ex)
+        {
+            string reason = ErrorText.Describe(ex);
+            Log(action + "失败：" + reason);
+            LogDetail(action + "失败详情：" + ex);
+            try
+            {
+                string hint = ErrorText.PermissionHint(ex);
+                AppDialog.Show(this,
+                    action + "失败。\n\n原因：" + reason
+                    + (string.IsNullOrEmpty(hint) ? "" : "\n\n" + hint),
+                    "下载失败",
+                    System.Windows.MessageBoxButton.OK,
+                    System.Windows.MessageBoxImage.Information);
+            }
+            catch
+            {
+                // 弹窗自身失败时不再抛回 UI 线程
+            }
+        }
+
         internal async void OnDownloadSelectedNoSave(object sender, RoutedEventArgs e)
         {
             if (!ShareMode)
@@ -393,6 +415,10 @@ namespace GeZi
             catch (OperationCanceledException)
             {
                 Log("已终止入队（未加入任何下载任务）。");
+            }
+            catch (Exception ex)
+            {
+                ShowDownloadError("免转存下载", ex);
             }
             finally
             {
@@ -415,6 +441,10 @@ namespace GeZi
             {
                 Log("已终止入队（未加入任何下载任务）。");
             }
+            catch (Exception ex)
+            {
+                ShowDownloadError("下载", ex);
+            }
             finally
             {
                 await EndEnqueueAsync(_downloadPage.DownloadSelBtn, t0);
@@ -433,6 +463,10 @@ namespace GeZi
             catch (OperationCanceledException)
             {
                 Log("已终止入队（未加入任何下载任务）。");
+            }
+            catch (Exception ex)
+            {
+                ShowDownloadError("下载全部", ex);
             }
             finally
             {
@@ -485,7 +519,7 @@ namespace GeZi
             }
             catch (Exception ex)
             {
-                Log("获取直链失败：" + ex.Message);
+                ShowDownloadError("获取直链", ex);
             }
             finally
             {

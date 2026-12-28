@@ -3702,6 +3702,20 @@ namespace GeZi.SelfTest
             }
             Check("split.deterministic", same,
                 "同一入参必须给出逐字节相同的分片表（否则续传每次都被判不一致、进度清零）");
+
+            // ---- ⑦ 2026-12-28：小文件有用并发（不空转、不把大文件降速）----
+            Check("split.useful_11mb",
+                GeZi.DownloadEngine.Planning.ChunkSplitter.UsefulConcurrency(11L * 1024 * 1024, 512) == 44,
+                "11MB/512 路按 256KB 最小片反推 44 路");
+            Check("split.useful_1mb",
+                GeZi.DownloadEngine.Planning.ChunkSplitter.UsefulConcurrency(1L * 1024 * 1024, 512) == 2,
+                "1MB/512 路反推 2 路");
+            Check("split.useful_100gb",
+                GeZi.DownloadEngine.Planning.ChunkSplitter.UsefulConcurrency(100L * 1024 * 1024 * 1024, 512) == 512,
+                "100GB/512 路不降速");
+            Check("split.useful_unknown",
+                GeZi.DownloadEngine.Planning.ChunkSplitter.UsefulConcurrency(0, 512) == 512,
+                "大小未知保持用户并发");
         }
 
         /// <summary>钉死四件事：①四家的预算数字就是既有实测值（夸克 512 / UC 256 / 阿里 64 / 迅雷 16）， 不许因为「看起来该更大」被改掉；②单任务软上限 = 份额×2 且不超本网盘预算； ③**阻塞下限必须能降下…</summary>

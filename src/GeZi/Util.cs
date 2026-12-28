@@ -69,8 +69,19 @@ namespace GeZi
         /// <summary>尝试创建目录并写入一个测试文件，判断该目录是否真的可写。</summary>
         public static bool IsWritable(string dir)
         {
+            string ignored;
+            return IsWritable(dir, out ignored);
+        }
+
+        /// <summary>2026-12-28：可写检测并给出失败原因（权限/受控文件夹访问/磁盘/路径）。</summary>
+        public static bool IsWritable(string dir, out string reason)
+        {
+            reason = "";
             if (string.IsNullOrEmpty(dir))
+            {
+                reason = "路径为空";
                 return false;
+            }
             try
             {
                 Directory.CreateDirectory(dir);
@@ -79,8 +90,19 @@ namespace GeZi
                 File.Delete(test);
                 return true;
             }
-            catch
+            catch (UnauthorizedAccessException)
             {
+                reason = "没有写入权限（可能是 Windows「受控文件夹访问」/杀软拦截，或目录 ACL 不允许当前用户写入）";
+                return false;
+            }
+            catch (IOException ex)
+            {
+                reason = "磁盘或路径不可写：" + ex.Message;
+                return false;
+            }
+            catch (Exception ex)
+            {
+                reason = "目录不可写：" + ex.Message;
                 return false;
             }
         }

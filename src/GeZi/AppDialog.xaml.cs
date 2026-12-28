@@ -58,20 +58,39 @@ namespace GeZi
                                             MessageBoxButton button, MessageBoxImage icon,
                                             MessageBoxResult defaultResult)
         {
-            var dlg = new AppDialog();
-            if (owner != null && owner.IsVisible)
+            try
             {
-                dlg.Owner = owner;
-                dlg.WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            }
-            else
-            {
-                dlg.WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            }
+                var dlg = new AppDialog();
+                if (owner != null && owner.IsVisible)
+                {
+                    dlg.Owner = owner;
+                    dlg.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+                }
+                else
+                {
+                    dlg.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+                }
 
-            dlg.Configure(text, title, button, icon, defaultResult);
-            dlg.ShowDialog();
-            return dlg._result;
+                dlg.Configure(text, title, button, icon, defaultResult);
+                dlg.ShowDialog();
+                return dlg._result;
+            }
+            catch
+            {
+                // 2026-12-28：自绘弹窗自身失败时退回系统弹窗，避免异常冒泡成「程序遇到一个内部错误」。
+                try
+                {
+                    if (owner != null && owner.IsVisible)
+                        System.Windows.MessageBox.Show(owner, text, title, button, icon);
+                    else
+                        System.Windows.MessageBox.Show(text, title, button, icon);
+                }
+                catch
+                {
+                    // 系统弹窗也失败时不再抛回 UI 线程
+                }
+                return defaultResult;
+            }
         }
 
         // ============================================================
@@ -83,29 +102,48 @@ namespace GeZi
                                                        string primaryText, string secondaryText,
                                                        MessageBoxImage icon, out bool dontAskAgain)
         {
-            var dlg = new AppDialog();
-            if (owner != null && owner.IsVisible)
+            dontAskAgain = false;
+            try
             {
-                dlg.Owner = owner;
-                dlg.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+                var dlg = new AppDialog();
+                if (owner != null && owner.IsVisible)
+                {
+                    dlg.Owner = owner;
+                    dlg.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+                }
+                else
+                {
+                    dlg.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+                }
+
+                dlg.Configure(text, title, MessageBoxButton.OKCancel, icon, MessageBoxResult.OK);
+
+                // ⚠️ 必须认准 AppDialog 内部 OKCancel 的槽位映射（见 SetupButtons）：
+                dlg.Btn2.Content = primaryText;
+                dlg.Btn1.Content = secondaryText;
+                dlg.Btn2.MinWidth = 108;
+                dlg.Btn1.MinWidth = 108;
+                dlg.DontAskCheck.Visibility = Visibility.Visible;
+
+                dlg.ShowDialog();
+                dontAskAgain = dlg.DontAskCheck.IsChecked == true;
+                return dlg._result;
             }
-            else
+            catch
             {
-                dlg.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+                try
+                {
+                    if (owner != null && owner.IsVisible)
+                        System.Windows.MessageBox.Show(owner, text, title, MessageBoxButton.OKCancel, icon);
+                    else
+                        System.Windows.MessageBox.Show(text, title, MessageBoxButton.OKCancel, icon);
+                }
+                catch
+                {
+                    // 系统弹窗也失败时不再抛回 UI 线程
+                }
+                return MessageBoxResult.OK;
             }
-
-            dlg.Configure(text, title, MessageBoxButton.OKCancel, icon, MessageBoxResult.OK);
-
-            // ⚠️ 必须认准 AppDialog 内部 OKCancel 的槽位映射（见 SetupButtons）：
-            dlg.Btn2.Content = primaryText;
-            dlg.Btn1.Content = secondaryText;
-            dlg.Btn2.MinWidth = 108;
-            dlg.Btn1.MinWidth = 108;
-            dlg.DontAskCheck.Visibility = Visibility.Visible;
-
-            dlg.ShowDialog();
-            dontAskAgain = dlg.DontAskCheck.IsChecked == true;
-            return dlg._result;
         }
 
         private static MessageBoxResult DefaultFor(MessageBoxButton button)

@@ -484,6 +484,14 @@ namespace GeZi.DownloadEngine
                 int panCap = GeZi.Core.Support.PanConnBudget.BudgetFor(job.PanKind);
                 if (want > panCap) want = panCap;
                 if (want > ThreadAllocator.DefaultBudget) want = ThreadAllocator.DefaultBudget;
+                // 2026-12-28：小文件按最小分片反推有用并发，少占租约、少空转；大文件不降。
+                int usefulWant = GeZi.DownloadEngine.Planning.ChunkSplitter.UsefulConcurrency(job.ExpectedSize, want);
+                if (usefulWant < want)
+                {
+                    Log("[并发] 文件较小（" + job.ExpectedSize + " 字节），本任务并发从 "
+                        + want + " 降到 " + usefulWant + "（避免空转）");
+                    want = usefulWant;
+                }
 
                 // 机械盘按盘聚合：HDD 随机写受寻道限（512 并发约 6 MB/s、32 并发约 60 MB/s）。
                 if (DiskMedia.TreatsAsHdd(job.Dest))

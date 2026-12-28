@@ -96,7 +96,7 @@ namespace GeZi
                         fatalSb.AppendLine();
                         fatalSb.AppendLine("===== startup-error.log（最近 " + take + " 行）=====");
                         for (int i = fatalLines.Length - take; i < fatalLines.Length; i++)
-                            fatalSb.AppendLine(fatalLines[i]);
+                            fatalSb.AppendLine(GeZi.Core.Support.PackRedactor.Redact(fatalLines[i]));
                         logText = (logText ?? "") + fatalSb.ToString();
                     }
                 }
@@ -119,12 +119,18 @@ namespace GeZi
                     // 2026-12-04（T54）：生效值入包。
                     new KeyValuePair<string, string>("全场限速",
                         _settings.MaxTotalSpeedKb > 0 ? (_settings.MaxTotalSpeedKb + " KB/s") : "不限"),
-                    new KeyValuePair<string, string>("慢连接下限（夸克/UC/阿里/迅雷）",
-                        string.Format("{0} / {1} / {2} / {3}",
+                    new KeyValuePair<string, string>("慢连接下限（H1.1，夸克/UC/阿里/迅雷/移动/115/天翼/PikPak）",
+                        string.Format("{0} / {1} / {2} / {3} / {4} / {5} / {6} / {7}",
                             Util.FormatSize(SlowFloorFor(PanKind.Quark)),
                             Util.FormatSize(SlowFloorFor(PanKind.Uc)),
                             Util.FormatSize(SlowFloorFor(PanKind.Aliyun)),
-                            Util.FormatSize(SlowFloorFor(PanKind.Xunlei)))),
+                            Util.FormatSize(SlowFloorFor(PanKind.Xunlei)),
+                            Util.FormatSize(SlowFloorFor(PanKind.C139)),
+                            Util.FormatSize(SlowFloorFor(PanKind.Pan115)),
+                            Util.FormatSize(SlowFloorFor(PanKind.Tianyi)),
+                            Util.FormatSize(SlowFloorFor(PanKind.PikPak)))),
+                    new KeyValuePair<string, string>("H2 慢连接下限",
+                        Util.FormatSize(GeZi.DownloadEngine.FusionDownloader.H2SlowFloorBps)),
                     new KeyValuePair<string, string>("机械盘并发上限", _settings.HddMaxConcurrency.ToString()),
                     new KeyValuePair<string, string>("下载目录", _settings.OutDir ?? ""),
                     // 2026-11-22：介质/落盘入包。

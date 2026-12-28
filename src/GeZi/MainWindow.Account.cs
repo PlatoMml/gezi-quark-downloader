@@ -227,6 +227,19 @@ namespace GeZi
             return AttachXunleiCaptcha(PanProviderRegistry.Create(kind, BuildCredential(kind)));
         }
 
+        /// <summary>2026-12-28：确保迅雷 App 路线有 32 位 hex 设备号（captcha_sign 必须用它）。</summary>
+        private string EnsureXunleiAppDeviceId()
+        {
+            string id = _settings.XunleiDeviceId;
+            if (!XunleiProtocol.IsIdentifier(id))
+            {
+                id = XunleiProtocol.NewIdentifier();
+                _settings.XunleiDeviceId = id;
+                try { SettingsStore.Save(_settings); } catch { /* 保存失败下次仍会生成；本次请求先用这个设备号。 */ }
+            }
+            return id;
+        }
+
         /// <summary>从配置组装八家通用的凭证集合（本文件私有，勿跨文件调用 Tasks.cs 的同构逻辑）。</summary>
         private PanCredential BuildCredential(PanKind kind)
         {
@@ -246,7 +259,7 @@ namespace GeZi
                     ? _settings.XunleiWebDeviceId
                     : (_settings.XunleiDeviceId ?? ""),
                 // 2026-12-27：App 路线 captcha_sign 必须用 32 位 hex 安卓设备号。
-                XunleiAppDeviceId = _settings.XunleiDeviceId ?? "",
+                XunleiAppDeviceId = EnsureXunleiAppDeviceId(),
                 C139Cookie = _settings.C139Cookie ?? "",
                 Pan115Cookie = _settings.Pan115Cookie ?? "",
                 TianyiCookie = _settings.TianyiCookie ?? "",

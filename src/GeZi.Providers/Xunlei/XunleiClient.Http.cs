@@ -75,7 +75,10 @@ namespace GeZi.Providers.Xunlei
                 return false;
             try
             {
-                using (var svc = new XunleiLoginService(_deviceId))
+                string appDev = XunleiProtocol.IsIdentifier(_appDeviceId)
+                    ? _appDeviceId
+                    : (XunleiProtocol.IsIdentifier(_deviceId) ? _deviceId : XunleiProtocol.NewIdentifier());
+                using (var svc = new XunleiLoginService(appDev))
                 {
                     XunleiLoginResult r = null;
                     bool fromWeb = false;
@@ -91,8 +94,8 @@ namespace GeZi.Providers.Xunlei
                         return false;
 
                     _panToken = r.AccessToken;
-                    if (!string.IsNullOrEmpty(svc.DeviceId))
-                        _deviceId = svc.DeviceId;
+                    if (!fromWeb && !string.IsNullOrEmpty(svc.DeviceId))
+                        _appDeviceId = svc.DeviceId;
                     var cb = TokenRenewed;
                     if (cb != null)
                     {
@@ -368,7 +371,9 @@ namespace GeZi.Providers.Xunlei
                 // 2026-12-27：App 路线（安卓协议）的 captcha_sign 必须用 32 位 hex 安卓设备号；
                 // 旧版用网页设备号 wdi10.… 算签名 → 服务端 400 invalid captcha_sign（detail: device not match）。
                 // 调用方传了 appDeviceId 就用它；没传时回退 _deviceId（兼容旧调用/测试）。
-                string appDev = !string.IsNullOrEmpty(_appDeviceId) ? _appDeviceId : _deviceId;
+                string appDev = XunleiProtocol.IsIdentifier(_appDeviceId)
+                    ? _appDeviceId
+                    : (XunleiProtocol.IsIdentifier(_deviceId) ? _deviceId : XunleiProtocol.NewIdentifier());
                 if (string.IsNullOrEmpty(appDev))
                 {
                     _lastCaptchaError = "缺少 App 设备号（无法走 App 验证码路线）";

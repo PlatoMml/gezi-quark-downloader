@@ -99,7 +99,7 @@ namespace GeZi
                     }
                     if (hasPending)
                     {
-                        LogDetail("存在未完成任务，跳过启动清扫（保留网盘中转副本以便续传复用）");
+                        LogDetail("登录态刷新：存在未完成任务，暂不清理网盘中转副本（保留以便续传复用）");
                         return;
                     }
                     await SweepStaleStoredAsync();

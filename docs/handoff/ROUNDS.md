@@ -3915,3 +3915,21 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收**：`gh release view v2.5.0` 显示 author `huaotem-bot`、两个资产已上传；Release URL https://github.com/huaotem-bot/GeZi-downloader/releases/tag/v2.5.0 。
 
 **什么没验证**：Release 下载安装包后的实际运行（未下载验证）；真机八网盘卡 99% 场景（仍未实测）。
+
+---
+
+## 2026-12-28 第四十轮：全软件稳定性修复（八网盘通用层 + 迅雷设备号 + UI 异常兜底）
+
+**用户要求**：一次性做完稳定性修复；稳定性第一、速度第二但保留速度，不能把线程一刀切改成 2。
+
+**改法**：
+- 下载引擎：`ThrottlePauseException` 单独处理；`SlowReconnectException` 至少 50ms 退避；建连前检查限速暂停；`ThrottledStream` 安全释放；`AllChunksDone` 缓存；限速模式加 30 秒冷却、60 秒去重、按网盘自适应降并发（夸克/UC `max(64,user/4)`、阿里 `max(32,user/2)`、其余 `max(16,user*3/4)`）；`CheckStall` 增加非收尾阶段 `<1KB/s` 极端低速中止；`FusionDownloader` 自愈换链上限 12 次；`UsefulConcurrency` 按文件大小/请求并发计算有效并发（11MB/512→44，1MB/512→2，100GB/512→512，未知→512），接入 `DownloadScheduler`。
+- 迅雷：构造时校验/生成 32 位 hex 设备号；续期用 App 设备号且仅非网页刷新时更新；captcha 用合法设备号，避免 `invalid captcha_sign`。
+- UI/错误：`AppDialog` 失败回退 `MessageBox`；`App.xaml.cs` 日志脱敏、`QuarkApiException` 弹「取直链失败」；`ErrorText` 增加 `DescribeQuarkApi`/`PermissionHint`/Win32/COM/XAML/网络中文分类；下载/浏览/解析/打开目录/定位文件/ShellReveal 加异常兜底与中文原因；`Util.IsWritable` 分类权限/磁盘/路径；`MainWindow.PanState` 启动清扫日志改中文说明；诊断包 `startup-error.log` 脱敏；慢连接下限统一八家并加 H2 2KB 行。
+- 自检：`TestChunkSplitter` 新增 4 条 `UsefulConcurrency` 断言。
+
+**验收**：Rebuild 0 警告 0 错误；SELFTEST_OK（含 `split.useful_11mb/1mb/100gb/unknown` 全 PASS）；空 catch 门禁 43/43 通过（给 10 处既有空 catch 补静默原因注释）；部署到 `GeZiRelease`（35 文件，保留 `GeZi.config.xml`/`GeZi.state.json`，md5 一致 `711d6174b46ffa9e78cbe23a6dde0a54`）；启动 6 秒进程存活、无启动异常后关闭验证进程。
+
+**什么没验证**：真机八网盘（夸克/UC/阿里/迅雷/移动/115/天翼/PikPak）512 并发限速/0 B/s/卡 99%、11MB/100GB、1KB/s/100MB/s、8 网盘同时任务、受控文件夹访问、低完整性、代理、captcha、提取码、转存可见性；`file_invisible` 根因；打开下载目录弹窗具体异常；WebView2 内存；H2 2KB 与 SlowFloorFor 实际行为；`skip` 分支退出检查。
+
+**下一步**：真机按八网盘 × 场景矩阵验证；收集 `startup-error.log`/诊断包定位 `file_invisible` 与打开目录异常。

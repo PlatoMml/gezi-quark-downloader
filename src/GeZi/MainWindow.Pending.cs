@@ -592,7 +592,7 @@ namespace GeZi
                 // 等下载器释放文件句柄（取消是异步的）。
                 if (liveRows.Count > 0)
                 {
-                    try { Thread.Sleep(600); } catch { }
+                    try { Thread.Sleep(600); } catch { /* 等待句柄释放，休眠被中断不影响后续清理 */ }
                 }
 
                 // 于是"删失败"和"删成功"在日志里长得一模一样 —— 用户报的正是

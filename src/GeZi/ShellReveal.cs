@@ -53,6 +53,21 @@ namespace GeZi
                 return false;
             }
 
+            try
+            {
+                return RevealCore(path, out failReason);
+            }
+            catch (Exception ex)
+            {
+                // 2026-12-28：非法/超长路径或 Shell 调用异常不再冒泡到 DispatcherUnhandledException。
+                failReason = "路径无效或系统调用失败：" + ErrorText.Describe(ex);
+                return false;
+            }
+        }
+
+        private static bool RevealCore(string path, out string failReason)
+        {
+            failReason = null;
             string parent = Path.GetDirectoryName(path);
             if (!File.Exists(path))
             {

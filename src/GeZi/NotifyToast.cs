@@ -195,12 +195,12 @@ namespace GeZi
                 {
                     EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn },
                 };
-                fade.Completed += (_, __) => { try { Close(); } catch { } };
+                fade.Completed += (_, __) => { try { Close(); } catch { /* 关闭失败忽略，避免动画回调抛异常 */ } };
                 _card.BeginAnimation(UIElement.OpacityProperty, fade);
             }
             catch
             {
-                try { Close(); } catch { }
+                try { Close(); } catch { /* 动画失败时直接关闭，关闭异常忽略 */ }
             }
         }
 

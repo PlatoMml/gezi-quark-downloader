@@ -120,8 +120,17 @@ internal class ThrottledStream : Stream
 
     public override void Close()
     {
-        _baseStream.Close();
+        try { _baseStream.Close(); } catch { /* 收尾释放失败不掩盖上层重连/取消异常 */ }
         base.Close();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            try { _baseStream.Dispose(); } catch { /* 收尾释放失败不掩盖上层重连/取消异常 */ }
+        }
+        base.Dispose(disposing);
     }
 
     private async Task Throttle(int transmissionVolume)
