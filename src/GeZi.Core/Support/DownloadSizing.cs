@@ -76,8 +76,11 @@ namespace GeZi.Core.Support
             // 2026-12-28：按「实际活跃任务数」切分，不再按用户计划任务数；去掉 SSD 32MB/HDD 64MB 硬上限，
             // 让 256/512 档真正生效。任务少/HDD 单任务时吃满预算；多任务合计仍不超过总预算。
             int tasks = ActiveTasks > 0 ? ActiveTasks : (PlannedTasks < 1 ? 1 : PlannedTasks);
-            long total = ConfiguredMemoryBudgetBytes > 0 ? ConfiguredMemoryBudgetBytes : TotalMemoryBudgetBytes;
+            bool explicitBudget = ConfiguredMemoryBudgetBytes > 0;
+            long total = explicitBudget ? ConfiguredMemoryBudgetBytes : TotalMemoryBudgetBytes;
             long perTask = total / tasks;
+            // 2026-12-28：自动档单任务封顶 64MB，避免 512 线程单任务默认吃 128MB；显式 256/512 档仍生效。
+            if (!explicitBudget && perTask > 64L * 1024 * 1024) perTask = 64L * 1024 * 1024;
             if (perTask < 16L * 1024 * 1024) perTask = 16L * 1024 * 1024;
             return perTask;
         }

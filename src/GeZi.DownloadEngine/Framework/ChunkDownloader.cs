@@ -416,6 +416,10 @@ internal class ChunkDownloader
         chunkRequest.TimeoutMs = _configuration.RequestConfiguration != null
             ? _configuration.RequestConfiguration.Timeout
             : 30000;
+        // 2026-12-28：h1 连接池上限跟随自适应活跃流，不再用全局 2048/64 兜底。
+        chunkRequest.ConnectionLimit = _configuration.ActiveStreamLimit > 0
+            ? _configuration.ActiveStreamLimit
+            : _configuration.ParallelCount;
 
         RequestConfiguration cfg = downloadRequest.Configuration;
         if (cfg != null)

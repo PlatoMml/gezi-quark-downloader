@@ -44,8 +44,165 @@ public partial class DownloadService : AbstractDownloadService
     /// <summary>「整体限速」判定器（状态机）。</summary>
     private readonly OverallSlowGate _overallSlow = new OverallSlowGate();
 
-    /// <summary>当前允许的**在飞连接上限**（0 = 尚未接管，等于不限）。</summary>
+    /// <summary>限速模式临时压低的在飞上限（0 = 未限速）。</summary>
     private volatile int _climbCap;
+
+    /// <summary>收尾期临时压低的在飞上限（0 = 未启用；与限速/自适应取小，互不覆盖）。</summary>
+    private volatile int _endgameCap;
+
+    /// <summary>2026-12-28：自适应活跃流上限（0 = 尚未初始化）。</summary>
+    private volatile int _adaptiveCap;
+
+    /// <summary>自适应活跃流试探状态：加流后 6 秒看有效速度是否提升，无提升回退并冷却。</summary>
+    private bool _adaptiveTrialActive;
+    private int _adaptiveTrialFromCap;
+    private double _adaptiveTrialStartBps;
+    private long _adaptiveTrialStartTicks;
+    private long _adaptiveCooldownUntilTicks;
+
+    /// <summary>慢启动闸门引用：自适应加流时放行新 worker。</summary>
+    private SlowStartGate _slowGate;
+
+    /// <summary>当前真正生效的在飞上限：自适应上限与限速上限取小；0 = 不限。</summary>
+    private int EffectiveClimbCap
+    {
+        get
+        {
+            int a = _adaptiveCap;
+            int t = _climbCap;
+            int e = _endgameCap;
+            int cap = 0;
+            if (a > 0) cap = a;
+            if (t > 0 && (cap == 0 || t < cap)) cap = t;
+            if (e > 0 && (cap == 0 || e < cap)) cap = e;
+            return cap;
+        }
+    }
+
+    /// <summary>本任务允许的最大活跃流：用户并发 × 多直链数，受全局上限夹取。</summary>
+    private int MaxActiveStreams
+    {
+        get
+        {
+            int linkCount = (Options.AlternateUrls != null && Options.AlternateUrls.Count > 1)
+                ? Options.AlternateUrls.Count : 1;
+            int max = Options.ParallelCount * linkCount;
+            if (max < 1) max = 1;
+            if (max > ChunkSplitter.MaxRealConcurrency) max = ChunkSplitter.MaxRealConcurrency;
+            return max;
+        }
+    }
+
+    /// <summary>起始活跃流：H2 从 128 起、h1 从 64 起，小并发直接全开；之后按实测加倍试探。</summary>
+    private int ComputeInitialAdaptiveCap(int max)
+    {
+        if (max < 1) max = 1;
+        if (max <= 128) return max;
+        bool h2 = Options.Transport is H2ChunkTransport;
+        int start = h2 ? 128 : 64;
+        if (start > max) start = max;
+        if (start < 1) start = 1;
+        return start;
+    }
+
+    /// <summary>把当前活跃流上限同步给 h1 连接池与 H2 目标流数。</summary>
+    private void ApplyActiveStreamLimit(int cap)
+    {
+        if (cap < 1) cap = 1;
+        Options.ActiveStreamLimit = cap;
+        try
+        {
+            if (Options.Transport is H2ChunkTransport)
+                H2ChunkTransport.SetTargetStreams(cap, Options.TaskId);
+        }
+        catch
+        {
+            // 传输层同步失败不影响下载；新请求仍按 Options.ActiveStreamLimit 走。
+        }
+    }
+
+    /// <summary>限速进入时取消未完成的自适应试探，避免两套降/升并发互相打架。</summary>
+    private void CancelAdaptiveTrial()
+    {
+        if (!_adaptiveTrialActive) return;
+        _adaptiveTrialActive = false;
+        if (Options.Transport is H2ChunkTransport)
+            H2ChunkTransport.SetStreamTrialActive(false, Options.TaskId);
+        int back = _adaptiveTrialFromCap;
+        if (back > 0)
+        {
+            _adaptiveCap = back;
+            ApplyActiveStreamLimit(back);
+        }
+    }
+
+    /// <summary>每 2 秒由 PreemptRound 调用：活跃流饱和且吞吐有空间时加倍试探；无提升回退并冷却。</summary>
+    private void UpdateAdaptiveStreamCap(double totalBpsNow, int activeCount, int queueCount)
+    {
+        int max = MaxActiveStreams;
+        int cap = _adaptiveCap;
+        if (cap <= 0)
+        {
+            cap = ComputeInitialAdaptiveCap(max);
+            _adaptiveCap = cap;
+            ApplyActiveStreamLimit(cap);
+        }
+        long now = DateTime.UtcNow.Ticks;
+        if (_adaptiveTrialActive)
+        {
+            if (now - _adaptiveTrialStartTicks < 6 * TimeSpan.TicksPerSecond) return;
+            bool improved = _adaptiveTrialStartBps > 0 && totalBpsNow >= _adaptiveTrialStartBps * 1.05;
+            if (improved)
+            {
+                _adaptiveTrialActive = false;
+                if (Options.Transport is H2ChunkTransport)
+                    H2ChunkTransport.SetStreamTrialActive(false, Options.TaskId);
+                _adaptiveCooldownUntilTicks = now + 5 * TimeSpan.TicksPerSecond;
+                _logger?.LogInfo("自适应活跃流：" + _adaptiveTrialFromCap + "→" + cap + " 有效（"
+                    + (_adaptiveTrialStartBps / 1048576.0).ToString("0.0") + "→"
+                    + (totalBpsNow / 1048576.0).ToString("0.0") + " MB/s）");
+            }
+            else
+            {
+                int back = _adaptiveTrialFromCap;
+                _adaptiveTrialActive = false;
+                if (Options.Transport is H2ChunkTransport)
+                    H2ChunkTransport.SetStreamTrialActive(false, Options.TaskId);
+                _adaptiveCap = back;
+                ApplyActiveStreamLimit(back);
+                _adaptiveCooldownUntilTicks = now + 60 * TimeSpan.TicksPerSecond;
+                _logger?.LogInfo("自适应活跃流：" + _adaptiveTrialFromCap + "→" + cap + " 无提升，回退到 "
+                    + back + "（" + (totalBpsNow / 1048576.0).ToString("0.0") + " MB/s）");
+            }
+            return;
+        }
+
+        if (cap >= max) return;
+        if (now < _adaptiveCooldownUntilTicks) return;
+        if (totalBpsNow <= 0 || queueCount <= 0) return;
+        if (activeCount < cap * 0.8) return;
+        if (_climbCap > 0 || _endgameCap > 0 || _overallSlow.Active) return;
+
+        int next = cap * 2;
+        if (next > max) next = max;
+        if (next <= cap) return;
+        _adaptiveTrialActive = true;
+        _adaptiveTrialFromCap = cap;
+        _adaptiveTrialStartBps = totalBpsNow;
+        _adaptiveTrialStartTicks = now;
+        _adaptiveCap = next;
+        if (Options.Transport is H2ChunkTransport
+            && !H2ChunkTransport.TryBeginStreamTrial(Options.TaskId))
+        {
+            _adaptiveTrialActive = false;
+            _adaptiveCap = cap;
+            return;
+        }
+        ApplyActiveStreamLimit(next);
+        try { _slowGate?.OpenAll(); } catch { /* 慢启动闸门放行失败不影响自适应上限；worker 仍按 EffectiveClimbCap 放行。 */ }
+        _logger?.LogInfo("自适应活跃流：试探 " + cap + "→" + next + "（当前 "
+            + (totalBpsNow / 1048576.0).ToString("0.0") + " MB/s，队列 " + queueCount + "）");
+    }
 
     /// <summary>「未下满被回队」观测日志的上一次输出时刻（）。</summary>
     private long _lastPartialRequeueLogTicks;
@@ -57,11 +214,7 @@ public partial class DownloadService : AbstractDownloadService
     private void UpdateEndgameCap(ChunkQueue queue, ConcurrentDictionary<string, Chunk> active)
     {
         // 同 workerCount：多链并发按链放大，免收尾 512→256 丢优势。
-        int linkCount = (Options.AlternateUrls != null && Options.AlternateUrls.Count > 1)
-            ? Options.AlternateUrls.Count : 1;
-        int target = Options.ParallelCount * linkCount;
-        if (target < 1) target = 1;
-        if (target > ChunkSplitter.MaxRealConcurrency) target = ChunkSplitter.MaxRealConcurrency;
+        int target = MaxActiveStreams;
 
         // 可领片数=在跑+排队（能喂几路）
         long afford = (long)active.Count + queue.Count;
@@ -70,11 +223,11 @@ public partial class DownloadService : AbstractDownloadService
         if (cap < EndgameMinCap) cap = EndgameMinCap;
 
         int newCap = cap > int.MaxValue ? int.MaxValue : (int)cap;
-        if (newCap == _climbCap)
+        if (newCap == _endgameCap)
             return;
 
-        int old = _climbCap;
-        _climbCap = newCap;
+        int old = _endgameCap;
+        _endgameCap = newCap;
 
         // 仅真降目标下记一条：开局 cap=目标属常态；收尾只降不涨。
         if (newCap < target && (old == 0 || newCap < old))
@@ -213,21 +366,25 @@ public partial class DownloadService : AbstractDownloadService
         Options.SuppressRetire = true;
         H2ChunkTransport.AddSuppressRetire(true, Options.TaskId);
 
+        CancelAdaptiveTrial();
         int user = Options.UserParallelCount > 0 ? Options.UserParallelCount : Options.ParallelCount;
-        // 2026-12-28：不再按网盘写死降幅/保底；按本任务当前并发做一步自适应下调，
-        // 降后 30 秒看实测响应：无效则恢复并冷却，仍低则继续小步下调，恢复后逐步升回用户设置。
+        int current = EffectiveClimbCap;
+        if (current <= 0) current = user;
+        // 2026-12-28：不再按网盘写死降幅/保底；按本任务当前生效并发做一步自适应下调，
+        // 降后 30 秒看实测响应：无效则恢复并冷却，仍低则继续小步下调，恢复后逐步升回自适应上限。
         int step = _throttleStepPercent;
         if (step < 10) step = 10;
         if (step > 50) step = 50;
-        int cut = Math.Max(1, user * step / 100);
-        int reduced = user - cut;
-        if (reduced >= user) reduced = user - 1;
+        int cut = Math.Max(1, current * step / 100);
+        int reduced = current - cut;
+        if (reduced >= current) reduced = current - 1;
         if (reduced < 1) reduced = 1;
 
-        if (reduced < user)
+        if (reduced < current)
         {
             _climbCap = reduced;
-            Notify("限速：并发 " + user + "→" + reduced + "（按本任务实测自适应）");
+            ApplyActiveStreamLimit(reduced);
+            Notify("限速：并发 " + current + "→" + reduced + "（按本任务实测自适应）");
         }
     }
 
@@ -242,10 +399,12 @@ public partial class DownloadService : AbstractDownloadService
         H2ChunkTransport.AddSuppressRetire(false, Options.TaskId);
 
         int user = Options.UserParallelCount > 0 ? Options.UserParallelCount : Options.ParallelCount;
+        int restore = _adaptiveCap > 0 ? _adaptiveCap : user;
         if (_climbCap != 0)
         {
             _climbCap = 0;
-            Notify("限速解除：并发 " + user);
+            ApplyActiveStreamLimit(restore);
+            Notify("限速解除：并发 " + restore);
         }
     }
 
@@ -361,6 +520,9 @@ public partial class DownloadService : AbstractDownloadService
         double totalBpsNow = 0;
         foreach (var s0 in speeds) totalBpsNow += s0.Value;
 
+        // 2026-12-28：活跃流自适应（加流试探/回退），与限速降并发共用 EffectiveClimbCap。
+        UpdateAdaptiveStreamCap(totalBpsNow, active.Count, queue.Count);
+
         // ② 试降失败：降后 30 秒总速反而下降 >20% ⇒ 这家是「每连接限速」，降了更慢，升回并记住不再降；
         if (_throttleMode)
         {
@@ -382,6 +544,7 @@ public partial class DownloadService : AbstractDownloadService
                     if (next < cur)
                     {
                         _climbCap = next;
+                        ApplyActiveStreamLimit(next);
                         _throttleBaselineBps = totalBpsNow;
                         _throttleEnteredUtc = DateTime.UtcNow;
                         Notify("限速：继续小步降到 " + next + "（按本任务实测自适应）");
@@ -428,7 +591,8 @@ public partial class DownloadService : AbstractDownloadService
         if (newlyLogged)
         {
             // 2026-11-07：打出「目标并发/当前在飞」（纯日志）—— ① 在飞≈目标但全员慢 ⇒ 服务端 IP 配额低；② 在飞≪目标 ⇒ 客户端没开出来，查慢启动/闸门。
-            int targetConn = Options.ParallelCount;
+            int targetConn = EffectiveClimbCap;
+            if (targetConn <= 0) targetConn = Options.ParallelCount;
             if (targetConn < 1) targetConn = 1;
             _logger?.LogInfo(string.Format(
                 "整体限速中：{0}/{1} 路都低于阈值 {2}/s（本轮实测单连接中位数 {3}/s）；"

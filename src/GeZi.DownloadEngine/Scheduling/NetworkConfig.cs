@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 using System;
 using System.Net;
@@ -26,8 +26,8 @@ namespace GeZi.DownloadEngine
                 ServicePointManager.Expect100Continue = false;
                 // 关闭 Nagle 算法，降低小请求（API 调用）延迟
                 ServicePointManager.UseNagleAlgorithm = false;
-                // 空闲连接 2 分钟后再回收，利于复用
-                ServicePointManager.MaxServicePointIdleTime = 120000;
+                // 2026-12-28：空闲连接 30 秒回收，兼顾复用与内存；不再留 2 分钟。
+                ServicePointManager.MaxServicePointIdleTime = 30000;
 
                 // 关键：这里要按"单文件最大并发"来算，而不是按"全局连接预算"。
                 int min = Math.Max(ThreadPoolMinFloor, Environment.ProcessorCount * 8);

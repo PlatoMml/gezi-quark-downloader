@@ -760,6 +760,16 @@ public partial class DownloadService : AbstractDownloadService
         if (workerCount > ChunkSplitter.MaxRealConcurrency)
             workerCount = ChunkSplitter.MaxRealConcurrency;
 
+        // 2026-12-28：活跃流从安全起点开始（H2 128 / h1 64），由 PreemptRound 按实测加倍试探；
+        // 用户线程设置仍是上限，不会固定压低。
+        int initialCap = ComputeInitialAdaptiveCap(workerCount);
+        _adaptiveCap = initialCap;
+        _adaptiveTrialActive = false;
+        _adaptiveCooldownUntilTicks = 0;
+        if (Options.Transport is H2ChunkTransport)
+            H2ChunkTransport.SetStreamTrialActive(false, Options.TaskId);
+        ApplyActiveStreamLimit(initialCap);
+
         var cancel = _globalCancellationTokenSource.Token;
         var stopMonitor = new CancellationTokenSource();
         Exception firstError = null;
@@ -800,6 +810,7 @@ public partial class DownloadService : AbstractDownloadService
         // ---- 慢启动闸门（2026-11-05，对齐 refs/gopeed slowStartController）----
         // worker 池一次开满 → 开局 256 DNS+256 TCP+256 TLS+256 Range；任一抖动令大批连接**同时**失败、退避、重连 ⇒ 吞吐塌陷。分批放行（1→2→4→16→256）变「局部失败」。
         SlowStartGate slowGate = Options.EnableSlowStart ? new SlowStartGate(workerCount) : null;
+        _slowGate = slowGate;
         // 已领过活的 worker 数（慢启动判据，见驱动器）
         int slowStartStarted = 0;
 
@@ -888,7 +899,7 @@ public partial class DownloadService : AbstractDownloadService
                 {
                     // 2026-11-08：爬坡「刹车」。ConnectionClimber 只许 ≤_climbCap 在飞，超额 worker 等 —— 降并发但**不打断在跑连接**。安全阀：仅「真有 _climbCap 条在飞」才等，否则全断⇒死锁；用 active.Count 而非 _liveWorkers。
                     // 二次修正：按 **worker 序号**放行；旧版 `active.Count >= capNow` 是死代码（cap 恒 >active）。收尾高序号睡死、不再抢 _tailRefillGate，低序号仍能 TryRefillTail。
-                    int capNow = _climbCap;
+                    int capNow = EffectiveClimbCap;
                     if (capNow > 0 && workerIndex >= capNow)
                     {
                         // 2026-12-28：全片下完必须退出，否则高序号 worker 睡死、Task.WhenAll 永不完成（卡 99%）。
@@ -1206,7 +1217,7 @@ public partial class DownloadService : AbstractDownloadService
         Func<bool> shouldPause = workerIndex >= 0
             ? (Func<bool>)(() =>
             {
-                int cap = _climbCap;
+                int cap = EffectiveClimbCap;
                 return cap > 0 && workerIndex >= cap;
             })
             : null;

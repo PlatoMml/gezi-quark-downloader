@@ -1,4 +1,4 @@
-// GeZi 鸽子下载器
+﻿// GeZi 鸽子下载器
 
 using System;
 using System.IO;
@@ -32,12 +32,13 @@ namespace GeZi.DownloadEngine.Transport
             req.AutomaticDecompression = DecompressionMethods.None;
             // 🚨 必须 KeepAlive：一个 128 片 / 16 并发的任务里，每条 worker 要连续领 8 片。
             req.KeepAlive = true;
-            // 🚨 连接池上限必须跟随调用方的真实并发数（历史上这里硬编码 64，
+            // 2026-12-28：连接池上限跟随自适应活跃流；不再用全局 2048/64 兜底。
             int wantLimit = request.ConnectionLimit > 0 ? request.ConnectionLimit : 64;
-            if (req.ServicePoint.ConnectionLimit < wantLimit)
+            if (wantLimit > 0 && req.ServicePoint.ConnectionLimit < wantLimit)
             {
                 req.ServicePoint.ConnectionLimit = wantLimit;
             }
+            try { req.ServicePoint.MaxIdleTime = 30000; } catch { /* 空闲连接回收时间设置失败不影响本次请求。 */ }
             req.ServicePoint.Expect100Continue = false;
             req.Timeout = request.TimeoutMs;
             req.ReadWriteTimeout = request.TimeoutMs;

@@ -3453,6 +3453,8 @@ namespace GeZi.SelfTest
             var b = ByteArrayPool.Rent(64 * 1024);
             Check("pool.reuse_same_block", ReferenceEquals(a, b));
             ByteArrayPool.Return(b);
+            Check("pool.total_bytes", ByteArrayPool.TotalBytes == 64 * 1024,
+                "池总字节计数异常：" + ByteArrayPool.TotalBytes);
 
             // >1MB 数组不进池，免池成内存黑洞
             var big = ByteArrayPool.Rent(2 * 1024 * 1024);
@@ -3460,7 +3462,7 @@ namespace GeZi.SelfTest
             Check("pool.big_not_pooled", ByteArrayPool.Count == 1);
 
             ByteArrayPool.Clear();
-            Check("pool.cleared", ByteArrayPool.Count == 0);
+            Check("pool.cleared", ByteArrayPool.Count == 0 && ByteArrayPool.TotalBytes == 0);
         }
 
         /// <summary>2026-11-21：连接计数器（只读诊断）的配对与防负数。</summary>
@@ -5080,8 +5082,8 @@ namespace GeZi.SelfTest
                 "极小并发也必须至少 2 条连接，实际 " + f(1) + "/" + f(0));
             Check("h2_conn.single_connection_plus_one", f(96) == 2,
                 "96 路恰好一条连接 + 一条余量，实际 " + f(96));
-            Check("h2_conn.ceil", f(97) == 3 && f(192) == 3 && f(193) == 4,
-                "向上取整加一条余量的公式不对：" + f(97) + "/" + f(192) + "/" + f(193));
+            Check("h2_conn.ceil", f(97) == 2 && f(128) == 2 && f(129) == 3 && f(192) == 3 && f(193) == 4,
+                "按每连接 64 流向上取整的公式不对：" + f(97) + "/" + f(128) + "/" + f(129) + "/" + f(192) + "/" + f(193));
             Check("h2_conn.monotonic", f(64) <= f(512) && f(512) <= f(4096),
                 "连接数必须随并发单调不减");
             Check("h2_conn.capped", f(4096) <= GeZi.DownloadEngine.Transport.H2ChunkTransport.MaxConnections,
@@ -6326,8 +6328,8 @@ namespace GeZi.SelfTest
                 GeZi.Core.Support.DownloadSizing.ActiveTasks = 0;
                 GeZi.Core.Support.DownloadSizing.PlannedTasks = 1;
                 long one = GeZi.Core.Support.DownloadSizing.MemoryBufferBytes(true);
-                Check("sizing.budget_single_hdd_capped", one == 128L * 1024 * 1024,
-                    "单任务机械盘吃满默认 128MB，实=" + one);
+                Check("sizing.budget_single_auto_capped", one == 64L * 1024 * 1024,
+                    "自动档单任务封顶 64MB，实=" + one);
 
                 GeZi.Core.Support.DownloadSizing.PlannedTasks = 6;
                 long six = GeZi.Core.Support.DownloadSizing.MemoryBufferBytes(true);
@@ -6463,12 +6465,30 @@ namespace GeZi.SelfTest
                 H2ChunkTransport.MaxConnections = 1;
                 Check("h2.conn_cap_floor", H2ChunkTransport.MaxConnections == 2);
                 H2ChunkTransport.MaxConnections = 999;
-                Check("h2.conn_cap_ceiling", H2ChunkTransport.MaxConnections == 64);
+                Check("h2.conn_cap_ceiling", H2ChunkTransport.MaxConnections == 128);
                 H2ChunkTransport.MaxConnections = 48;
-                // 2026-12-13：按并发档位算每连接流数；4096 路被上限夹，
-                // 512 路按 24 流/连接→22 条（512/24+1）。
+                // 2026-12-28：基础连接按每连接 64 流算；512 路=8 条，不再按 24 流/连接开 23 条。
                 Check("h2.conn_cap_default", H2ChunkTransport.ConnectionsFor(4096) == H2ChunkTransport.MaxConnections);
-                Check("h2.conn_cap_streams", H2ChunkTransport.ConnectionsFor(512) == 23);
+                Check("h2.conn_cap_streams", H2ChunkTransport.ConnectionsFor(512) == 8);
+                H2ChunkTransport.MaxConnections = 128;
+                Check("h2.conn_base_tiers",
+                    H2ChunkTransport.ConnectionsFor(16) == 2
+                    && H2ChunkTransport.ConnectionsFor(32) == 2
+                    && H2ChunkTransport.ConnectionsFor(64) == 2
+                    && H2ChunkTransport.ConnectionsFor(128) == 2
+                    && H2ChunkTransport.ConnectionsFor(256) == 4
+                    && H2ChunkTransport.ConnectionsFor(512) == 8
+                    && H2ChunkTransport.ConnectionsFor(1024) == 16
+                    && H2ChunkTransport.ConnectionsFor(2048) == 32);
+                Check("h2.conn_max_16", H2ChunkTransport.ConnectionsForMax(16) == 8);
+                Check("h2.conn_max_32", H2ChunkTransport.ConnectionsForMax(32) == 16);
+                Check("h2.conn_max_64", H2ChunkTransport.ConnectionsForMax(64) == 32);
+                Check("h2.conn_max_128", H2ChunkTransport.ConnectionsForMax(128) == 64);
+                Check("h2.conn_max_256", H2ChunkTransport.ConnectionsForMax(256) == 128);
+                Check("h2.conn_max_512", H2ChunkTransport.ConnectionsForMax(512) == 128);
+                Check("h2.conn_max_1024", H2ChunkTransport.ConnectionsForMax(1024) == 128);
+                Check("h2.conn_max_2048", H2ChunkTransport.ConnectionsForMax(2048) == 128);
+                H2ChunkTransport.MaxConnections = 48;
                 // 2026-12-13：分派上限=路数÷连接数向上取整，
                 // 否则前几条 TCP 吃满，余者空转（实测 48 条仅 11 条有流量）。
                 Func<int, int, int> quotaOf = GeZi.DownloadEngine.Transport.H2ChunkTransport.StreamsPerConnectionCeiling;

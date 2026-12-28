@@ -1043,6 +1043,7 @@ namespace GeZi.DownloadEngine
                 PanKind = job.PanKind,
                 TaskId = job.Dest ?? job.Name ?? "",
                 UserParallelCount = eff,
+                ActiveStreamLimit = eff,
                 Notice = job.Notice,
                 MaximumMemoryBufferBytes = memBufferBytes,
                 // 0=不限（setter 归 long.MaxValue）；全局限速压出口

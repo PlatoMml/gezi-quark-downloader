@@ -377,3 +377,7 @@ Icons.xaml 是全项目唯一图标源（24×24 viewBox、1.7 描边规格），
 **58. 多任务独立并发（2026-12-28 用户拍板）。**
 每个任务按自己的网盘设置独立拿并发，最高 2048/任务；不再共享 2048 总预算、不按任务数/文件大小摊薄、不再有全局租约/全局池。内存写缓冲按实际活跃任务切分，去掉 SSD 32MB/HDD 64MB 硬上限，256/512 档生效；运行中改设置同步生效。全局限速由宿主统一注入，任务不再各自 SetRate 覆盖。
 位置：`ThreadAllocator`、`PanConnBudget`、`DownloadScheduler`、`DownloadSizing`、`DownloadService.Chunking`、`H2ChunkTransport`、`SpeedReconnectGovernor`。
+
+**59. 自适应 TCP 连接数 + 自适应活跃流（2026-12-28 用户拍板）。**
+每任务独立：H2 基础连接 ceil(流/64) 最少 2，每 TCP 限速上限 ceil(流/2) 夹 MaxConnections（默认 64，可配 128）；每 5 秒看 wire 字节，2 倍试探加 TCP，6 秒有效保留、无提升回退冷却 60 秒。活跃流 H2 起始 128 / h1 起始 64，饱和且队列有货时 2 倍试探，6 秒有效保留、无提升回退冷却 60 秒；用户档位仍是上限（最高 2048）。限速降并发、收尾 cap、自适应 cap 用 EffectiveClimbCap 取小，互不覆盖；流试探与连接试探互斥；H2ChunkTransport.TaskState 必须锁保护；任务结束 ForgetTask 释放按任务连接池/状态。ByteArrayPool 必须保留精确长度语义，单长度 32 块、总上限 32MB；自动内存写缓冲单任务封顶 64MB（显式 256/512 仍生效）。
+位置：H2ChunkTransport、DownloadService.Chunking、DownloadService、DownloadConfiguration.ActiveStreamLimit、ByteArrayPool、DownloadSizing。

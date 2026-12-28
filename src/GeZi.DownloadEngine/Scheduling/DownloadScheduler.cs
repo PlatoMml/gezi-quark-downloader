@@ -540,6 +540,17 @@ namespace GeZi.DownloadEngine
             }
             finally
             {
+                // 2026-12-28：任务结束释放 H2 按任务连接池/状态与重连窗口，避免跨任务累积。
+                try
+                {
+                    string taskKey = job.Dest ?? job.Name ?? "";
+                    GeZi.DownloadEngine.Transport.H2ChunkTransport.ForgetTask(taskKey);
+                    GeZi.DownloadEngine.Framework.SpeedReconnectGovernor.Forget(taskKey);
+                }
+                catch
+                {
+                    // 清理失败不影响任务收尾；连接/窗口由后续任务或进程退出回收。
+                }
                 // 多任务不共享租约；这里只维护活跃任务计数。
                 if (activeEntered)
                 {

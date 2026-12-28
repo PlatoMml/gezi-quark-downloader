@@ -43,6 +43,13 @@ internal static class SpeedReconnectGovernor
         }
     }
 
+    /// <summary>任务结束：移除该任务的重连窗口，避免按任务分窗口后跨任务累积。</summary>
+    public static void Forget(string taskId)
+    {
+        WindowState _;
+        _windows.TryRemove(taskId ?? "", out _);
+    }
+
     /// <summary>测试/清理用：把所有任务窗口清零。</summary>
     public static void Reset()
     {

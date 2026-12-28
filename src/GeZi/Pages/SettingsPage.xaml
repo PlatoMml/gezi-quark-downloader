@@ -748,7 +748,7 @@
                                                             Background="{DynamicResource SurfaceSunkenBrush}"
                                                             Padding="3" Height="30"
                                                             HorizontalAlignment="Left"
-                                                            ToolTip="内存写缓冲（临时中转站，不是磁盘缓存）总预算；自动 = 128 MB 按实际活跃任务平分">
+                                                            ToolTip="内存写缓冲（临时中转站，不是磁盘缓存）总预算；自动 = 128 MB 按实际活跃任务平分（单任务封顶 64 MB）">
                                                         <Grid local:SegmentedSlider.IsEnabled="True"
                                                               local:SegmentedSlider.Thumb="{x:Reference MemBufThumb}">
                                                             <Border x:Name="MemBufThumb" CornerRadius="6"

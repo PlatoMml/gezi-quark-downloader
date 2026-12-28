@@ -339,6 +339,15 @@ public class DownloadConfiguration : ICloneable, INotifyPropertyChanged
     /// <summary>用户设置的并发（限速降并发后用它恢复）。</summary>
     public int UserParallelCount { get; set; }
 
+    private int _activeStreamLimit;
+
+    /// <summary>2026-12-28：当前自适应活跃流上限（h1 连接池/请求连接上限用；0=回退 ParallelCount）。</summary>
+    public int ActiveStreamLimit
+    {
+        get => Volatile.Read(ref _activeStreamLimit);
+        set => Volatile.Write(ref _activeStreamLimit, value);
+    }
+
     /// <summary>UI 提示回调（限速/恢复时让用户明确感知，不让他以为是 bug）。</summary>
     public Action<string> Notice { get; set; }
 

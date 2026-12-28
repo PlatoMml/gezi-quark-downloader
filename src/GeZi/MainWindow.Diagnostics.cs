@@ -421,8 +421,8 @@ namespace GeZi
             }
             if (threads.Length > 12) sb.Append("…");
             LogDetail(string.Format(
-                "已按文件大小分配连接数（总预算 {0}）：{1} —— 大文件多分、小文件少分，每文件不低于 {2} 路。",
-                DownloadConnBudget, sb, MinThreadsPerFile));
+                "已按网盘设置分配并发（每任务独立，最高 {0}）：{1} —— 实际活跃流由自适应控制器按吞吐/重传/内存调整。",
+                DownloadConnBudget, sb));
         }
 
         private void OnDiagnostics(DiagnosticsSnapshot snap)

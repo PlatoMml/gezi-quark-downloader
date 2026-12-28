@@ -47,7 +47,7 @@ namespace GeZi
         /// <summary>2026-12-26：手动指定磁盘类型（0=自动检测，1=固态硬盘 SSD，2=机械硬盘 HDD）。</summary>
         public int DiskMediaOverride { get; set; } = 0;
 
-        /// <summary>2026-12-26：内存写缓存（临时中转站）总预算 MB；0 = 自动（128 MB）。</summary>
+        /// <summary>2026-12-26：内存写缓存（临时中转站）总预算 MB；0 = 自动（128 MB，单任务封顶 64 MB）。</summary>
         public int MemoryBufferMb { get; set; } = 0;
 
         /// <summary>每个 host 最多开几条 HTTP/2 连接（默认 48，与引擎侧的既有常量一致）。</summary>
@@ -403,7 +403,7 @@ namespace GeZi
             if (s.AltLinks < 1) s.AltLinks = 1;
             if (s.AltLinks > 5) s.AltLinks = 5;
             if (s.H2MaxConnections <= 0) s.H2MaxConnections = 48;
-            if (s.H2MaxConnections > 64) s.H2MaxConnections = 64;
+            if (s.H2MaxConnections > 128) s.H2MaxConnections = 128;
             if (s.H2MaxConnections < 2) s.H2MaxConnections = 2;
             if (s.ConcurrentTasks <= 0) s.ConcurrentTasks = 3;
             // 2026-12-28：内存写缓冲只允许 0/64/128/256/512；非法值归 0（自动），避免界面显示 Auto 实际仍用非法值。

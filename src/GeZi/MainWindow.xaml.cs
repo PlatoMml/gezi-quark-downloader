@@ -1344,7 +1344,7 @@ namespace GeZi
         }
 
 
-        // ---- 连接数按文件大小分配 ----
+        // ---- 连接数按网盘设置独立分配（实际活跃流自适应） ----
 
         /// <summary>总连接预算。见 。</summary>
         private const int DownloadConnBudget = GeZi.DownloadEngine.ThreadAllocator.DefaultBudget;
