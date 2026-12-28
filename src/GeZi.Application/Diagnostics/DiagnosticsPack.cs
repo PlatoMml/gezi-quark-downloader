@@ -41,8 +41,16 @@ namespace GeZi.Services
                 using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
                 {
-                    // 2026-12-28：导出时离线归因，只读日志文本，不参与下载热路径。
-                    var diagnosis = DiagnosisClassifier.Analyze(runtimeLog, detailLog, extraInfo);
+                    // 2026-12-28：导出时离线归因，只读日志文本，不参与下载热路径；归因失败也不能影响导出。
+                    DiagnosisReport diagnosis;
+                    try
+                    {
+                        diagnosis = DiagnosisClassifier.Analyze(runtimeLog, detailLog, extraInfo);
+                    }
+                    catch (Exception ex)
+                    {
+                        diagnosis = DiagnosisClassifier.Fallback(ex.GetType().Name);
+                    }
                     // 2026-12-04 T48：所有文本进包前深度脱敏。
                     var entries = new List<KeyValuePair<string, string>>
                     {

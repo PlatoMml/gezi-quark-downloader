@@ -727,6 +727,10 @@ namespace GeZi.SelfTest
             Check("diag.classify_pikpak_share", pps.PrimaryCategory == DiagnosisClassifier.Service, pps.PrimaryCategory);
             var ppn = DiagnosisClassifier.Analyze("10:00:00  PikPak 代理检测：检测到代理规则把 mypikpak.com 走了直连", null, info);
             Check("diag.classify_pikpak_proxy", ppn.PrimaryCategory == DiagnosisClassifier.Network, ppn.PrimaryCategory);
+            var fb = DiagnosisClassifier.Fallback("test");
+            Check("diag.classify_fallback",
+                fb.PrimaryCategory == DiagnosisClassifier.Unknown
+                && fb.SummaryText.IndexOf("未完成", StringComparison.Ordinal) >= 0);
         }
 
         /// <summary>多网盘分享链接识别。这部分不需要任何账号，是新增网盘能力里 唯一能"离线证明正确"的环节，所以覆盖要扎实。</summary>

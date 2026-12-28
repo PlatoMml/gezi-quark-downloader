@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -31,6 +32,7 @@ namespace GeZi.Services
         public Dictionary<string, int> Scores = new Dictionary<string, int>();
         public string SummaryText;
         public string DetailText;
+        public bool ScanTruncated;
     }
 
     /// <summary>
@@ -68,6 +70,10 @@ namespace GeZi.Services
         }
 
         private static readonly Rule[] Rules = BuildRules();
+
+        // 导出诊断包时最多分析 8000 行/来源、800ms；到上限就停，绝不拖住导出。
+        private const int MaxScanLines = 8000;
+        private const int MaxScanMs = 800;
 
         private static Rule[] BuildRules()
         {
@@ -239,11 +245,13 @@ namespace GeZi.Services
             var hits = new List<DiagnosisHit>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var ruleCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var sw = Stopwatch.StartNew();
+            bool truncated = false;
 
-            Scan(detailLog, "detail.log", hits, seen, ruleCounts, report.Scores);
-            Scan(runtimeLog, "runtime.log", hits, seen, ruleCounts, report.Scores);
+            Scan(detailLog, "detail.log", hits, seen, ruleCounts, report.Scores, sw, ref truncated);
+            Scan(runtimeLog, "runtime.log", hits, seen, ruleCounts, report.Scores, sw, ref truncated);
 
-            if (extraInfo != null)
+            if (extraInfo != null && !truncated)
             {
                 foreach (var kv in extraInfo)
                 {
@@ -253,10 +261,11 @@ namespace GeZi.Services
                         || kv.Key.StartsWith("最近慢操作", StringComparison.Ordinal)
                         || kv.Key.StartsWith("资源快照", StringComparison.Ordinal))
                     {
-                        Scan(kv.Key + ": " + (kv.Value ?? ""), "info.txt", hits, seen, ruleCounts, report.Scores);
+                        Scan(kv.Key + ": " + (kv.Value ?? ""), "info.txt", hits, seen, ruleCounts, report.Scores, sw, ref truncated);
                     }
                 }
             }
+            report.ScanTruncated = truncated;
 
             string best = Unknown;
             int bestScore = 0;
@@ -286,14 +295,39 @@ namespace GeZi.Services
             return report;
         }
 
-        private static void Scan(string text, string source, List<DiagnosisHit> hits,
-            HashSet<string> seen, Dictionary<string, int> ruleCounts, Dictionary<string, int> scores)
+        /// <summary>归因失败时的兜底：诊断包照常导出，不因归因异常卡住或失败。</summary>
+        public static DiagnosisReport Fallback(string reason)
         {
-            if (string.IsNullOrEmpty(text)) return;
+            var report = new DiagnosisReport
+            {
+                PrimaryCategory = Unknown,
+                PrimaryTitle = "未命中已知模式",
+                Confidence = "无",
+                PrimaryScore = 0,
+            };
+            foreach (var c in Categories) report.Scores[c] = 0;
+            string why = string.IsNullOrEmpty(reason) ? "未知原因" : reason;
+            report.SummaryText = "=== 自动归因（导出时分析，仅供快速定位） ===\n"
+                + "结论：自动归因未完成（" + why + "）\n"
+                + "说明：诊断包其余文件仍完整，请直接看 detail.log。\n";
+            report.DetailText = "GeZi 自动诊断报告\n结论：自动归因未完成（" + why + "）\n";
+            return report;
+        }
+
+        private static void Scan(string text, string source, List<DiagnosisHit> hits,
+            HashSet<string> seen, Dictionary<string, int> ruleCounts, Dictionary<string, int> scores,
+            Stopwatch sw, ref bool truncated)
+        {
+            if (string.IsNullOrEmpty(text) || truncated) return;
             var lines = text.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
-            int start = Math.Max(0, lines.Length - 20000);
+            int start = Math.Max(0, lines.Length - MaxScanLines);
             for (int i = start; i < lines.Length; i++)
             {
+                if ((i & 63) == 0 && sw.ElapsedMilliseconds > MaxScanMs)
+                {
+                    truncated = true;
+                    break;
+                }
                 string line = lines[i];
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 string normalized = NormalizeEvidence(line);
@@ -442,6 +476,8 @@ namespace GeZi.Services
             if (!any) sb.Append("无");
             sb.Append('\n');
 
+            if (report.ScanTruncated)
+                sb.AppendLine("注意：归因扫描达到时间/行数上限，仅分析了部分日志；完整日志仍在 detail.log。");
             string ctx = BuildContextLine(extraInfo);
             if (!string.IsNullOrEmpty(ctx))
                 sb.Append("上下文：").Append(ctx).Append('\n');
@@ -500,6 +536,8 @@ namespace GeZi.Services
                     sb.Append(i + 1).Append(". ").Append(advice[i]).Append('\n');
             }
 
+            if (report.ScanTruncated)
+                sb.AppendLine("注意：归因扫描达到时间/行数上限，仅分析了部分日志；完整日志仍在 detail.log。");
             sb.AppendLine();
             sb.AppendLine("--- 上下文（来自 info.txt） ---");
             bool anyCtx = false;
