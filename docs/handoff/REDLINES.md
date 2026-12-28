@@ -387,5 +387,5 @@ Icons.xaml 是全项目唯一图标源（24×24 viewBox、1.7 描边规格），
 位置：MainWindow.Download（WatermarkNeed/WatermarkSatisfied/WaitForWatermarkAsync）、MainWindow.Download.Fetch（QueueInChunksAsync/StartDownloadFromItems）、MainWindow.Pending.Resume（ResumePendingBatchAsync/CommitResumedJobs）、MainWindow.Tasks（ChainRun.Seal）、DownloadScheduler.MaxConcurrent。
 
 **61. 检查更新夸克下载必须走正常夸克转存逻辑（2026-12-28 用户拍板）。**
-检查更新里的「夸克下载」不得再直接只走 GetShareDownloadAsync 免转存：已登录先转存到 GeZi 中转文件夹，用转存后的 fid 取直链，下载结束/取消/失败后清理转存副本（遵守自动清理设置与恢复日志）；容量不足、转存失败或转存后取链失败才自动降级免转存。保留更新包独立下载（SkipPersist、独立 DownloadScheduler(1)、更新弹窗/灵动岛进度），不要塞进任务列表。改更新下载必须同时检查转存、容量降级、换链复用转存副本、终态清理四条。
+检查更新里的「夸克下载」不得再直接只走 GetShareDownloadAsync 免转存：已登录先转存到 GeZi 中转文件夹，用转存后的 fid 取直链，下载结束/取消/失败后清理转存副本（遵守自动清理设置与恢复日志）；容量不足、转存失败或转存后取链失败才自动降级免转存。保留更新包独立下载（SkipPersist、独立 DownloadScheduler(1)、更新弹窗/灵动岛进度），不要塞进任务列表。只改下载过程，不加任何新日志/提示/界面文案，也不额外改任务参数。改更新下载必须同时检查转存、容量降级、换链复用转存副本、终态清理四条。
 位置：MainWindow.UpdateDownload（RunUpdateDownloadAsync、EnsureUpdateTransitFolderAsync、GetUpdateSavedLinkAsync、CleanupUpdateTransferAsync）。

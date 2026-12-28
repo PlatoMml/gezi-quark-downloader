@@ -110,15 +110,13 @@ namespace GeZi
             string savedFid = null;
             try
             {
-                var ct = _updateDownloadCts.Token;
                 var share = PanUrlParser.Parse(UpdateShareUrl);
                 string pwdId = share != null && !string.IsNullOrEmpty(share.ShareId)
                     ? share.ShareId : "8e1d86190e5c";
                 string cookie = PanCredentialFor(PanKind.Quark) ?? "";
                 client = new QuarkClient(cookie, PanKind.Quark);
 
-                string stoken = await client.GetStokenAsync(pwdId, "", ct).ConfigureAwait(false);
-                ct.ThrowIfCancellationRequested();
+                string stoken = await client.GetStokenAsync(pwdId).ConfigureAwait(false);
                 if (string.IsNullOrEmpty(stoken))
                 {
                     FailUpdateDownload(state, "读取夸克分享失败（分享可能已失效）");
@@ -126,8 +124,7 @@ namespace GeZi
                 }
 
                 var files = new List<QuarkFileEntry>();
-                await CollectShareFilesAsync(client, pwdId, stoken, "0", 0, files, ct).ConfigureAwait(false);
-                ct.ThrowIfCancellationRequested();
+                await CollectShareFilesAsync(client, pwdId, stoken, "0", 0, files).ConfigureAwait(false);
 
                 QuarkFileEntry best;
                 UpdateVersion bestVer;
@@ -152,15 +149,11 @@ namespace GeZi
                     string toFid = null;
                     try
                     {
-                        toFid = await EnsureUpdateTransitFolderAsync(client, ct).ConfigureAwait(false);
+                        toFid = await EnsureUpdateTransitFolderAsync(client).ConfigureAwait(false);
                     }
-                    catch (OperationCanceledException)
+                    catch
                     {
-                        throw;
-                    }
-                    catch (Exception ex)
-                    {
-                        Log("更新包中转文件夹处理失败，改用免转存路径: " + ex.Message);
+                        // 中转文件夹处理失败：改走免转存。
                     }
 
                     if (!string.IsNullOrEmpty(toFid))
@@ -170,7 +163,7 @@ namespace GeZi
                             var newFids = await client.SaveShareAndGetFidsAsync(
                                 new List<string> { best.Fid },
                                 new List<string> { best.Token ?? "" },
-                                toFid, pwdId, stoken, ct).ConfigureAwait(false);
+                                toFid, pwdId, stoken).ConfigureAwait(false);
                             string newFid = newFids != null && newFids.Count > 0 ? newFids[0] : null;
                             if (!string.IsNullOrEmpty(newFid))
                             {
@@ -178,39 +171,26 @@ namespace GeZi
                                 RunOnUi(() => NoteStoredId(PanKind.Quark, newFid));
                                 try
                                 {
-                                    link = await GetUpdateSavedLinkAsync(client, newFid, ct).ConfigureAwait(false);
+                                    link = await GetUpdateSavedLinkAsync(client, newFid).ConfigureAwait(false);
                                 }
-                                catch (OperationCanceledException)
+                                catch
                                 {
-                                    throw;
-                                }
-                                catch (Exception ex)
-                                {
-                                    Log("更新包转存后取直链失败: " + ex.Message);
+                                    // 转存后取直链失败：改走免转存。
                                 }
                                 if (link == null)
                                 {
-                                    Log("更新包转存后取直链失败，改用免转存路径。");
                                     await CleanupUpdateTransferAsync(savedFid).ConfigureAwait(false);
                                     savedFid = null;
                                 }
                             }
-                            else
-                            {
-                                Log("更新包转存未返回文件 ID，改用免转存路径。");
-                            }
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            throw;
                         }
                         catch (QuarkApiException ex) when (QuarkClient.IsCapacityMessage(ex.Message))
                         {
-                            Log("网盘容量不足，更新包改用免转存路径下载。");
+                            // 网盘容量不足：改走免转存。
                         }
-                        catch (Exception ex)
+                        catch
                         {
-                            Log("更新包转存失败，改用免转存路径: " + ex.Message);
+                            // 转存失败：改走免转存。
                         }
                     }
                 }
@@ -220,7 +200,7 @@ namespace GeZi
                     var links = await client.GetShareDownloadAsync(
                         new List<string> { best.Fid },
                         new List<string> { best.Token ?? "" },
-                        pwdId, stoken, ct).ConfigureAwait(false);
+                        pwdId, stoken).ConfigureAwait(false);
                     link = links != null ? links.FirstOrDefault(l => l != null && !string.IsNullOrEmpty(l.DownloadUrl)) : null;
                 }
                 if (link == null || string.IsNullOrEmpty(link.DownloadUrl))
@@ -272,28 +252,19 @@ namespace GeZi
                 var profile = PanClientProfile.For(PanKind.Quark);
                 string fid = best.Fid;
                 string token = best.Token ?? "";
-                string jobCookie = string.IsNullOrEmpty(link.GuestCookie) ? client.CookieStr : link.GuestCookie;
                 var job = new DownloadJob
                 {
                     Name = best.Name,
                     Url = link.DownloadUrl,
                     Dest = dest,
                     ExpectedSize = best.Size,
-                    Cookie = jobCookie,
-                    CookieProvider = () =>
-                    {
-                        string live = PanCredentialFor(PanKind.Quark);
-                        return !string.IsNullOrEmpty(live) ? live : client.CookieStr;
-                    },
+                    Cookie = client.CookieStr,
                     Referer = profile.Referer,
                     UserAgent = profile.DownloadUserAgent,
                     Origin = profile.Origin,
                     UseOpenSsl = profile.UseOpenSsl,
                     UseH2 = H2Switch.Enabled,
-                    UrlIssuedUtc = DateTime.UtcNow,
-                    UrlExpiresUnix = LinkQuality.ExpiresUnix(link.DownloadUrl),
-                    Threads = CapThreadsByLink(Math.Min(16, Math.Max(1, ThreadsFor(PanKind.Quark))), link.MaxConnections),
-                    MaxConnections = link.MaxConnections,
+                    Threads = Math.Min(16, Math.Max(1, ThreadsFor(PanKind.Quark))),
                     MaxParallelCount = ThreadsFor(PanKind.Quark),
                     MaxTotalSpeedBytes = TotalSpeedCapBytes,
                     PanKind = (int)PanKind.Quark,
@@ -315,9 +286,9 @@ namespace GeZi
                             {
                                 throw;
                             }
-                            catch (Exception ex)
+                            catch
                             {
-                                LogDetail("更新包已转存副本换链失败，改走分享直链: " + ex.Message);
+                                // 已转存副本换链失败：退回分享直链。
                             }
                         }
                         var fresh = await client.GetShareDownloadAsync(
@@ -332,13 +303,6 @@ namespace GeZi
                 var scheduler = new DownloadScheduler(1);
                 var progress = new Progress<JobUpdate>(u => RunOnUi(() => OnUpdateDownloadUpdate(state, u)));
                 await scheduler.RunAllAsync(new[] { job }, progress, CancellationToken.None).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                state.Phase = "cancelled";
-                state.Message = "已取消下载";
-                NotifyUpdateDownload();
-                RunOnUi(() => HideIsland());
             }
             catch (Exception ex)
             {
@@ -359,28 +323,22 @@ namespace GeZi
         }
 
         /// <summary>更新包转存用的中转文件夹（与正常夸克下载同一个 GeZi 目录）。</summary>
-        private static async Task<string> EnsureUpdateTransitFolderAsync(QuarkClient client, CancellationToken ct)
+        private static async Task<string> EnsureUpdateTransitFolderAsync(QuarkClient client)
         {
             string path = "/" + QuarkConstants.DefaultFolder;
-            ct.ThrowIfCancellationRequested();
             string fid = await client.PathFidAsync(path).ConfigureAwait(false);
-            ct.ThrowIfCancellationRequested();
             if (string.IsNullOrEmpty(fid))
-            {
                 fid = await client.MkdirAsync(path).ConfigureAwait(false);
-                ct.ThrowIfCancellationRequested();
-            }
             return fid;
         }
 
         /// <summary>用转存后的 fid 取直链；刚转存时可能还没落盘，短重试一次。</summary>
-        private static async Task<DownloadLink> GetUpdateSavedLinkAsync(QuarkClient client, string savedFid, CancellationToken ct)
+        private static async Task<DownloadLink> GetUpdateSavedLinkAsync(QuarkClient client, string savedFid)
         {
             for (int attempt = 0; attempt < 2; attempt++)
             {
-                ct.ThrowIfCancellationRequested();
-                if (attempt > 0) await Task.Delay(500, ct).ConfigureAwait(false);
-                var links = await client.GetDownloadAsync(new List<string> { savedFid }, false, ct).ConfigureAwait(false);
+                if (attempt > 0) await Task.Delay(500).ConfigureAwait(false);
+                var links = await client.GetDownloadAsync(new List<string> { savedFid }, false).ConfigureAwait(false);
                 var hit = links != null ? links.FirstOrDefault(l => l != null && !string.IsNullOrEmpty(l.DownloadUrl)) : null;
                 if (hit != null) return hit;
             }
@@ -397,9 +355,9 @@ namespace GeZi
                     CleanupStoredByKindAsync(PanKind.Quark, new[] { savedFid })));
                 await op.Task.Unwrap().ConfigureAwait(false);
             }
-            catch (Exception ex)
+            catch
             {
-                LogDetail("更新包转存清理失败: " + ex.Message);
+                // 清理失败不影响更新包结果；恢复日志留给下次启动补删。
             }
         }
 
@@ -457,18 +415,16 @@ namespace GeZi
         }
 
         private static async Task CollectShareFilesAsync(QuarkClient client, string pwdId, string stoken,
-            string fid, int depth, List<QuarkFileEntry> into, CancellationToken ct)
+            string fid, int depth, List<QuarkFileEntry> into)
         {
-            ct.ThrowIfCancellationRequested();
             if (depth > 3) return;
-            var list = await client.ShareDetailAsync(pwdId, stoken, fid, ct).ConfigureAwait(false);
+            var list = await client.ShareDetailAsync(pwdId, stoken, fid).ConfigureAwait(false);
             if (list == null) return;
             foreach (var e in list)
             {
-                ct.ThrowIfCancellationRequested();
                 if (e == null) continue;
                 if (e.IsDir)
-                    await CollectShareFilesAsync(client, pwdId, stoken, e.Fid, depth + 1, into, ct).ConfigureAwait(false);
+                    await CollectShareFilesAsync(client, pwdId, stoken, e.Fid, depth + 1, into).ConfigureAwait(false);
                 else
                     into.Add(e);
             }
