@@ -4013,12 +4013,12 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **用户授权**：允许按每 TCP 限速增加 TCP，同时降低内存/CPU、让网络吞吐接近有效下载速度；适配 16/32/64/128/256/512/1024/2048、多任务、大小文件、八家网盘，并排查与加载/降速降线程/恢复/自愈/重连/写缓冲的冲突。
 
 **改法**：
-- H2ChunkTransport：每任务 TaskState 加锁保护；基础连接 ceil(流/64) 最少 2，每 TCP 限速上限 ceil(流/2) 夹 MaxConnections（默认 64，可配 128）；每 5 秒看 wire 字节，2 倍试探加 TCP，6 秒有效保留、无提升回退冷却 60 秒；ForgetTask 任务结束释放连接池/状态；AIMD 下限 8。
+- H2ChunkTransport：每任务 TaskState 加锁保护；基础连接 ceil(流/64) 最少 2，每 TCP 限速上限 ceil(流/2) 夹 MaxConnections（默认 64，可配 128）；每 5 秒看 wire 字节，2 倍试探加 TCP，6 秒有效保留、无提升回退冷却 60 秒（试探期累计字节不丢样）；ForgetTask 任务结束释放连接池/状态；AIMD 下限 8。
 - DownloadService：新增 _adaptiveCap/_endgameCap，EffectiveClimbCap 取自适应/限速/收尾最小；H2 起始 128、h1 起始 64，饱和且队列有货时 2 倍试探，6 秒有效保留、无提升回退冷却 60 秒；限速进入取消试探并按当前生效并发步降，解除恢复自适应上限；多直链按 ParallelCount×链数 计算最大活跃流；流试探与 H2 连接试探互斥。
 - 内存/文案：ByteArrayPool 保留精确长度语义，单长度 32 块、总上限 32MB；自动内存写缓冲单任务封顶 64MB（显式 256/512 仍生效）；SettingsPage/诊断/续传注释更新为「按网盘设置独立分配 + 自适应活跃流」。
 - 自检：更新 H2 连接公式断言，新增 16/32/64/128/256/512/1024/2048 基础/上限连接断言。
 
-**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 069e57cc36747fddf358fbe79f8c9113；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 2026-12-27 旧文件）。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 7901b89c3be39026c85e90fa779eae21；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 2026-12-27 旧文件）。
 
 **什么没验证**：八家真机 × 16/32/64/128/256/512/1024/2048 × 单/多任务 × 大小文件 × SSD/HDD × 高速/低速 × 每 TCP/每流/总限速矩阵；TCP/活跃流实际增减、内存/CPU、wire/payload、TCP 重传；流试探与连接试探长期是否震荡；ForgetTask 与 moov 后台重试竞态；h1 ServicePoint 多任务共享；自动写缓冲 >8 任务时总预算超出 128MB 的边界。
 

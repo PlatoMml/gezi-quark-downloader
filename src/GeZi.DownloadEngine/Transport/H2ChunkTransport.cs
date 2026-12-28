@@ -43,6 +43,7 @@ namespace GeZi.DownloadEngine.Transport
             public bool TrialActive;
             public bool StreamTrialActive;
             public int TrialFromConnections;
+            public long TrialBytes;
             public double TrialStartBps;
             public long TrialStartTicks;
             public long GrowthCooldownUntilTicks;
@@ -291,6 +292,7 @@ namespace GeZi.DownloadEngine.Transport
                 {
                     st.TargetStreams = streams;
                     st.TrialActive = false;
+                    st.TrialBytes = 0;
                 }
                 st.BaseConnections = ConnectionsForBase(streams);
                 st.MaxConnectionsForTask = ConnectionsForMax(streams);
@@ -411,24 +413,29 @@ namespace GeZi.DownloadEngine.Transport
 
                 if (st.TrialActive)
                 {
-                    if (now - st.TrialStartTicks < 6 * TimeSpan.TicksPerSecond) return;
-                    bool improved = st.TrialStartBps > 0 && bps >= st.TrialStartBps * 1.05;
+                    st.TrialBytes += bytes;
+                    long trialElapsed = now - st.TrialStartTicks;
+                    if (trialElapsed < 6 * TimeSpan.TicksPerSecond) return;
+                    double trialBps = st.TrialBytes * (double)TimeSpan.TicksPerSecond / Math.Max(1, trialElapsed);
+                    bool improved = st.TrialStartBps > 0 && trialBps >= st.TrialStartBps * 1.05;
                     if (improved)
                     {
                         st.TrialActive = false;
+                        st.TrialBytes = 0;
                         st.GrowthCooldownUntilTicks = now + 5 * TimeSpan.TicksPerSecond;
                         log = "[h2] 连接自适应：TCP " + st.TrialFromConnections + "→" + cur + " 有效（吞吐 "
                             + (st.TrialStartBps / 1048576.0).ToString("0.0") + "→"
-                            + (bps / 1048576.0).ToString("0.0") + " MB/s）";
+                            + (trialBps / 1048576.0).ToString("0.0") + " MB/s）";
                     }
                     else
                     {
                         int back = st.TrialFromConnections;
                         st.TrialActive = false;
+                        st.TrialBytes = 0;
                         st.DesiredConnections = back;
                         st.GrowthCooldownUntilTicks = now + 60 * TimeSpan.TicksPerSecond;
                         log = "[h2] 连接自适应：TCP " + back + "→" + cur + " 无提升，回退到 " + back
-                            + "（吞吐 " + (bps / 1048576.0).ToString("0.0") + " MB/s）";
+                            + "（吞吐 " + (trialBps / 1048576.0).ToString("0.0") + " MB/s）";
                     }
                 }
                 else
@@ -444,6 +451,7 @@ namespace GeZi.DownloadEngine.Transport
                     if (next <= cur) return;
                     st.TrialActive = true;
                     st.TrialFromConnections = cur;
+                    st.TrialBytes = 0;
                     st.TrialStartBps = bps;
                     st.TrialStartTicks = now;
                     st.DesiredConnections = next;
