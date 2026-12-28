@@ -84,6 +84,7 @@ namespace GeZi.SelfTest
                 Run("pending_deletes", TestPendingDeletes);
                 Run("scheduler_budget", TestSchedulerBudget);
                 Run("diagnostics_pack", TestDiagnosticsPack);
+                Run("diagnosis_classifier", TestDiagnosisClassifier);
                 Run("pan_url_parser", TestPanUrlParser);
                 Run("pan_providers", TestPanProviders);
                 Run("pan_entry_mapper", TestPanEntryMapper);
@@ -638,6 +639,18 @@ namespace GeZi.SelfTest
                     summary.IndexOf("GeZi", StringComparison.Ordinal) >= 0
                     && summary.IndexOf("包内文件", StringComparison.Ordinal) >= 0,
                     "summary 缺应用名或文件清单");
+                Check("diag.summary_diagnosis",
+                    summary.IndexOf("自动归因", StringComparison.Ordinal) >= 0,
+                    "summary 缺自动归因段");
+                var dg = z.GetEntry("diagnosis.txt");
+                Check("diag.diagnosis_entry", dg != null, "诊断包缺少 diagnosis.txt");
+                string diagnosisText = "";
+                if (dg != null)
+                    using (var r = new StreamReader(dg.Open())) diagnosisText = r.ReadToEnd();
+                Check("diag.diagnosis_body",
+                    diagnosisText.IndexOf("自动诊断报告", StringComparison.Ordinal) >= 0
+                    && diagnosisText.IndexOf("分类得分", StringComparison.Ordinal) >= 0,
+                    "diagnosis.txt 缺结论或分类得分");
 
                 // 反向：日志塞盘符/邮箱/IP，包内勿现原文
                 string zip2 = Path.Combine(_tmp, "diag_redact.zip");
@@ -662,6 +675,28 @@ namespace GeZi.SelfTest
                 }
                 try { File.Delete(zip2); } catch { }
             }
+        }
+
+        private static void TestDiagnosisClassifier()
+        {
+            var info = new List<KeyValuePair<string, string>>();
+            var a = DiagnosisClassifier.Analyze("10:00:00  取直链失败：HTTP 401 Unauthorized", "10:00:01  登录已失效", info);
+            Check("diag.classify_account", a.PrimaryCategory == DiagnosisClassifier.Account, a.PrimaryCategory);
+            var n = DiagnosisClassifier.Analyze("10:00:00  连接超时：NameResolutionFailure 域名解析失败", null, info);
+            Check("diag.classify_network", n.PrimaryCategory == DiagnosisClassifier.Network, n.PrimaryCategory);
+            var l = DiagnosisClassifier.Analyze("10:00:00  打不开下载目录：拒绝访问（受控文件夹访问）", null, info);
+            Check("diag.classify_local", l.PrimaryCategory == DiagnosisClassifier.Local, l.PrimaryCategory);
+            var s = DiagnosisClassifier.Analyze("10:00:00  HTTP 503 Service Unavailable", null, info);
+            Check("diag.classify_service", s.PrimaryCategory == DiagnosisClassifier.Service, s.PrimaryCategory);
+            var sw = DiagnosisClassifier.Analyze("10:00:00  程序遇到一个内部错误：NullReferenceException", null, info);
+            Check("diag.classify_software", sw.PrimaryCategory == DiagnosisClassifier.Software, sw.PrimaryCategory);
+            var e = DiagnosisClassifier.Analyze("10:00:00  低速中止：极端低速预计还要 00:05:00", null, info);
+            Check("diag.classify_engine", e.PrimaryCategory == DiagnosisClassifier.Engine, e.PrimaryCategory);
+            var u = DiagnosisClassifier.Analyze("10:00:00  一切正常", null, info);
+            Check("diag.classify_unknown", u.PrimaryCategory == DiagnosisClassifier.Unknown, u.PrimaryCategory);
+            Check("diag.classify_summary",
+                a.SummaryText.IndexOf("自动归因", StringComparison.Ordinal) >= 0
+                && a.DetailText.IndexOf("分类得分", StringComparison.Ordinal) >= 0);
         }
 
         /// <summary>多网盘分享链接识别。这部分不需要任何账号，是新增网盘能力里 唯一能"离线证明正确"的环节，所以覆盖要扎实。</summary>

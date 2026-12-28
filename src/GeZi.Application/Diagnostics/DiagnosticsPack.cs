@@ -41,6 +41,8 @@ namespace GeZi.Services
                 using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
                 {
+                    // 2026-12-28：导出时离线归因，只读日志文本，不参与下载热路径。
+                    var diagnosis = DiagnosisClassifier.Analyze(runtimeLog, detailLog, extraInfo);
                     // 2026-12-04 T48：所有文本进包前深度脱敏。
                     var entries = new List<KeyValuePair<string, string>>
                     {
@@ -55,8 +57,9 @@ namespace GeZi.Services
                         entries.Add(new KeyValuePair<string, string>("detail.log", detailLog));
                     }
 
+                    entries.Add(new KeyValuePair<string, string>("diagnosis.txt", diagnosis.DetailText));
                     entries.Add(new KeyValuePair<string, string>("summary.txt",
-                        BuildSummary(appName, appVersion, extraInfo, entries)));
+                        BuildSummary(appName, appVersion, extraInfo, entries, diagnosis)));
 
                     var manifest = new StringBuilder();
                     manifest.Append("{\"app\":\"").Append(JsonEscape(appName ?? "GeZi")).Append("\",");
@@ -81,7 +84,8 @@ namespace GeZi.Services
                     WriteText(zip, "manifest.json", manifest.ToString());
                     WriteText(zip, "README.txt",
                         "GeZi 诊断包" + Environment.NewLine +
-                        "本包包含：summary.txt（一屏摘要）、info.txt（环境与设置）、runtime.log（界面日志）、" +
+                        "本包包含：summary.txt（一屏摘要，含自动归因）、diagnosis.txt（自动归因证据与建议）、" +
+                        "info.txt（环境与设置）、runtime.log（界面日志）、" +
                         "detail.log（落盘详细日志，定位失败原因用）、" +
                         "manifest.json（每个文件的 SHA-256，用于校验是否被改过）。" + Environment.NewLine +
                         "本包不包含：账号 Cookie、登录票据、下载直链、分享口令；" +
@@ -105,13 +109,16 @@ namespace GeZi.Services
         /// <summary>一屏摘要：打开 zip 先看这一份，不用在 info.txt 里翻。</summary>
         private static string BuildSummary(string appName, string appVersion,
             IEnumerable<KeyValuePair<string, string>> extraInfo,
-            List<KeyValuePair<string, string>> entries)
+            List<KeyValuePair<string, string>> entries,
+            DiagnosisReport diagnosis)
         {
             var sb = new StringBuilder();
             sb.Append(appName ?? "GeZi").Append(' ').Append(appVersion ?? "").Append('\n');
             sb.Append("生成: ").Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)).Append('\n');
             sb.Append("OS: ").Append(Environment.OSVersion).Append(" · 64 位系统 ").Append(Environment.Is64BitOperatingSystem)
               .Append(" · 核心 ").Append(Environment.ProcessorCount).Append('\n');
+            if (diagnosis != null && !string.IsNullOrEmpty(diagnosis.SummaryText))
+                sb.Append('\n').Append(diagnosis.SummaryText);
             sb.Append('\n').Append("--- 关键项 ---\n");
             if (extraInfo != null)
             {

@@ -3933,3 +3933,21 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **什么没验证**：真机八网盘（夸克/UC/阿里/迅雷/移动/115/天翼/PikPak）512 并发限速/0 B/s/卡 99%、11MB/100GB、1KB/s/100MB/s、8 网盘同时任务、受控文件夹访问、低完整性、代理、captcha、提取码、转存可见性；`file_invisible` 根因；打开下载目录弹窗具体异常；WebView2 内存；H2 2KB 与 SlowFloorFor 实际行为；`skip` 分支退出检查。
 
 **下一步**：真机按八网盘 × 场景矩阵验证；收集 `startup-error.log`/诊断包定位 `file_invisible` 与打开目录异常。
+
+---
+
+## 2026-12-28 第四十一轮：诊断包自动归因（账号/网络/服务端/本地/软件/下载引擎）
+
+**用户要求**：日志和诊断包要能立刻判断是账号、网络、电脑本地、网盘服务端还是软件自身问题，方便用户导出后快速定位。
+
+**改法**：
+- 新增 `src/GeZi.Application/Diagnostics/DiagnosisClassifier.cs`：导出诊断包时离线分析 `runtime.log`/`detail.log`/`info.txt` 关键项，按「账号/登录、网络/代理、网盘服务端/分享、电脑本地/权限/磁盘、软件自身/崩溃、下载引擎/限速/卡99」打分；输出主因、置信度、命中证据（文件+行号+原文）、可执行建议、分类得分和上下文。
+- `DiagnosticsPack.cs`：新增 `diagnosis.txt`；`summary.txt` 顶部插入「自动归因」段；`README.txt` 说明新文件；所有文本仍走 `PackRedactor` 脱敏。
+- `MainWindow.Diagnostics.cs`：诊断包新增「下载目录可写」（带权限/受控文件夹/磁盘原因）和「下载目录剩余空间」；归因上下文可直接看到当前网盘、登录态、系统代理、下载目录可写性。
+- 自检：新增 `diagnosis_classifier` 7 类断言；`diagnostics_pack` 增加 `diagnosis.txt` 与摘要自动归因断言。
+
+**验收**：Rebuild 0 警告 0 错误；SELFTEST_OK（`diag.classify_account/network/local/service/software/engine/unknown` 全 PASS）；空 catch 门禁 43/43；部署 md5 一致 `3cf7b2fe68a0fd5a10ad7345de7a8ba9`；启动 6 秒进程存活、`startup-error.log` 字节数未增加。
+
+**什么没验证**：真实用户日志/诊断包上的归因准确率与误报率（未用真实八网盘故障样本跑过）；导出诊断包 UI 实际点击（未启动软件操作）；`diagnosis.txt` 在真实包里的可读性；归因规则对移动/115/天翼/PikPak 专属错误的覆盖。
+
+**下一步**：用真实故障样本（`file_invisible`、打开下载目录失败、0 B/s、卡 99%）验证归因结论；按误报/漏报补规则。

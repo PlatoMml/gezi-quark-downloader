@@ -133,6 +133,8 @@ namespace GeZi
                         Util.FormatSize(GeZi.DownloadEngine.FusionDownloader.H2SlowFloorBps)),
                     new KeyValuePair<string, string>("机械盘并发上限", _settings.HddMaxConcurrency.ToString()),
                     new KeyValuePair<string, string>("下载目录", _settings.OutDir ?? ""),
+                    new KeyValuePair<string, string>("下载目录可写", DescribeOutDirWritable()),
+                    new KeyValuePair<string, string>("下载目录剩余空间", DescribeOutDirFreeSpace()),
                     // 2026-11-22：介质/落盘入包。
                     new KeyValuePair<string, string>("下载目录磁盘介质", DescribeOutDirMedia()),
                     new KeyValuePair<string, string>("落盘方式", DescribeStorageModeChoice()),
@@ -229,6 +231,40 @@ namespace GeZi
             catch (Exception ex)
             {
                 LogDetail("导出诊断包失败: " + ex.Message);
+            }
+        }
+
+        /// <summary>诊断包用：下载目录当前是否可写，失败时带具体原因。</summary>
+        private string DescribeOutDirWritable()
+        {
+            try
+            {
+                string why;
+                bool ok = Util.IsWritable(_settings != null ? _settings.OutDir : null, out why);
+                return ok ? "是" : "否（" + (string.IsNullOrEmpty(why) ? "未知原因" : why) + "）";
+            }
+            catch (Exception ex)
+            {
+                return "(探测失败: " + ex.Message + ")";
+            }
+        }
+
+        /// <summary>诊断包用：下载目录所在磁盘的可用空间。</summary>
+        private string DescribeOutDirFreeSpace()
+        {
+            try
+            {
+                string dir = _settings != null ? _settings.OutDir : null;
+                if (string.IsNullOrEmpty(dir)) return "(下载目录未设置)";
+                string root = Path.GetPathRoot(Path.GetFullPath(dir));
+                if (string.IsNullOrEmpty(root)) return "(无法识别盘符)";
+                var di = new DriveInfo(root);
+                if (!di.IsReady) return "(磁盘未就绪)";
+                return "可用 " + Util.FormatSize(di.AvailableFreeSpace) + " / 总 " + Util.FormatSize(di.TotalSize);
+            }
+            catch (Exception ex)
+            {
+                return "(探测失败: " + ex.Message + ")";
             }
         }
 
