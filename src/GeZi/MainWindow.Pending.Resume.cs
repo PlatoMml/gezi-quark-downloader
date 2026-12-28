@@ -97,17 +97,17 @@ namespace GeZi
         private void ResumeTask(TaskItem t)
         {
             if (t == null) return;
-            if (t.State == JobState.Paused)
+            if (t.State == JobState.Paused && string.IsNullOrEmpty(t.Error))
             {
                 t.PauseRequested = false;   // 先清标志，否则会继续忽略核心的 Downloading
                 t.Job.ResumeJob();
                 t.State = JobState.Downloading;
                 Log("已恢复: " + t.Name);
             }
-            else if (t.State == JobState.Failed)
+            else if (t.State == JobState.Failed
+                || (t.State == JobState.Paused && !string.IsNullOrEmpty(t.Error)))
             {
-                // 🚨🚨 2026-11-14 新增：失败任务也能直接重试（用户硬要求
-                // 「任何文件都不可以轻易说失败，必须有其他路径继续下载」）。
+                // 2026-12-28：未完成/可继续任务重新排队，从断点接着下；不显示「失败」标签。
                 RetryFailedTask(t);
             }
             else

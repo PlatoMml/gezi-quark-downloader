@@ -1,6 +1,7 @@
-// GOAWAY 关掉整条连接，那条连接上所有分片同时失败（实测日志里那句
+﻿// GOAWAY 关掉整条连接，那条连接上所有分片同时失败（实测日志里那句
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
@@ -30,22 +31,46 @@ namespace GeZi.DownloadEngine.Transport
 
         private static int _maxConnections = 64;   // 2026-12-13：48 → 64，让 1024 档位能铺满
 
-        /// <summary>限速期暂停连接退役（2026-12-21）。</summary>
-        private static int _suppressRetireCount;
-
-        /// <summary>当前是否有限速中的任务要求暂停退役（多任务共享，按计数隔离）。</summary>
-        public static bool SuppressRetire
+        /// <summary>2026-12-28：每任务独立状态（目标流数/AIMD/每连接上限/退役抑制/日志节流），任务间不覆盖。</summary>
+        private sealed class TaskState
         {
-            get { return Volatile.Read(ref _suppressRetireCount) > 0; }
+            public int TargetStreams = 512;
+            public bool AimdOn;
+            public long AimdTargetBps;
+            public int LimitPerConn = MaxStreamsPerConnection;
+            public long AimdBytes;
+            public long AimdLastTicks;
+            public long LastStepDownTicks;
+            public int SuccessSinceRetire;
+            public int SuppressRetire;
+            public long LastPoolReportTicks;
         }
 
-        /// <summary>进入/退出限速模式时调用（多任务各加各减，互不覆盖）。</summary>
-        public static void AddSuppressRetire(bool on)
+        private static readonly ConcurrentDictionary<string, TaskState> _taskStates =
+            new ConcurrentDictionary<string, TaskState>(StringComparer.Ordinal);
+
+        private static TaskState StateOf(string taskId)
         {
-            if (on)
-                Interlocked.Increment(ref _suppressRetireCount);
-            else
-                Interlocked.Decrement(ref _suppressRetireCount);
+            return _taskStates.GetOrAdd(taskId ?? "", _ => new TaskState());
+        }
+
+        /// <summary>兼容旧调用：全局是否有限速中的任务。</summary>
+        public static bool SuppressRetire
+        {
+            get
+            {
+                foreach (var kv in _taskStates)
+                    if (Volatile.Read(ref kv.Value.SuppressRetire) > 0) return true;
+                return false;
+            }
+        }
+
+        /// <summary>进入/退出限速模式时调用（按任务独立计数）。</summary>
+        public static void AddSuppressRetire(bool on, string taskId = "")
+        {
+            TaskState st = StateOf(taskId);
+            if (on) Interlocked.Increment(ref st.SuppressRetire);
+            else Interlocked.Decrement(ref st.SuppressRetire);
         }
 
         /// <summary>固定连接数（0 = 用下面的公式）。</summary>
@@ -66,34 +91,26 @@ namespace GeZi.DownloadEngine.Transport
         /// <summary>给定「总路数」和「连接数」，每条连接最多分到几条流（纯函数，自检钉住）。</summary>
         internal static int StreamsPerConnectionCeiling(int streams, int connections)
         {
-            if (streams < 1)
-                streams = 1;
-            if (connections < 1)
-                connections = 1;
-
+            if (streams < 1) streams = 1;
+            if (connections < 1) connections = 1;
             int perConn = (streams + connections - 1) / connections;
-            if (perConn > MaxStreamsPerConnection)
-                perConn = MaxStreamsPerConnection;
-            if (perConn < 1)
-                perConn = 1;
+            if (perConn > MaxStreamsPerConnection) perConn = MaxStreamsPerConnection;
+            if (perConn < 1) perConn = 1;
             return perConn;
         }
 
         /// <summary>当前这次分派实际允许的「每连接在途流数」= 均摊配额，再与 AIMD 的刹车上限取小。</summary>
-        private static int StreamsPerConnectionNow()
+        private static int StreamsPerConnectionNow(string taskId)
         {
+            TaskState st = StateOf(taskId);
             int perConn = StreamsPerConnectionCeiling(
-                Volatile.Read(ref _targetStreams), DesiredConnections());
-
-            int brake = Volatile.Read(ref _limitPerConn);
+                Volatile.Read(ref st.TargetStreams), DesiredConnections(taskId));
+            int brake = Volatile.Read(ref st.LimitPerConn);
             return perConn < brake ? perConn : brake;
         }
 
         /// <summary>连续失败几次就判定这条连接坏了、换一条新建的。</summary>
         private const int FailuresBeforeRetire = 3;
-
-        /// <summary>当前每条连接允许的在途流数（自适应）。</summary>
-        private static int _limitPerConn = MaxStreamsPerConnection;
 
         /// <summary>刹车下限：再低就吃不满带宽了。</summary>
         private const int MinStreamsPerConnection = 24;
@@ -101,25 +118,20 @@ namespace GeZi.DownloadEngine.Transport
         /// <summary>升档判据：连续成功打开这么多个请求且期间没有连接退役，就升一档。</summary>
         private const int SuccessesPerStepUp = 400;
 
-        private static int _successSinceRetire;
-
         /// <summary>诊断日志出口（由 FusionDownloader 注入）。</summary>
         public static Action<string> Log;
-
-        private static long _lastStepDownTicks;
 
         /// <summary>探测式回升的间隔：每这么长时间无条件试升一档。</summary>
         private const int ProbeUpMs = 10_000;
 
-        private static long _lastPoolReportTicks;
-
         /// <summary>每 20 秒打一次「在途分布」。</summary>
-        private static void MaybeReportPool(string host, List<Conn> pool, bool force = false)
+        private static void MaybeReportPool(string host, List<Conn> pool, string taskId, bool force = false)
         {
+            TaskState st = StateOf(taskId);
             long now = DateTime.UtcNow.Ticks;
-            long last = Interlocked.Read(ref _lastPoolReportTicks);
+            long last = Interlocked.Read(ref st.LastPoolReportTicks);
             if (!force && last != 0 && now - last < 20 * TimeSpan.TicksPerMillisecond * 1000) return;
-            Interlocked.Exchange(ref _lastPoolReportTicks, now);
+            Interlocked.Exchange(ref st.LastPoolReportTicks, now);
 
             int retired = 0;
             // 枚举副本：ReviveAll 会在 _gate 内替换池元素，直接枚举原 List
@@ -133,8 +145,9 @@ namespace GeZi.DownloadEngine.Transport
                 if (c.Retired) { retired++; parts.Add("退"); continue; }
                 parts.Add(Volatile.Read(ref c.InFlight).ToString());
             }
-            WriteLog("[h2] " + host + " 连接数=" + pool.Count + " 在途分布 " + string.Join("/", parts)
-                + " 上限=" + Volatile.Read(ref _limitPerConn) + " 退役=" + retired);
+            WriteLog("[h2] " + (string.IsNullOrEmpty(taskId) ? "" : "[" + taskId + "] ") + host
+                + " 连接数=" + pool.Count + " 在途分布 " + string.Join("/", parts)
+                + " 上限=" + Volatile.Read(ref st.LimitPerConn) + " 退役=" + retired);
         }
 
         private static void WriteLog(string msg)
@@ -145,42 +158,39 @@ namespace GeZi.DownloadEngine.Transport
         }
 
         /// <summary>连接因故障退役时的钩子。</summary>
-        private static void StepDown()
+        private static void StepDown(string taskId)
         {
-            Interlocked.Exchange(ref _successSinceRetire, 0);
-            Interlocked.Exchange(ref _lastStepDownTicks, DateTime.UtcNow.Ticks);
+            TaskState st = StateOf(taskId);
+            Interlocked.Exchange(ref st.SuccessSinceRetire, 0);
+            Interlocked.Exchange(ref st.LastStepDownTicks, DateTime.UtcNow.Ticks);
         }
 
         // 所以"开多少路"没有固定正确答案，必须闭环去追：
         // 速度低于目标 → 加并发（试探服务端还能不能给更多）
 
         private static long _lastReviveTicks;
-        private static long _aimdBytes;
-        private static long _aimdLastTicks;
-        private static bool _aimdOn;
 
-        /// <summary>开关 AIMD（目标速度 &gt; 0 时才真正生效）。</summary>
-        public static void EnableAimd(bool on)
+        /// <summary>开关 AIMD（按任务独立；目标速度 &gt; 0 时才真正生效）。</summary>
+        public static void EnableAimd(bool on, long targetBps = 0, string taskId = "")
         {
-            _aimdOn = on;
+            TaskState st = StateOf(taskId);
+            st.AimdOn = on;
+            st.AimdTargetBps = targetBps > 0 ? targetBps : 0;
         }
 
-        /// <summary>当前任务期望的总流数（并发档位），由 FusionDownloader 在任务开始时设置。</summary>
-        private static int _targetStreams = 512;
-
         /// <summary>设置本次任务的并发档位（分片流总数），决定了池子该开几条连接。</summary>
-        public static void SetTargetStreams(int streams)
+        public static void SetTargetStreams(int streams, string taskId = "")
         {
             if (streams < 1) streams = 1;
             if (streams > GeZi.DownloadEngine.Planning.ChunkSplitter.MaxRealConcurrency)
                 streams = GeZi.DownloadEngine.Planning.ChunkSplitter.MaxRealConcurrency;
-            Volatile.Write(ref _targetStreams, streams);
+            StateOf(taskId).TargetStreams = streams;
         }
 
-        /// <summary>按当前目标流数算出该开几条连接。</summary>
-        private static int DesiredConnections()
+        /// <summary>按当前任务目标流数算出该开几条连接。</summary>
+        private static int DesiredConnections(string taskId)
         {
-            return ConnectionsFor(Volatile.Read(ref _targetStreams));
+            return ConnectionsFor(StateOf(taskId).TargetStreams);
         }
 
         /// <summary>给定分片流总数，该开几条 h2 连接（纯函数，T56 用自检钉住）。</summary>
@@ -218,90 +228,93 @@ namespace GeZi.DownloadEngine.Transport
             ReviveAll();
         }
 
-        private static void AddSample(int bytes)
+        private static void AddSample(string taskId, int bytes)
         {
-            if (_aimdOn) Interlocked.Add(ref _aimdBytes, bytes);
+            TaskState st = StateOf(taskId);
+            if (st.AimdOn) Interlocked.Add(ref st.AimdBytes, bytes);
         }
 
-        /// <summary>每秒评估一次：速度与目标差多少，就调一档并发。</summary>
-        private static void AimdTick()
+        /// <summary>每秒评估一次：速度与目标差多少，就调一档并发（按任务独立）。</summary>
+        private static void AimdTick(string taskId)
         {
-            if (!_aimdOn) return;
-
-            long target = 0;
-            try { target = GlobalRateLimiter.Instance.Rate; } catch { /* 读全局限速失败就当作不限速（target<=0 直接返回），只影响自适应并发档位，不影响下载。 */ }
-            if (target <= 0) return;   // 没设限速 = 没有目标，不干预
+            TaskState st = StateOf(taskId);
+            if (!st.AimdOn) return;
+            long target = st.AimdTargetBps;
+            if (target <= 0)
+            {
+                try { target = GlobalRateLimiter.Instance.Rate; } catch { target = 0; }
+            }
+            if (target <= 0) return;
 
             long now = DateTime.UtcNow.Ticks;
-            long last = Interlocked.Read(ref _aimdLastTicks);
+            long last = Interlocked.Read(ref st.AimdLastTicks);
             if (last != 0 && now - last < TimeSpan.TicksPerSecond) return;
-            long bytes = Interlocked.Exchange(ref _aimdBytes, 0);
-            Interlocked.Exchange(ref _aimdLastTicks, now);
-            if (last == 0) return;     // 第一个采样点只做基准
+            long bytes = Interlocked.Exchange(ref st.AimdBytes, 0);
+            Interlocked.Exchange(ref st.AimdLastTicks, now);
+            if (last == 0) return;
 
-            double speed = bytes;      // 1 秒窗口，字节数即 B/s
-
-
+            double speed = bytes;
             if (speed < target * 0.9)
             {
-                // 没吃满：加并发（每次 +4 流/连接，最多到上限）
-                int cur = Volatile.Read(ref _limitPerConn);
+                int cur = Volatile.Read(ref st.LimitPerConn);
                 if (cur < MaxStreamsPerConnection)
                 {
                     int next = cur + 4;
                     if (next > MaxStreamsPerConnection) next = MaxStreamsPerConnection;
-                    Volatile.Write(ref _limitPerConn, next);
+                    Volatile.Write(ref st.LimitPerConn, next);
                     WriteLog("[h2] AIMD 加并发 → " + next + " 流/连接（实测 "
                         + (bytes / 1024) + " KB/s，目标 " + (target / 1024) + " KB/s）");
                 }
-                Interlocked.Exchange(ref _aimdLastTicks, now);
+                Interlocked.Exchange(ref st.AimdLastTicks, now);
             }
             else if (speed > target * 1.05)
             {
-                // 温和收一档（12.5%）。这里不能用 StepDown —— 那是「连接被服务端
-                // 掐了」的语义，一步砍 25% 还会打「连接故障」日志，把真实故障淹没。
-                int cur = Volatile.Read(ref _limitPerConn);
+                int cur = Volatile.Read(ref st.LimitPerConn);
                 int next = cur * 7 / 8;
                 if (next < MinStreamsPerConnection) next = MinStreamsPerConnection;
                 if (next < cur)
                 {
-                    Volatile.Write(ref _limitPerConn, next);
+                    Volatile.Write(ref st.LimitPerConn, next);
                     WriteLog("[h2] AIMD 收一档 → " + next + " 流/连接（实测 "
                         + (bytes / 1024) + " KB/s，目标 " + (target / 1024) + " KB/s）");
                 }
             }
         }
 
-        /// <summary>探测式回升：降档之后每隔 无条件试升一档。</summary>
-        private static void MaybeProbeUp()
+        /// <summary>探测式回升：降档之后每隔一段时间无条件试升一档。</summary>
+        private static void MaybeProbeUp(string taskId)
         {
-            int cur = Volatile.Read(ref _limitPerConn);
+            TaskState st = StateOf(taskId);
+            int cur = Volatile.Read(ref st.LimitPerConn);
             if (cur >= MaxStreamsPerConnection) return;
-            long last = Interlocked.Read(ref _lastStepDownTicks);
+            long last = Interlocked.Read(ref st.LastStepDownTicks);
             if (last == 0) return;
             if (DateTime.UtcNow.Ticks - last < ProbeUpMs * TimeSpan.TicksPerMillisecond) return;
-            Interlocked.Exchange(ref _lastStepDownTicks, DateTime.UtcNow.Ticks);
+            Interlocked.Exchange(ref st.LastStepDownTicks, DateTime.UtcNow.Ticks);
             int next = cur + 8;
             if (next > MaxStreamsPerConnection) next = MaxStreamsPerConnection;
-            Volatile.Write(ref _limitPerConn, next);
+            Volatile.Write(ref st.LimitPerConn, next);
             WriteLog("[h2] 探测回升，在途上限升到 " + next + " 流/连接");
         }
 
-        /// <summary>成功打开一个请求后调用；攒够就升一档。</summary>
-        private static void NoteSuccess()
+        /// <summary>成功打开一个请求后调用；攒够就升一档（按任务独立）。</summary>
+        private static void NoteSuccess(string taskId)
         {
-            if (Interlocked.Increment(ref _successSinceRetire) < SuccessesPerStepUp) return;
-            Interlocked.Exchange(ref _successSinceRetire, 0);
-            int cur = Volatile.Read(ref _limitPerConn);
+            TaskState st = StateOf(taskId);
+            if (Interlocked.Increment(ref st.SuccessSinceRetire) < SuccessesPerStepUp) return;
+            Interlocked.Exchange(ref st.SuccessSinceRetire, 0);
+            int cur = Volatile.Read(ref st.LimitPerConn);
             int next = cur + 8;
             if (next > MaxStreamsPerConnection) next = MaxStreamsPerConnection;
-            if (next > cur) Volatile.Write(ref _limitPerConn, next);
+            if (next > cur) Volatile.Write(ref st.LimitPerConn, next);
         }
 
         /// <summary>一条 h2 连接，带在途计数、槽位和健康状态。</summary>
         private sealed class Conn
         {
             public HttpClient Client;
+            public string Host;
+            public string TaskId;
             public readonly SemaphoreSlim Slots = new SemaphoreSlim(MaxStreamsPerConnection, MaxStreamsPerConnection);
             public int InFlight;
             public int Failures;
@@ -339,17 +352,19 @@ namespace GeZi.DownloadEngine.Transport
                 foreach (var kv in inst._pools)
                 {
                     List<Conn> pool = kv.Value;
+                    if (pool.Count == 0) continue;
+                    string host = pool[0].Host;
+                    string taskId = pool[0].TaskId;
                     for (int i = 0; i < pool.Count; i++)
                     {
                         Conn old = pool[i];
                         if (!old.Retired) continue;
-                        // 在途请求还没跑完的先别动它，避免「已关闭 Safe handle」。
                         if (Volatile.Read(ref old.InFlight) > 0) continue;
-                        pool[i] = Create(kv.Key);
+                        pool[i] = Create(host, taskId);
                         old.Dispose();
                     }
 
-                    TrimIdle(pool);
+                    TrimIdle(pool, taskId);
                 }
             }
         }
@@ -376,7 +391,7 @@ namespace GeZi.DownloadEngine.Transport
                         long expect = (long)inflight * 8L * 1024;
                         if (expect < 64L * 1024) expect = 64L * 1024;
 
-                        if (SuppressRetire)
+                        if (StateOf(c.TaskId).SuppressRetire > 0)
                         {
                             c.LowSec = 0;
                             continue;
@@ -402,11 +417,11 @@ namespace GeZi.DownloadEngine.Transport
             }
         }
 
-        private static void TrimIdle(List<Conn> pool)
+        private static void TrimIdle(List<Conn> pool, string taskId)
         {
             // 2026-11-21：下限改成「当前并发档位需要的条数」，不再是固定 8 条。
             // 否则 1024 路跑完切回 128 路时，10 条空连接一直挂着占服务端连接名额。
-            int floor = DesiredConnections();
+            int floor = DesiredConnections(taskId);
             if (pool.Count <= floor) return;
 
             int idle = 0;
@@ -434,26 +449,25 @@ namespace GeZi.DownloadEngine.Transport
             }
         }
 
-        private List<Conn> PoolOf(string host)
+        private List<Conn> PoolOf(string host, string taskId)
         {
+            string key = (taskId ?? "") + "|" + host;
             lock (_gate)
             {
                 List<Conn> pool;
-                if (!_pools.TryGetValue(host, out pool))
+                if (!_pools.TryGetValue(key, out pool))
                 {
                     pool = new List<Conn>(MaxConnections);
-                    // 2026-11-21：初建数量跟着并发档位走，不再固定 8 条。
-                    // 128 路只建 3 条（省掉 5 次无谓握手），1024 路一次建满 12 条。
-                    int initial = DesiredConnections();
+                    int initial = DesiredConnections(taskId);
                     for (int i = 0; i < initial; i++)
-                        pool.Add(Create(host));
-                    _pools[host] = pool;
+                        pool.Add(Create(host, taskId));
+                    _pools[key] = pool;
                 }
                 return pool;
             }
         }
 
-        private static Conn Create(string host)
+        private static Conn Create(string host, string taskId)
         {
             var handler = new WinHttpHandler();
             // 2026-12-26：跟随系统代理开关对 h2 通道也要生效。
@@ -487,23 +501,21 @@ namespace GeZi.DownloadEngine.Transport
             // 长时间传输的请求整体掐掉。
             client.Timeout = Timeout.InfiniteTimeSpan;
 
-            return new Conn { Client = client };
+            return new Conn { Client = client, Host = host, TaskId = taskId ?? "" };
         }
 
         /// <summary>取一条连接并占用一个流槽。</summary>
-        private async Task<Conn> AcquireAsync(string host, CancellationToken cancel)
+        private async Task<Conn> AcquireAsync(string host, string taskId, CancellationToken cancel)
         {
-            List<Conn> pool = PoolOf(host);
+            List<Conn> pool = PoolOf(host, taskId);
 
             while (true)
             {
-                MaybeProbeUp();
+                MaybeProbeUp(taskId);
                 MaybeReviveAll();
-                AimdTick();
-                MaybeReportPool(host, pool);
-                // 均摊配额（路数 ÷ 连接数），而不是固定 96 —— 否则前几条连接被压满、
-                // 后面的连接一条流都分不到，等于白建 TCP。
-                int limit = StreamsPerConnectionNow();
+                AimdTick(taskId);
+                MaybeReportPool(host, pool, taskId);
+                int limit = StreamsPerConnectionNow(taskId);
                 // 枚举副本：ReviveAll 会在 _gate 内替换池元素，直接枚举原 List
                 // 会抛「集合已修改」。
                 List<Conn> scan;
@@ -534,19 +546,19 @@ namespace GeZi.DownloadEngine.Transport
                 // 🚨🚨 2026-11-21：槽全满时**先扩连接，再谈排队**。
                 if (pick != null)
                 {
-                    int desired = DesiredConnections();
+                    int desired = DesiredConnections(taskId);
                     bool grown = false;
                     lock (_gate)
                     {
                         while (pool.Count < desired && pool.Count < MaxConnections)
                         {
-                            pool.Add(Create(host));
+                            pool.Add(Create(host, taskId));
                             grown = true;
                         }
                     }
                     if (grown)
                     {
-                        MaybeReportPool(host, pool, true);
+                        MaybeReportPool(host, pool, taskId, true);
                         continue;   // 重新扫描：新连接还有空槽，直接领
                     }
                 }
@@ -554,17 +566,15 @@ namespace GeZi.DownloadEngine.Transport
                 if (pick == null)
                 {
                     // 全都被标记退役：重建一条顶上，别让下载卡死。
-                    lock (_gate) pick = ReviveOne(pool, host);
+                    lock (_gate) pick = ReviveOne(pool, host, taskId);
                     if (pick == null)
                     {
-                        // 没有可复用的退役连接 —— 说明是「并发比池子大」，
-                        // 按需扩容（上限 MaxConnections），而不是让请求排队干等。
-                        if (Grow(pool, host)) continue;
+                        if (Grow(pool, host, taskId)) continue;
 
-                        // 剩下 2200 多个分片只能报「池满」直接失败 —— 这就是 16:34:49
-                        if (Volatile.Read(ref _limitPerConn) < MaxStreamsPerConnection)
+                        TaskState st = StateOf(taskId);
+                        if (Volatile.Read(ref st.LimitPerConn) < MaxStreamsPerConnection)
                         {
-                            Volatile.Write(ref _limitPerConn, MaxStreamsPerConnection);
+                            Volatile.Write(ref st.LimitPerConn, MaxStreamsPerConnection);
                             WriteLog("[h2] 池已满，在途上限兜底顶回 " + MaxStreamsPerConnection + " 流/连接");
                             continue;
                         }
@@ -595,15 +605,14 @@ namespace GeZi.DownloadEngine.Transport
             }
         }
 
-        private static Conn ReviveOne(List<Conn> pool, string host)
+        private static Conn ReviveOne(List<Conn> pool, string host, string taskId)
         {
             for (int i = 0; i < pool.Count; i++)
             {
                 Conn old = pool[i];
                 if (!old.Retired) continue;
-                // 在途请求还没跑完的先别动它，避免又出现「已关闭 Safe handle」。
                 if (Volatile.Read(ref old.InFlight) > 0) continue;
-                Conn fresh = Create(host);
+                Conn fresh = Create(host, taskId);
                 pool[i] = fresh;
                 old.Dispose();
                 return fresh;
@@ -612,13 +621,13 @@ namespace GeZi.DownloadEngine.Transport
         }
 
         /// <summary>池子不够用（并发大于现有连接能承载的流数）时扩容一条，返回是否成功。</summary>
-        private bool Grow(List<Conn> pool, string host)
+        private bool Grow(List<Conn> pool, string host, string taskId)
         {
             lock (_gate)
             {
                 if (pool.Count >= MaxConnections) return false;
-                pool.Add(Create(host));
-                MaybeReportPool(host, pool, true);
+                pool.Add(Create(host, taskId));
+                MaybeReportPool(host, pool, taskId, true);
                 return true;
             }
         }
@@ -646,7 +655,7 @@ namespace GeZi.DownloadEngine.Transport
             if (Interlocked.Increment(ref conn.Failures) >= FailuresBeforeRetire)
             {
                 conn.Retired = true;
-                StepDown();
+                StepDown(conn.TaskId);
             }
         }
 
@@ -655,9 +664,10 @@ namespace GeZi.DownloadEngine.Transport
         {
             if (request == null) throw new ArgumentNullException("request");
 
-            // 多直链按链分池；单链走原来的 host 池，行为逐字不变。
+            // 多直链按链分池；2026-12-28：池 key 再加任务标识，任务间连接池隔离。
+            string taskId = request.TaskId ?? "";
             string poolKey = string.IsNullOrEmpty(request.PoolKey) ? request.Host : request.PoolKey;
-            Conn conn = await AcquireAsync(poolKey, cancel).ConfigureAwait(false);
+            Conn conn = await AcquireAsync(poolKey, taskId, cancel).ConfigureAwait(false);
             HttpResponseMessage resp = null;
             try
             {
@@ -744,7 +754,7 @@ namespace GeZi.DownloadEngine.Transport
                 }
 
                 MarkGood(conn);
-                NoteSuccess();
+                NoteSuccess(taskId);
                 ConnectionCounter.OnOpened();
                 result.Counted = true;
                 return result;
@@ -773,9 +783,12 @@ namespace GeZi.DownloadEngine.Transport
         /// <summary>给 上报读取字节数（AIMD 采样 + 连接级看门狗）。</summary>
         internal static void NoteRead(object conn, int bytes)
         {
-            AddSample(bytes);
             var c = conn as Conn;
-            if (c != null) Interlocked.Add(ref c.BytesIn, bytes);
+            if (c != null)
+            {
+                AddSample(c.TaskId, bytes);
+                Interlocked.Add(ref c.BytesIn, bytes);
+            }
         }
 
         /// <summary>给 归还流槽用（响应体释放时调用）。</summary>

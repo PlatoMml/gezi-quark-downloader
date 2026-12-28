@@ -169,17 +169,16 @@ public partial class DownloadService : AbstractDownloadService
     /// <summary>是否处于「服务端限速」自适应模式（降并发 + 暂停退役 + 暂停重连）。</summary>
     private volatile bool _throttleMode;
 
-    /// <summary>总速度连续低于本网盘掉速线的轮数（每轮 2 秒，5 轮 = 10 秒）。</summary>
-    private int _slowBelowFloorRounds;
-
     /// <summary>进入限速模式的时刻（用于「试降 30 秒看效果」和「最长 60 秒升回观察」）。</summary>
     private DateTime _throttleEnteredUtc;
 
     /// <summary>降并发前的总速度（字节/秒），用来判断「降了之后是变快还是变慢」。</summary>
     private double _throttleBaselineBps;
 
-    /// <summary>这家网盘降并发无效（每连接限速，降了更慢）—— 记住，以后不再降。</summary>
+    /// <summary>这家网盘降并发无效（每连接限速，降了更慢）—— 冷却期内不再降，到点可重试。</summary>
     private bool _throttleIneffective;
+    private DateTime _throttleIneffectiveUntilUtc = DateTime.MinValue;
+    private int _throttleStepPercent = 25;
 
     /// <summary>2026-12-28：退出限速后的冷却截止（避免 skip 分支下一轮立刻重新进入）。</summary>
     private DateTime _throttleCooldownUntilUtc = DateTime.MinValue;
@@ -194,39 +193,41 @@ public partial class DownloadService : AbstractDownloadService
             return;
         if (DateTime.UtcNow < _throttleCooldownUntilUtc)
             return;
-        // 这家网盘已经证明「降并发无效」（每连接限速），不再降，只提示（60 秒最多一条）。
+        // 降并发无效只冷却一段时间，不再永久放弃；到点后允许重新探测。
         if (_throttleIneffective)
         {
-            if ((DateTime.UtcNow - _lastThrottleNoticeUtc).TotalSeconds >= 60)
+            if (DateTime.UtcNow < _throttleIneffectiveUntilUtc)
             {
-                _lastThrottleNoticeUtc = DateTime.UtcNow;
-                Notify("限速中（该网盘降并发无效，保持 " + (Options.UserParallelCount > 0 ? Options.UserParallelCount : Options.ParallelCount) + " 并发）");
+                if ((DateTime.UtcNow - _lastThrottleNoticeUtc).TotalSeconds >= 60)
+                {
+                    _lastThrottleNoticeUtc = DateTime.UtcNow;
+                    Notify("限速中（降并发暂未改善，保持 " + (Options.UserParallelCount > 0 ? Options.UserParallelCount : Options.ParallelCount) + " 并发）");
+                }
+                return;
             }
-            return;
+            _throttleIneffective = false;
         }
         _throttleMode = true;
         _throttleEnteredUtc = DateTime.UtcNow;
         _throttleBaselineBps = baselineBps;
         Options.SuppressRetire = true;
-        H2ChunkTransport.AddSuppressRetire(true);
+        H2ChunkTransport.AddSuppressRetire(true, Options.TaskId);
 
         int user = Options.UserParallelCount > 0 ? Options.UserParallelCount : Options.ParallelCount;
-        // 按网盘分家：夸克/UC 512 路摊薄，降 1/4；阿里 64 路降 1/2；
-        // 其余网盘（迅雷/移动/115/天翼/PikPak）只温和降 1/4，保底 16 路 ——
-        // 稳定性优先，但不把用户要的速度一刀切砍没。
-        int reduced;
-        if (Options.PanKind == (int)GeZi.Core.Api.PanKind.Quark
-            || Options.PanKind == (int)GeZi.Core.Api.PanKind.Uc)
-            reduced = Math.Max(64, user / 4);
-        else if (Options.PanKind == (int)GeZi.Core.Api.PanKind.Aliyun)
-            reduced = Math.Max(32, user / 2);
-        else
-            reduced = Math.Max(16, user * 3 / 4);
+        // 2026-12-28：不再按网盘写死降幅/保底；按本任务当前并发做一步自适应下调，
+        // 降后 30 秒看实测响应：无效则恢复并冷却，仍低则继续小步下调，恢复后逐步升回用户设置。
+        int step = _throttleStepPercent;
+        if (step < 10) step = 10;
+        if (step > 50) step = 50;
+        int cut = Math.Max(1, user * step / 100);
+        int reduced = user - cut;
+        if (reduced >= user) reduced = user - 1;
+        if (reduced < 1) reduced = 1;
 
         if (reduced < user)
         {
             _climbCap = reduced;
-            Notify("限速：并发 " + user + "→" + reduced);
+            Notify("限速：并发 " + user + "→" + reduced + "（按本任务实测自适应）");
         }
     }
 
@@ -236,10 +237,9 @@ public partial class DownloadService : AbstractDownloadService
         if (!_throttleMode)
             return;
         _throttleMode = false;
-        _slowBelowFloorRounds = 0;
         _throttleCooldownUntilUtc = DateTime.UtcNow.AddSeconds(30);
         Options.SuppressRetire = false;
-        H2ChunkTransport.AddSuppressRetire(false);
+        H2ChunkTransport.AddSuppressRetire(false, Options.TaskId);
 
         int user = Options.UserParallelCount > 0 ? Options.UserParallelCount : Options.ParallelCount;
         if (_climbCap != 0)
@@ -356,22 +356,10 @@ public partial class DownloadService : AbstractDownloadService
             if (s.Value < threshold) slowCount++;
         }
 
-        // 2026-12-21：按网盘掉速线判定「服务端限速」。
+        // 2026-12-28：不再按网盘写死掉速线；整体限速由 OverallSlowGate 按本任务实测判定，
+        // 进入后按本任务当前并发自适应步降，恢复后升回用户设置。
         double totalBpsNow = 0;
         foreach (var s0 in speeds) totalBpsNow += s0.Value;
-        long panFloorBps = (long)GeZi.Core.Support.PanHealPolicy.FloorBpsFor(Options.PanKind);
-        if (speeds.Count >= 4 && totalBpsNow > 0 && totalBpsNow < panFloorBps)
-        {
-            _slowBelowFloorRounds++;
-            if (_slowBelowFloorRounds >= 5)
-                EnterThrottleMode(totalBpsNow);
-        }
-        else
-        {
-            _slowBelowFloorRounds = 0;
-            if (_throttleMode && totalBpsNow >= panFloorBps * 1.5)
-                ExitThrottleMode();
-        }
 
         // ② 试降失败：降后 30 秒总速反而下降 >20% ⇒ 这家是「每连接限速」，降了更慢，升回并记住不再降；
         if (_throttleMode)
@@ -379,13 +367,34 @@ public partial class DownloadService : AbstractDownloadService
             double throttleSec = (DateTime.UtcNow - _throttleEnteredUtc).TotalSeconds;
             if (throttleSec >= 30 && totalBpsNow < _throttleBaselineBps * 0.8)
             {
+                // 降了反而更慢：恢复用户设置，冷却 5 分钟后允许再探测，不再永久放弃。
                 _throttleIneffective = true;
+                _throttleIneffectiveUntilUtc = DateTime.UtcNow.AddMinutes(5);
                 ExitThrottleMode();
-                Notify("限速：降并发无效，已恢复");
+                Notify("限速：降并发无效，已恢复；稍后会再试");
             }
             else if (throttleSec >= 60)
             {
-                ExitThrottleMode();
+                if (totalBpsNow < _throttleBaselineBps * 0.95 && _climbCap > 1)
+                {
+                    int cur = _climbCap;
+                    int next = Math.Max(1, cur * 3 / 4);
+                    if (next < cur)
+                    {
+                        _climbCap = next;
+                        _throttleBaselineBps = totalBpsNow;
+                        _throttleEnteredUtc = DateTime.UtcNow;
+                        Notify("限速：继续小步降到 " + next + "（按本任务实测自适应）");
+                    }
+                    else
+                    {
+                        ExitThrottleMode();
+                    }
+                }
+                else
+                {
+                    ExitThrottleMode();
+                }
             }
         }
 

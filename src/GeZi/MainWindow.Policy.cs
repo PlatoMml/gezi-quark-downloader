@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (WPF/net48)
+﻿// GeZi —— 多网盘下载器 (WPF/net48)
 
 // ---- 本文件是 MainWindow 的 partial 之一（2026-12-05 新增） ----
 
@@ -32,9 +32,7 @@ namespace GeZi
                 GeZi.DownloadEngine.Transport.H2ChunkTransport.MaxConnections = _settings.H2MaxConnections;
 
                 int tier = GeZi.Core.Support.SpeedTier.Normalize(p.SpeedTier);
-                // 显式档位就是用户的选择（标准 512 也一样），不再转成 0 走自动推导。
-                GeZi.DownloadEngine.DownloadScheduler.ExplicitTier = GeZi.Core.Support.SpeedTier.Ceiling(tier);
-                GeZi.DownloadEngine.DownloadScheduler.PlannedTasks = p.ConcurrentTasks > 0 ? p.ConcurrentTasks : 3;
+                GeZi.DownloadEngine.DownloadScheduler.GlobalRateLimitBytes = p.TotalSpeedCapBytes;
 
                 LogDetail("策略 v" + p.Revision + "：并发 夸克 " + p.ThreadsFor(PanKind.Quark)
                     + " / UC " + p.ThreadsFor(PanKind.Uc)

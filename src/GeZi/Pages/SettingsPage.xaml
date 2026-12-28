@@ -1,4 +1,4 @@
-<UserControl x:Class="GeZi.SettingsPage"
+﻿<UserControl x:Class="GeZi.SettingsPage"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:GeZi"
@@ -740,7 +740,7 @@
                                                             HorizontalAlignment="Left">
                                                     <Border CornerRadius="6" Background="{DynamicResource PrimaryLightBrush}"
                                                             Padding="8,3" VerticalAlignment="Center" Margin="0,0,8,0">
-                                                        <TextBlock Text="磁盘缓存" FontSize="11" FontWeight="SemiBold"
+                                                        <TextBlock Text="内存写缓冲" FontSize="11" FontWeight="SemiBold"
                                                                    VerticalAlignment="Center"
                                                                    Foreground="{DynamicResource PrimaryBrush}"/>
                                                     </Border>
@@ -748,7 +748,7 @@
                                                             Background="{DynamicResource SurfaceSunkenBrush}"
                                                             Padding="3" Height="30"
                                                             HorizontalAlignment="Left"
-                                                            ToolTip="内存写缓存（临时中转站）总预算；自动 = 128 MB 按任务平分">
+                                                            ToolTip="内存写缓冲（临时中转站，不是磁盘缓存）总预算；自动 = 128 MB 按实际活跃任务平分">
                                                         <Grid local:SegmentedSlider.IsEnabled="True"
                                                               local:SegmentedSlider.Thumb="{x:Reference MemBufThumb}">
                                                             <Border x:Name="MemBufThumb" CornerRadius="6"

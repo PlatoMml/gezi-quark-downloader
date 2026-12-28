@@ -1,4 +1,4 @@
-// GeZi 鸽子下载器 — 多网盘下载器
+﻿// GeZi 鸽子下载器 — 多网盘下载器
 
 using GeZi.DownloadEngine.Framework;
 using GeZi.DownloadEngine.Framework.Extensions.Logging;
@@ -44,6 +44,13 @@ public sealed class SharedFileStorage : IChunkStorage
     }
 
     public string Name => "shared";
+
+    /// <summary>2026-12-28：运行中调整内存写缓冲上限（由调度器在设置变更时调用）。</summary>
+    public long MaxMemoryBufferBytes
+    {
+        get => _inner.MaxMemoryBufferBytes;
+        set => _inner.MaxMemoryBufferBytes = value;
+    }
 
     public bool CanWrite => !_disposed && _inner.CanWrite;
 
@@ -111,13 +118,20 @@ public sealed class SharedFileStorage : IChunkStorage
     }
 
     /// <summary>共写模式下「旁路写」就是普通写 —— 本来就是按偏移随机写，没有连续前缀的概念。</summary>
-    public void WriteBypass(long position, byte[] bytes, int length)
+    public bool WriteBypass(long position, byte[] bytes, int length)
     {
-        if (length <= 0 || bytes == null) return;
-        // 同步等待：调用方（DownloadService 的 moov 优先）在启动阶段顺序调用，
-        // 这里写成同步只是为了接口简单；内部仍走 ConcurrentStream 的队列。
-        try { _inner.WriteAsync(position, bytes, length, false).GetAwaiter().GetResult(); }
-        catch { /* moov 优先是「尽力而为」，失败不影响主流程 */ }
+        if (length <= 0 || bytes == null) return false;
+        // 同步等待：调用方（moov 优先/边下边看救援）需要知道是否真正写入成功，失败不能记账。
+        try
+        {
+            _inner.WriteAsync(position, bytes, length, false).GetAwaiter().GetResult();
+            return true;
+        }
+        catch
+        {
+            // 旁路写失败不影响主流程，但调用方不得把它记成已写入。
+            return false;
+        }
     }
 
     public void Dispose()

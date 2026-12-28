@@ -1,4 +1,4 @@
-using GeZi.DownloadEngine.Framework.Extensions.Logging;
+﻿using GeZi.DownloadEngine.Framework.Extensions.Logging;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -525,7 +525,11 @@ public class ConcurrentStream : TaskStateManagement, IDisposable
         {
             if (_stream?.CanWrite == true)
             {
-                _stream.Flush();
+                // 2026-12-28：收尾/取消（force）真正 fsync 到磁盘；周期刷盘仍只 Flush，避免每片 fsync 拖慢速度。
+                if (force && _stream is FileStream fs)
+                    fs.Flush(true);
+                else
+                    _stream.Flush();
             }
         }
 

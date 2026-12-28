@@ -898,15 +898,13 @@ namespace GeZi
         /// <param name="budget">0 = 用全局 （512）—— 单网盘批走这条，行为与改造前逐字一致。</param>
         private int[] AllocateThreads(IList<long> sizes, PanKind kind, int budget)
         {
+            // 2026-12-28：多任务各自独立，不再按总预算/分桶预算摊薄；每个任务拿自己的网盘设置（最高 2048）。
             int cap = ThreadsFor(kind);
-            // 分桶预算小于上限时，单文件不超预算。
-            if (budget > 0 && budget < cap) cap = budget;
             return GeZi.DownloadEngine.ThreadAllocator.Allocate(
                 sizes,
                 cap,
-                budget > 0 ? budget : DownloadConnBudget,
+                cap,
                 MinThreadsPerFile,
-                // 并发上限约束同时量级。
                 EffectiveConcurrentTasks());
         }
 
@@ -952,10 +950,8 @@ namespace GeZi
             {
                 var sub = new List<long>(kv.Value.Count);
                 foreach (int i in kv.Value) sub.Add(sizes[i]);
-                // 🚨每桶各用己预算。
-                int bucketBudget = DownloadSizing.PanBucketBudget(
-                    DownloadConnBudget, kv.Value.Count, n, MinThreadsPerFile);
-                var subAlloc = AllocateThreads(sub, kv.Key, bucketBudget);
+                // 2026-12-28：每桶各自独立，不再按整批任务数分预算。
+                var subAlloc = AllocateThreads(sub, kv.Key, 0);
                 for (int j = 0; j < kv.Value.Count && j < subAlloc.Length; j++)
                     result[kv.Value[j]] = subAlloc[j];
             }

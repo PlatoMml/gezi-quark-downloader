@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
@@ -161,6 +161,9 @@ public class DownloadConfiguration : ICloneable, INotifyPropertyChanged
         get { return _batchMaxBytes; }
         set { _batchMaxBytes = value; }
     }
+
+    /// <summary>2026-12-28：任务标识（用于每任务重连配额/H2 上下文隔离）。</summary>
+    public string TaskId { get; set; } = "";
 
     /// <summary>是否启用「慢连接抢占」（动态再切分）。</summary>
     /// <summary>是否启用「播放优先级」（边下边看）。</summary>

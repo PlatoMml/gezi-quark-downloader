@@ -1,4 +1,4 @@
-// GeZi 鸽子下载器
+﻿// GeZi 鸽子下载器
 
 using System;
 using GeZi.Core.Support;
@@ -49,6 +49,9 @@ namespace GeZi.DownloadEngine.Transport
 
         /// <summary>连接池键。null = 按 分池（单链的老行为）。</summary>
         public string PoolKey;
+
+        /// <summary>2026-12-28：任务标识；H2 连接池/自适应状态按任务隔离。</summary>
+        public string TaskId;
 
         /// <summary>路径 + 查询串。</summary>
         public string PathAndQuery

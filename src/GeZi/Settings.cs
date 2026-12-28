@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 using System;
 using System.Collections.Generic;
@@ -406,6 +406,10 @@ namespace GeZi
             if (s.H2MaxConnections > 64) s.H2MaxConnections = 64;
             if (s.H2MaxConnections < 2) s.H2MaxConnections = 2;
             if (s.ConcurrentTasks <= 0) s.ConcurrentTasks = 3;
+            // 2026-12-28：内存写缓冲只允许 0/64/128/256/512；非法值归 0（自动），避免界面显示 Auto 实际仍用非法值。
+            if (s.MemoryBufferMb != 0 && s.MemoryBufferMb != 64 && s.MemoryBufferMb != 128
+                && s.MemoryBufferMb != 256 && s.MemoryBufferMb != 512)
+                s.MemoryBufferMb = 0;
             // 老配置无 ClipboardAutoParseSet→默认「开」，免 false 静默关功能（见属性注释）。
             if (!s.ClipboardAutoParseSet) s.ClipboardAutoParse = true;
             // 2026-12-23：迅雷旧默认 16 迁移到 8（16 路实测部分分片 503）。

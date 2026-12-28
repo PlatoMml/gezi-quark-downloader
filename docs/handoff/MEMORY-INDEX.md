@@ -1,4 +1,4 @@
-# 记忆索引 —— 30,000 行开发记忆怎么用
+﻿# 记忆索引 —— 30,000 行开发记忆怎么用
 
 > 原始记忆**不在仓库里**：`C:\Users\dove\Desktop\测试\记忆\`（91 份专题 + 归档，约 2.2 MB）
 > 与 `C:\Users\dove\Desktop\GeZi\AGENTS.md`（2,202 行，旧工作区红线版）。本文件只是索引。
@@ -43,8 +43,8 @@
 | # | 记忆里的说法（原位置） | 现在的事实（以代码为准） | 严重度 |
 |---|---|---|---|
 | D1 | `MEMORY-DETAIL.md:43`「写盘只走独立分片边合并，`SharedFile` 架空保留枚举值」 | **完全反转**：`DiskMedia.StorageModeForPath` 恒返回 `Shared`；顺序写（`SequentialFileStorage`/`FragmentMergeStorage`）实现保留、产品不调用 | 🔴 照记忆改会换掉落盘方式 |
-| D2 | `12-…`/`10-…`「`MaxRealConcurrency = 512`（唯一权威）」 | `ChunkSplitter.MaxRealConcurrency` = **4096** | 🔴 照记忆改会砍到 1/8 并发 |
-| D3 | `MEMORY-DETAIL.md:72`「已在 `NetworkConfig.Apply(512)` 设掉」 | `App.xaml.cs` 调 `Apply(ThreadAllocator.DefaultBudget)`，`DefaultBudget` = 4096；数值与调用形态都过期 | 🔴 同上 |
+| D2 | `12-…`/`10-…`「`MaxRealConcurrency = 512`（唯一权威）」 | `ChunkSplitter.MaxRealConcurrency` = **2048**（2026-12-28 单任务最高 2048） | 🔴 照记忆改会砍到 1/4 并发 |
+| D3 | `MEMORY-DETAIL.md:72`「已在 `NetworkConfig.Apply(512)` 设掉」 | `App.xaml.cs` 调 `Apply(ThreadAllocator.DefaultBudget)`，`DefaultBudget` = 2048；数值与调用形态都过期 | 🔴 同上 |
 | D4 | `11-…:150`「`StorageMode` 是 int，默认 1，`WriteMode` 已物理删除」 | `Settings.StorageModeText` 是**字符串**序列化面（兼容老枚举名），`StorageMode` 默认 **2** | 🟡 结论不倒，记载不精确 |
 | D5 | `83-…:74`「`GitHubReleaseChecker.RepoName` 保持 `gezi-quark-downloader`」 | 常量已是 `GeZi-downloader`（84 号记忆同一天就改了）——记忆内部自相矛盾 | 🔴 照 83 改会指回旧仓库 |
 | D6 | `83-…:33`「`UpdatePromptWindow` 只有旧关于窗调用」 | 主流程 `MainWindow.Misc.ShowUpdatePrompt` 与 `AboutWindow` 两处都调；该句描述的是修复前 | 🟡 单读该行会得出反结论 |

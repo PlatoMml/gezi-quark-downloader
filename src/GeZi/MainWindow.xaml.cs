@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 using System;
 using System.Collections.Generic;
@@ -1396,7 +1396,10 @@ namespace GeZi
                 var candidates = new List<TaskItem>();
                 foreach (var t in _tasks)
                 {
-                    if (t == null || t.State != JobState.Failed || t.Job == null) continue;
+                    if (t == null || t.Job == null) continue;
+                    bool canContinue = t.State == JobState.Failed
+                        || (t.State == JobState.Paused && !string.IsNullOrEmpty(t.Error));
+                    if (!canContinue) continue;
                     if (t.FailedAtUtc == DateTime.MinValue) continue;
 
                     bool retryable = GeZi.Core.Support.RetryPolicy.IsRetryableFailure(t.Error);
@@ -1423,7 +1426,7 @@ namespace GeZi
 
                     LogDetail("[自动重试] " + t.Name + " 第 " + (rounds + 1) + "/"
                         + GeZi.Core.Support.AutoRetryPolicy.MaxRounds
-                        + " 次（" + (int)(now - t.FailedAtUtc).TotalSeconds + " 秒前失败："
+                        + " 次（" + (int)(now - t.FailedAtUtc).TotalSeconds + " 秒前未完成："
                         + (t.Error ?? "原因未知") + "）。进度会从断点继续。");
                     RetryFailedTask(t, manual: false);
                 }

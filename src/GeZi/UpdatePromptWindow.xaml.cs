@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 using System;
 using System.Windows;
@@ -203,7 +203,7 @@ namespace GeZi
             if (s.Phase == "failed")
             {
                 ShowProgressUi();
-                ProgressTitle.Text = "下载失败";
+                ProgressTitle.Text = "更新包未完成，可重试";
                 ProgressPercent.Text = "";
                 ProgressDetail.Text = s.Message ?? "";
                 ProgressSpeed.Text = "";

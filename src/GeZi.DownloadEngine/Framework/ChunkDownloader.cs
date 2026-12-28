@@ -1,4 +1,4 @@
-using GeZi.DownloadEngine.Framework.Extensions.Helpers;
+﻿using GeZi.DownloadEngine.Framework.Extensions.Helpers;
 using GeZi.DownloadEngine.Framework.Extensions.Logging;
 using System;
 using System.Collections.Generic;
@@ -68,8 +68,7 @@ internal class ChunkDownloader
         }
         if (e.PropertyName == nameof(_configuration.MaximumBytesPerSecond))
         {
-            // 全局限速器吃总速率，不按并发均分
-            GlobalRateLimiter.Instance.SetRate(_configuration.MaximumBytesPerSecond);
+            // 2026-12-28：全局限速由宿主统一设置，任务不覆盖；这里只更新本流上限。
             if (_sourceStream?.CanRead == true)
                 _sourceStream.BandwidthLimit = _configuration.MaximumSpeedPerChunk;
         }
@@ -85,16 +84,29 @@ internal class ChunkDownloader
         }
         catch (FatalChunkException)
         {
-            // 资源变更/区间不符：重试无益，直接上抛作废
-            _logger?.LogCritical($"分片 {Chunk.Id} 致命错误：源文件已变化或区间不符");
+            // 资源变更/区间不符：保留进度，交给上层转「可继续」状态
+            _logger?.LogWarning($"分片 {Chunk.Id} 区间异常：源文件已变化或区间不符，保留进度待继续");
             throw;
         }
         catch (RangeIgnoredException ignored)
         {
             // 2026-11-07：服务端未回 206 但在容忍内——按失败请求计，非主动放弃。
             _logger?.LogWarning(
-                $"分片 {Chunk.Id} 服务端忽略了 Range（第 {ignored.Occurrence} 次，仍在容忍范围内），"
-                + "本次按普通失败重试，不判定下载失败");
+                $"分片 {Chunk.Id} 服务端区间响应异常（第 {ignored.Occurrence} 次），"
+                + "本次按普通重试处理，不判定下载失败");
+            // 2026-12-28：连续异常时让出连接冷却，避免无限重试打满 CPU/连接。
+            int rounds = Chunk.MarkNoProgress();
+            int stallRounds = _configuration.StalledChunkRounds;
+            if (stallRounds > 0 && rounds >= stallRounds)
+            {
+                int cooldown = _configuration.StalledChunkCooldownSeconds;
+                Chunk.MarkCooldown(cooldown);
+                Chunk.TouchProgress();
+                _logger?.LogWarning(
+                    $"分片 {Chunk.Id} 连续 {rounds} 轮区间响应异常，让出连接 {cooldown} 秒，其它分片继续；"
+                    + "到点自动重试，续传点已保留。");
+                return Chunk;
+            }
             return await ContinueWithDelay(downloadRequest, pause, cancelToken).ConfigureAwait(false);
         }
         catch (LinkRefreshedException refreshed)
@@ -331,14 +343,16 @@ internal class ChunkDownloader
 
                         throw new FatalChunkException(
                             $"资源在下载期间发生变化（分片 {Chunk.Id} 请求区间，服务端回了 200 而非 206）。" +
-                            "为避免产出损坏文件，本次下载作废。");
+                            "已保留已下载部分，重新取链或点重试后可继续。");
                     }
 
                     if (guard == ChunkGuardResult.StartMismatch)
                     {
-                        throw new FatalChunkException(
-                            $"服务端返回的区间起点不符（分片 {Chunk.Id} 请求 {chunkRequest.Start}，" +
-                            $"服务端 {response.ContentRangeStart}）。为避免写错位，本次下载作废。");
+                        // 2026-12-28：206 缺 Content-Range/起点不符不判死任务；按可重试处理，保留进度，换链/退避后再试。
+                        throw new RangeIgnoredException(
+                            $"分片 {Chunk.Id} 的 206 区间头缺失或不符（请求 {chunkRequest.Start}-{chunkRequest.End}，" +
+                            $"服务端起点 {response.ContentRangeStart}、总长 {response.ContentRangeTotal}），本次不写入，重试/换链。",
+                            1);
                     }
 
                     _logger?.LogDebug($"分片 {Chunk.Id} 已连接：HTTP {response.StatusCode}，通道 {_transport.Name}");
@@ -380,6 +394,7 @@ internal class ChunkDownloader
     private ChunkRequest BuildChunkRequest(Request downloadRequest)
     {
         var chunkRequest = new ChunkRequest();
+        chunkRequest.TaskId = _configuration.TaskId;
         int linkIndex;
         chunkRequest.Url = PickChunkUrl(downloadRequest.Address.AbsoluteUri, out linkIndex);
         _linkIndex = linkIndex;
@@ -493,7 +508,7 @@ internal class ChunkDownloader
                     // 慢检测分支已有两闸，口径须一致。
                     if (Chunk.SpeedReconnectCount < _configuration.MaxSpeedReconnects
                         && (forcedReconnect
-                            || (!_configuration.SuppressSlowReconnect && SpeedReconnectGovernor.TryAcquire())))
+                            || (!_configuration.SuppressSlowReconnect && SpeedReconnectGovernor.TryAcquire(_configuration.TaskId))))
                     {
                         Chunk.SpeedReconnectCount++;
                         _logger?.LogWarning(
@@ -591,7 +606,7 @@ internal class ChunkDownloader
 
                             if (bps < lowestSpeed && worthReconnect &&
                                 Chunk.SpeedReconnectCount < _configuration.MaxSpeedReconnects &&
-                                (isHeadChunk || (!_configuration.SuppressSlowReconnect && SpeedReconnectGovernor.TryAcquire())))
+                                (isHeadChunk || (!_configuration.SuppressSlowReconnect && SpeedReconnectGovernor.TryAcquire(_configuration.TaskId))))
                             {
                                 Chunk.SpeedReconnectCount++;
                                 _logger?.LogWarning(

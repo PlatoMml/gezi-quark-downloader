@@ -1,4 +1,4 @@
-// GeZi 鸽子下载器 — 多网盘下载器
+﻿// GeZi 鸽子下载器 — 多网盘下载器
 
 using System;
 using System.IO;
@@ -36,6 +36,6 @@ public interface IChunkStorage : IDisposable
     /// <summary>把文件长度直接设为 （预分配）。</summary>
     void EnsureLength(long totalBytes);
 
-    /// <summary>「旁路写」：把数据直接写到指定偏移，不参与连续前缀的排空逻辑。</summary>
-    void WriteBypass(long position, byte[] bytes, int length);
+    /// <summary>「旁路写」：把数据直接写到指定偏移，不参与连续前缀的排空逻辑。返回是否真正写入成功。</summary>
+    bool WriteBypass(long position, byte[] bytes, int length);
 }

@@ -1,4 +1,4 @@
-<UserControl x:Class="GeZi.TasksPage"
+﻿<UserControl x:Class="GeZi.TasksPage"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:GeZi"
@@ -77,11 +77,11 @@
                                                      Style="{StaticResource FilterTabRadio}"
                                                      Checked="OnTaskFilterChanged"
                                                      AutomationProperties.Name="进行中的任务"/>
-                                        <RadioButton x:Name="TaskFilterFailed" Content="失败/跳过"
+                                        <RadioButton x:Name="TaskFilterFailed" Content="未完成/跳过"
                                                      GroupName="TaskFilter"
                                                      Style="{StaticResource FilterTabRadio}"
                                                      Checked="OnTaskFilterChanged"
-                                                     AutomationProperties.Name="失败的任务"/>
+                                                     AutomationProperties.Name="未完成或跳过的任务"/>
                                         <RadioButton Content="已完成"
                                                      GroupName="TaskFilter"
                                                      Style="{StaticResource FilterTabRadio}"

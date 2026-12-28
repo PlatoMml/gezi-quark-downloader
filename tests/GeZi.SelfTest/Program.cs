@@ -388,7 +388,8 @@ namespace GeZi.SelfTest
                   && policy.DefaultThreadsFor(PanKind.C139) == 64
                   && policy.DefaultThreadsFor(PanKind.Tianyi) == 32
                   && policy.DefaultThreadsFor(PanKind.PikPak) == 32);
-            Check("heal.new_floors", GeZi.Core.Support.PanHealPolicy.FloorBpsFor((int)PanKind.Pan115) == 1024 * 1024
+            Check("heal.new_floors", GeZi.Core.Support.PanHealPolicy.FloorBpsFor((int)PanKind.Pan115) == 0
+                  && GeZi.Core.Support.PanHealPolicy.FloorBpsFor((int)PanKind.Quark) == 0
                   && GeZi.Core.Support.PanHealPolicy.ReasonFor((int)PanKind.PikPak).Contains("PikPak"));
             var bare139 = PanUrlParser.Parse("yun.139.com/w/i/AbC12345");
             Check("parse.bare_139", bare139 != null && bare139.Kind == PanKind.C139);
@@ -2799,21 +2800,13 @@ namespace GeZi.SelfTest
             }
 
 
-            double xunlei = GeZi.Core.Support.PanHealPolicy.FloorBpsFor(3);
-            Check("panheal.xunlei_floor", Math.Abs(xunlei - 512 * 1024) < 1,
-                "迅雷掉速线 0.5 MB/s（它峰值只有 0.6~1.5）");
-
-            double aliyun = GeZi.Core.Support.PanHealPolicy.FloorBpsFor(2);
-            Check("panheal.aliyun_floor", Math.Abs(aliyun - 1024 * 1024) < 1,
-                "阿里掉速线 1 MB/s（单 IP 硬限 2.5）");
-
-            double quark = GeZi.Core.Support.PanHealPolicy.FloorBpsFor(0);
-            Check("panheal.quark_floor", Math.Abs(quark - 5 * 1024 * 1024) < 1,
-                "夸克掉速线 5 MB/s（它能到 30+）");
-
-            Check("panheal.floors_ordered", xunlei < GeZi.Core.Support.PanHealPolicy.FloorBpsFor(1)
-                && GeZi.Core.Support.PanHealPolicy.FloorBpsFor(1) < quark,
-                "阈值顺序必须与各家实测上限一致");
+            // 2026-12-28：不再按网盘写死绝对掉速线；由任务自身基线/相对下降判断。
+            foreach (int kind in new[] { 0, 1, 2, 3, 4, 5, 6, 7 })
+            {
+                Check("panheal.no_hard_floor_" + kind,
+                    GeZi.Core.Support.PanHealPolicy.FloorBpsFor(kind) == 0,
+                    "网盘 #" + kind + " 不应有写死的绝对掉速线");
+            }
 
             foreach (int kind in new[] { 0, 1, 2, 3 })
             {
@@ -3241,14 +3234,14 @@ namespace GeZi.SelfTest
             // 断言区间：不超上限、不低于下限（否则背压、吞吐塌）。
             long hddBuf = GeZi.Core.Support.DownloadSizing.MemoryBufferBytes(true);
             Check("membuffer.hdd_bounded",
-                hddBuf >= 16L * 1024 * 1024 && hddBuf <= 64L * 1024 * 1024,
-                "机械盘单任务写缓冲必须落在 16~64MB，实=" + hddBuf);
+                hddBuf >= 16L * 1024 * 1024 && hddBuf <= 128L * 1024 * 1024,
+                "机械盘单任务写缓冲必须落在 16~128MB（默认总预算按活跃任务分），实=" + hddBuf);
 
-            // ⑩ 固态上限 256MB；两者皆远小于 long.MaxValue。
+            // ⑩ 固态不再被 32MB 硬上限压住；默认 128MB 按活跃任务分。
             long ssdBuf = GeZi.Core.Support.DownloadSizing.MemoryBufferBytes(false);
             Check("membuffer.ssd_bounded",
-                ssdBuf >= 16L * 1024 * 1024 && ssdBuf <= 32L * 1024 * 1024,
-                "固态盘单任务写缓冲必须落在 16~32MB，实=" + ssdBuf);
+                ssdBuf >= 16L * 1024 * 1024 && ssdBuf <= 128L * 1024 * 1024,
+                "固态盘单任务写缓冲必须落在 16~128MB，实=" + ssdBuf);
 
             // ⑪ 机械缓冲 ≥ 固态（写慢需吸收突发）。
             Check("membuffer.hdd_ge_ssd",
@@ -3838,14 +3831,14 @@ namespace GeZi.SelfTest
                 GeZi.Core.Support.PanConnBudget.SoftCap(512, 2) == 512,
                 "两个任务时份额 256、×2 顶到 512，大文件仍可吃满");
             Check("pan.soft_four",
-                GeZi.Core.Support.PanConnBudget.SoftCap(512, 4) == 256,
-                "四个任务时软上限 256，防单个超大文件吃光整批");
+                GeZi.Core.Support.PanConnBudget.SoftCap(512, 4) == 512,
+                "多任务各自独立，不再按任务数摊薄");
             Check("pan.soft_xunlei_two",
                 GeZi.Core.Support.PanConnBudget.SoftCap(16, 2) == 16,
                 "迅雷两任务时软上限仍被夹在本网盘预算 16，不超额");
             Check("pan.soft_aliyun_six",
-                GeZi.Core.Support.PanConnBudget.SoftCap(64, 6) == 20,
-                "阿里六任务时份额 10、×2 = 20");
+                GeZi.Core.Support.PanConnBudget.SoftCap(64, 6) == 64,
+                "阿里六任务时各自独立，不再摊薄");
             Check("pan.soft_zero_budget",
                 GeZi.Core.Support.PanConnBudget.SoftCap(0, 1) == 1,
                 "预算为 0 时返回 1，不返回 0（0 会让租约死锁）");
@@ -3855,17 +3848,17 @@ namespace GeZi.SelfTest
                 GeZi.Core.Support.PanConnBudget.BlockingMinimum(16, 1) == 16,
                 "迅雷单任务阻塞拿满 16 条");
             Check("pan.block_xunlei_two",
-                GeZi.Core.Support.PanConnBudget.BlockingMinimum(16, 2) == 8,
-                "🚨 迅雷两个任务必须各拿 8 —— 都坚持 16 会让第二个假死排队");
+                GeZi.Core.Support.PanConnBudget.BlockingMinimum(16, 2) == 16,
+                "多任务各自独立，迅雷每个任务都可拿满 16");
             Check("pan.block_xunlei_four",
-                GeZi.Core.Support.PanConnBudget.BlockingMinimum(16, 4) == 4,
-                "迅雷四个任务各拿 4，仍然不会低于 1");
+                GeZi.Core.Support.PanConnBudget.BlockingMinimum(16, 4) == 16,
+                "多任务各自独立，迅雷每个任务都可拿满 16");
             Check("pan.block_quark_never_capped",
-                GeZi.Core.Support.PanConnBudget.BlockingMinimum(512, 1) == 16,
-                "预算 512 的单任务阻塞下限就是 16，不会被放大（对既有行为零影响）");
+                GeZi.Core.Support.PanConnBudget.BlockingMinimum(512, 1) == 512,
+                "单任务独立上限 512，不再共享阻塞下限");
             Check("pan.block_quark_many",
-                GeZi.Core.Support.PanConnBudget.BlockingMinimum(512, 6) == 16,
-                "预算 512 配六任务时份额 85 仍大于 16，阻塞下限保持 16");
+                GeZi.Core.Support.PanConnBudget.BlockingMinimum(512, 6) == 512,
+                "多任务各自独立，不再按任务数摊薄");
             Check("pan.block_running_zero",
                 GeZi.Core.Support.PanConnBudget.BlockingMinimum(16, 0) == 16,
                 "在跑任务数为 0 时按 1 处理，不除零");
@@ -4513,7 +4506,7 @@ namespace GeZi.SelfTest
             public Task<bool> FlushAsync(bool force = false) => Task.FromResult(true);
             public Stream OpenRead() => new MemoryStream();
             public void EnsureLength(long totalBytes) { }
-            public void WriteBypass(long position, byte[] bytes, int length) { }
+            public bool WriteBypass(long position, byte[] bytes, int length) { return true; }
             public void Dispose() { }
         }
 
@@ -6326,12 +6319,15 @@ namespace GeZi.SelfTest
                 GeZi.Core.Support.DownloadSizing.ResolveStorageMode(1, true) == 1);
 
             int oldPlanned = GeZi.Core.Support.DownloadSizing.PlannedTasks;
+            int oldActive = GeZi.Core.Support.DownloadSizing.ActiveTasks;
+            long oldConfigured = GeZi.Core.Support.DownloadSizing.ConfiguredMemoryBudgetBytes;
             try
             {
+                GeZi.Core.Support.DownloadSizing.ActiveTasks = 0;
                 GeZi.Core.Support.DownloadSizing.PlannedTasks = 1;
                 long one = GeZi.Core.Support.DownloadSizing.MemoryBufferBytes(true);
-                Check("sizing.budget_single_hdd_capped", one == 64L * 1024 * 1024,
-                    "单任务机械盘 =" + one);
+                Check("sizing.budget_single_hdd_capped", one == 128L * 1024 * 1024,
+                    "单任务机械盘吃满默认 128MB，实=" + one);
 
                 GeZi.Core.Support.DownloadSizing.PlannedTasks = 6;
                 long six = GeZi.Core.Support.DownloadSizing.MemoryBufferBytes(true);
@@ -6339,10 +6335,19 @@ namespace GeZi.SelfTest
                     six * 6 <= GeZi.Core.Support.DownloadSizing.TotalMemoryBudgetBytes,
                     "6 任务合计 =" + (six * 6));
                 Check("sizing.budget_floor", six >= 16L * 1024 * 1024, "单任务 =" + six);
+
+                // 2026-12-28：256/512 档在单任务时真正生效，不再被 32/64MB 硬上限压住。
+                GeZi.Core.Support.DownloadSizing.PlannedTasks = 1;
+                GeZi.Core.Support.DownloadSizing.ConfiguredMemoryBudgetBytes = 512L * 1024 * 1024;
+                long big = GeZi.Core.Support.DownloadSizing.MemoryBufferBytes(false);
+                Check("sizing.budget_512_effective", big == 512L * 1024 * 1024,
+                    "512MB 单任务应真正生效，实=" + big);
             }
             finally
             {
                 GeZi.Core.Support.DownloadSizing.PlannedTasks = oldPlanned;
+                GeZi.Core.Support.DownloadSizing.ActiveTasks = oldActive;
+                GeZi.Core.Support.DownloadSizing.ConfiguredMemoryBudgetBytes = oldConfigured;
             }
         }
 

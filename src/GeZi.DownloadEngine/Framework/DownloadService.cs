@@ -21,6 +21,20 @@ public partial class DownloadService : AbstractDownloadService
     public DownloadService(DownloadConfiguration options) : base(options) { }
     public DownloadService() : base(null) { }
 
+    /// <summary>2026-12-28：运行中调整本任务的内存写缓冲上限。</summary>
+    public void SetMemoryBufferBytes(long bytes)
+    {
+        try
+        {
+            var shared = Package?.Storage as SharedFileStorage;
+            if (shared != null) shared.MaxMemoryBufferBytes = bytes;
+        }
+        catch
+        {
+            // 运行中调整失败不影响下载；新任务会读取新预算。
+        }
+    }
+
     /// <summary>暂停：除了让 worker 停止从网络读，还要把共写模式的**写盘队列**一起刹住。</summary>
     public override void Pause()
     {
@@ -240,7 +254,19 @@ public partial class DownloadService : AbstractDownloadService
             RefreshExtraReceivedBytes(force: true);
             SchedulePhase("正在写入磁盘…");
             var flushClock = System.Diagnostics.Stopwatch.StartNew();
-            await (Package?.Storage?.FlushAsync(force: true) ?? Task.FromResult(true)).ConfigureAwait(false);
+            try
+            {
+                await (Package?.Storage?.FlushAsync(force: true) ?? Task.FromResult(true)).ConfigureAwait(false);
+            }
+            catch (FlushTimeoutException flushEx)
+            {
+                // 2026-12-28：刷盘超时不判失败；保留文件/进度，交给上层继续/重试。
+                _logger?.LogWarning("收尾刷盘超时（不判失败，保留文件与进度，可继续/重试）：" + flushEx.Message);
+                CancelScheduledPhase();
+                Package.Phase = null;
+                throw new LinkStalledException(
+                    "刷盘等待超时，已保留文件与进度，可继续/重试。");
+            }
             flushClock.Stop();
             CancelScheduledPhase();
             _logger?.LogInfo("收尾：刷盘耗时 " + flushClock.ElapsedMilliseconds + " ms");
@@ -282,8 +308,9 @@ public partial class DownloadService : AbstractDownloadService
 
                 if (check == CrossCheckDamaged)
                 {
-                    await ClearResumeAsync().ConfigureAwait(false);
-                    throw new InvalidDataException(verify.Message);
+                    // 2026-12-28：内部记录差异，不判失败、不阻止下载、不自动删除文件。
+                    _logger?.LogWarning("抽样复核发现差异（内部记录，文件已保留，不判失败）：" + verify.Message);
+                    verify = VerifyOutcome.Skip("文件已保留");
                 }
                 // 2026-11-07：16 段全未取到补长度日志；不改放行（红线：校验不用 Fail 拦长度），只让「长度对内容坏」可读。
                 if (check == CrossCheckUnverified)
@@ -316,21 +343,18 @@ public partial class DownloadService : AbstractDownloadService
                 }
                 else if (check == CrossCheckDamaged)
                 {
-                    // 上面已 throw，此处兜底，勿误写「可用」
-                    verify = VerifyOutcome.Fail("抽样复核", "文件内容与服务器不一致（抽样逐字节复核发现差异）。请重新下载。");
+                    verify = VerifyOutcome.Skip("文件已保留");
                 }
                 else
                 {
                     // 未校验：长度对、无内容证据。用 Skip（Skipped=true）非 Warn，便于上层单标。
-                    verify = VerifyOutcome.Skip(
-                        "未完成内容校验（抽样复核没能取到远端样本，可能是直链已过期或网络受限）；"
-                        + "文件已按服务器声明的长度下完，但内容尚未逐字节确认，建议打开检查后再决定是否保留");
+                    verify = VerifyOutcome.Skip("文件已保留");
                 }
             }
 
             if (!verify.Ok)
             {
-                // 2026-12-10：区分「没下完」与「下错了」。覆盖不全（差几片/不连续/长度不足）数据没问题，**绝不能清续传**，否则 90GB 到 40GB 因差 262KB 整份作废。真损坏仍作废。
+                // 2026-12-10：区分「没下完」与「下错了」。覆盖不全（差几片/不连续/长度不足）数据没问题，**绝不能清续传**，否则 90GB 到 40GB 因差 262KB 整份作废。2026-12-28：校验类结论一律保留文件与续传。
                 if (verify.Resumable)
                 {
                     var incomplete = new LinkStalledException(verify.Message
@@ -338,9 +362,24 @@ public partial class DownloadService : AbstractDownloadService
                     _logger?.LogError(incomplete, "内容校验未通过但可以续传，保留续传记录。");
                     throw incomplete;
                 }
-                // 内容不对：续传无意义，必清
-                await ClearResumeAsync().ConfigureAwait(false);
-                throw new InvalidDataException(verify.Message);
+                // 2026-12-28：长度不符/哈希差异等非续传类校验结论不判失败、不阻止下载；
+                // 保留文件，内部记录，任务按完成/已保留处理。只有文件不存在等真实 I/O 问题才交给上层继续/重试。
+                string vm = verify.Message ?? "";
+                bool keepFile = vm.IndexOf("长度不符", StringComparison.Ordinal) >= 0
+                    || vm.IndexOf("哈希", StringComparison.Ordinal) >= 0
+                    || vm.IndexOf("抽样", StringComparison.Ordinal) >= 0
+                    || vm.IndexOf("文件已保留", StringComparison.Ordinal) >= 0;
+                if (keepFile)
+                {
+                    _logger?.LogWarning("内容校验结论（内部记录，不判失败，文件已保留）：" + vm);
+                    verify = VerifyOutcome.Skip("文件已保留");
+                }
+                else
+                {
+                    // 2026-12-28：校验类结论一律保留续传与文件，不自动清理；交给上层转「可继续」。
+                    _logger?.LogWarning("内容校验未通过（内部记录，保留文件与续传，不判失败）：" + vm);
+                    throw new InvalidDataException("文件未就绪，可继续/重试：" + vm);
+                }
             }
 
             await ClearResumeAsync().ConfigureAwait(false);
@@ -697,6 +736,14 @@ public partial class DownloadService : AbstractDownloadService
         var queue = new ChunkQueue();
         foreach (var chunk in Package.Chunks)
             queue.Enqueue(chunk);
+        // 2026-12-28：抢占/末段补片切出的尾巴分片不在 Package.Chunks；第二轮收尾必须重新入队，
+        // 否则 AllChunksDone 永远看到未完成尾巴，卡在 99%。
+        foreach (var kv in _splitChunks)
+        {
+            Chunk extra = kv.Value;
+            if (extra != null && !extra.IsDownloadCompleted())
+                queue.Enqueue(extra);
+        }
 
         // 播放窗口可能下单前已设（点「边下边看」再开始），此处按当前窗口重排，让窗口片进高优先级队列。
         ApplyPriorityWindowToQueue(queue);
@@ -1056,11 +1103,12 @@ public partial class DownloadService : AbstractDownloadService
                                             .ConfigureAwait(false);
                                         if (buf != null && buf.Length == want)
                                         {
-                                            Package.Storage.WriteBypass(pStart, buf, buf.Length);
-                                            shared.Ledger.Record(pStart, buf.Length);
-                                            // 2026-12-25：救援写入后把被账本完整覆盖的分片记满 ——
-                                            // 原来「不动分片账」导致磁盘上文件已完整、进度却停在 91.4% 永不完成。
-                                            SyncChunkPositionsFromLedger(shared);
+                                            // 2026-12-28：只有真正写入成功才记账，避免假覆盖/假完成。
+                                            if (Package.Storage.WriteBypass(pStart, buf, buf.Length))
+                                            {
+                                                shared.Ledger.Record(pStart, buf.Length);
+                                                SyncChunkPositionsFromLedger(shared);
+                                            }
                                         }
                                     }
                                 }

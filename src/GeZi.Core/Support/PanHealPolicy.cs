@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 using GeZi.Core.Api;
 
@@ -30,20 +30,10 @@ namespace GeZi.Core.Support
             return SlowHealAction.HotSwitchLink;
         }
 
-        /// <summary>这个网盘「真的掉速了」的绝对下限（字节/秒）。</summary>
+        /// <summary>2026-12-28：不再按网盘写死绝对掉速线；返回 0 表示由任务自身基线/相对下降判断。</summary>
         public static double FloorBpsFor(int panKind)
         {
-            switch (panKind)
-            {
-                case (int)PanKind.Xunlei: return 512 * 1024;      // 0.5 MB/s
-                case (int)PanKind.Aliyun: return 1024 * 1024;     // 1 MB/s
-                case (int)PanKind.Uc: return 2 * 1024 * 1024;     // 2 MB/s
-                case (int)PanKind.C139: return 2 * 1024 * 1024;   // 2 MB/s（OBS 预签名，未见硬限）
-                case (int)PanKind.Pan115: return 1024 * 1024;     // 1 MB/s（非会员限速）
-                case (int)PanKind.Tianyi: return 1024 * 1024;     // 1 MB/s（按账号等级）
-                case (int)PanKind.PikPak: return 1024 * 1024;     // 1 MB/s（非会员限速+境外链路）
-                default: return 5 * 1024 * 1024;                  // 夸克 5 MB/s
-            }
+            return 0;
         }
 
         /// <summary>日志用：为什么这家不做换链（说明给用户看，避免以为程序卡了）。</summary>

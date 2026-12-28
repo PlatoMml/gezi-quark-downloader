@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 using System;
 
@@ -59,27 +59,16 @@ namespace GeZi.Core.Support
             }
         }
 
-        /// <summary>单任务软上限：不超过「本网盘预算 ÷ 本网盘同时在跑的任务数 × 2」， 且不超过本网盘预算本身。</summary>
+        /// <summary>兼容旧调用：多任务各自独立，不再按在跑任务数摊薄；返回本网盘单任务上限。</summary>
         public static int SoftCap(int panBudget, int panRunning)
         {
-            if (panBudget <= 0) return 1;
-            int running = panRunning < 1 ? 1 : panRunning;
-            long share = panBudget / running;
-            if (share < 1) share = 1;
-            long soft = share * 2;
-            if (soft > panBudget) soft = panBudget;
-            if (soft < 1) soft = 1;
-            return (int)soft;
+            return panBudget <= 0 ? 1 : panBudget;
         }
 
-        /// <summary>单任务开始时**阻塞等待**的连接条数。</summary>
+        /// <summary>兼容旧调用：多任务各自独立，不再共享租约；返回本网盘单任务上限。</summary>
         public static int BlockingMinimum(int panBudget, int panRunning)
         {
-            if (panBudget <= 0) return 1;
-            int running = panRunning < 1 ? 1 : panRunning;
-            int share = panBudget / running;
-            if (share < 1) share = 1;
-            return share < MinBlockingFloor ? share : MinBlockingFloor;
+            return panBudget <= 0 ? 1 : panBudget;
         }
     }
 }

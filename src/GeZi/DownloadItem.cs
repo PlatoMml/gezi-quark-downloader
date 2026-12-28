@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 using System.Collections.Generic;
 using GeZi.Core.Api;
@@ -26,7 +26,7 @@ namespace GeZi
         public string Url;
         public string RelDir;
 
-        /// <summary>取链接口返回的内容哈希；为空表示服务端没给（完成时显示“未校验”）。</summary>
+        /// <summary>取链接口返回的内容哈希；为空表示服务端没给（内部记录，不在界面显示恐慌标签）。</summary>
         public string Md5;
         public string Sha1;
         public string Sha256;

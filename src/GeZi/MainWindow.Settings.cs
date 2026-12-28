@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 // ---- 本文件是 MainWindow 的 partial 之一（代码规范化拆分，2026-10-24） ----
 
@@ -644,7 +644,10 @@ namespace GeZi
             GeZi.Core.Support.DownloadSizing.ConfiguredMemoryBudgetBytes =
                 mb > 0 ? mb * 1024L * 1024L : 0;
             try { SettingsStore.Save(_settings); } catch { /* 落盘失败只影响重启后，内存已生效 */ }
-            LogDetail("内存写缓存已改为：" + (mb > 0 ? mb + " MB" : "自动（128 MB，按任务平分）"));
+            // 2026-12-28：运行中任务也同步新上限；新任务同样读取新预算。
+            try { _scheduler?.UpdateMemoryBufferLimits(); } catch { /* 运行中同步失败不影响新任务 */ }
+            LogDetail("内存写缓冲已改为：" + (mb > 0 ? mb + " MB" : "自动（128 MB，按实际活跃任务平分）")
+                + "（运行中任务已同步）");
         }
 
         /// <summary>把「机械盘连接上限」的字节档位映射成下拉框索引（取最接近的档）。</summary>

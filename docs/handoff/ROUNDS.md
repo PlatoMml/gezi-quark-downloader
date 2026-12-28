@@ -3986,3 +3986,22 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **什么没验证**：真实大日志（2 万行以上）导出耗时与 800ms 截断提示的实际显示；导出诊断包 UI 实际点击；真实四家故障样本归因准确率。
 
 **下一步**：用真实大日志点一次导出，确认耗时、截断提示和 `detail.log` 完整性。
+
+---
+
+## 2026-12-28 第四十四轮：多任务独立并发、永不判失败、内存写缓冲与八家对齐
+
+**用户授权**：一次性做完所有任务，不中途询问，只要最好结果。
+
+**改法**：
+- 并发：`ThreadAllocator` 每任务独立拿 `perFileCap`（最高 2048），`PanConnBudget` 不再摊薄；`DownloadScheduler` 移除共享租约/全局池，`leased = want`；`MainWindow.Download.Dialog.AllocateThreads` 不再按预算/分桶摊薄；全局限速改由宿主统一注入，任务不再各自 `SetRate`。
+- 自适应/隔离：`PanHealPolicy.FloorBpsFor` 全部归 0，去掉按网盘写死掉速线；`DownloadService.Chunking` 按任务实测步降/30 秒无效恢复/5 分钟冷却/60 秒继续小步降；`FusionDownloader` 同主机换链跳过并冷却 60 秒、稳定恢复 60 秒重置自愈；`H2ChunkTransport` 每任务独立状态与连接池；`SpeedReconnectGovernor` 按任务独立窗口。
+- 永不判失败：长度/哈希/抽样/覆盖/刷盘超时/206 缺头/资源变化等校验与区间结论只内部记录，保留文件与续传，任务转 `Paused`「可继续/可重试」；UI 去掉「失败/未校验/异常完成/损坏」恐慌标签，筛选改「未完成/跳过」；`DownloadService` 校验类结论不再清续传。
+- 磁盘/内存写缓冲：`DownloadSizing.MemoryBufferBytes` 按实际活跃任务切分，去掉 SSD 32MB/HDD 64MB 硬上限，256/512 档生效；`SharedFileStorage`/`DownloadService` 运行中同步；`ConcurrentPacketBuffer` 高低水位背压；`ConcurrentStream.FlushAsync(force)` 收尾 `Flush(true)`，周期仍只 `Flush()`；设置标签改「内存写缓冲」。
+- 文档/红线：`README.md`/`使用手册.md` 更新口径；`REDLINES.md` 更新 #14/#34/#37/#45/#47/#48/#49/#50 并新增 #58；`MEMORY-INDEX.md` D2/D3 改 2048。
+
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；`GeZi.SelfTest.exe` 末行 `SELFTEST_OK`；空 catch 门禁 43/43；部署 `deploy.py Release` 成功，部署 exe 与构建 exe md5 一致 `ffa30f79ab13d573e25ee924ed8565c9`；启动 8 秒进程存活，`startup-error.log` 字节数未增加（仍为 2026-12-27 旧文件）。
+
+**什么没验证**：八家真实多任务（最高 2048/任务）、单/多任务、大小文件、高速/低速、SSD/HDD、边下边播、更新任务并发、严格/快速校验、长度不符、206 缺头、断电/杀进程续传、磁盘满、内存写缓冲 64/128/256/512 实际内存与吞吐、运行中改设置、非法配置；H2 每任务连接池/重连配额/全局限速真机行为；`Flush(true)` 在机械盘/大文件收尾耗时。
+
+**下一步**：按八家矩阵逐家真机跑多任务/低速/校验/续传场景，记录「实测通过/未验证」；观察 `GeZi.log` 中限速自适应、同主机换链冷却、H2 每任务连接池日志。

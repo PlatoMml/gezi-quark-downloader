@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 using System;
 
@@ -67,15 +67,17 @@ namespace GeZi.Core.Support
         /// <summary>2026-12-26：宿主注入的用户配置内存写缓存总预算（字节）；0 = 用默认 128 MB。</summary>
         public static long ConfiguredMemoryBudgetBytes;
 
+        /// <summary>2026-12-28：当前真正在跑的任务数（含更新任务）；0 = 还没开始，按 PlannedTasks 估算。</summary>
+        public static int ActiveTasks;
+
         /// <param name="isHdd">目标文件所在盘是否为机械盘。</param>
         public static long MemoryBufferBytes(bool isHdd)
         {
-            // 2026-11-19 改：从「每任务固定 512 / 256 MB」改成「全局预算按任务切分」。
-            int tasks = PlannedTasks < 1 ? 1 : PlannedTasks;
+            // 2026-12-28：按「实际活跃任务数」切分，不再按用户计划任务数；去掉 SSD 32MB/HDD 64MB 硬上限，
+            // 让 256/512 档真正生效。任务少/HDD 单任务时吃满预算；多任务合计仍不超过总预算。
+            int tasks = ActiveTasks > 0 ? ActiveTasks : (PlannedTasks < 1 ? 1 : PlannedTasks);
             long total = ConfiguredMemoryBudgetBytes > 0 ? ConfiguredMemoryBudgetBytes : TotalMemoryBudgetBytes;
             long perTask = total / tasks;
-            long cap = isHdd ? 64L * 1024 * 1024 : 32L * 1024 * 1024;
-            if (perTask > cap) perTask = cap;
             if (perTask < 16L * 1024 * 1024) perTask = 16L * 1024 * 1024;
             return perTask;
         }

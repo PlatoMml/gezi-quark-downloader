@@ -1,4 +1,4 @@
-// GeZi 鸽子下载器 — 多网盘下载器
+﻿// GeZi 鸽子下载器 — 多网盘下载器
 
 using System;
 using System.Collections.Generic;
@@ -389,17 +389,17 @@ public sealed class SequentialFileStorage : IChunkStorage
     }
 
     /// <summary>旁路写：直接定位写入，不参与连续前缀排空。</summary>
-    public void WriteBypass(long position, byte[] bytes, int length)
+    public bool WriteBypass(long position, byte[] bytes, int length)
     {
-        if (length <= 0 || bytes == null) return;
+        if (length <= 0 || bytes == null) return false;
         lock (_gate)
         {
-            if (_disposed || _file == null) return;
-            if (_fault != null) return;
-            if (position < 0) return;
+            if (_disposed || _file == null) return false;
+            if (_fault != null) return false;
+            if (position < 0) return false;
 
             // 已经落在已刷盘区域里 → 正常流程已经写过，别碰
-            if (position + length <= _flushed) return;
+            if (position + length <= _flushed) return true;
 
             long save = _flushed;
             try
@@ -407,11 +407,12 @@ public sealed class SequentialFileStorage : IChunkStorage
                 _file.Seek(position, SeekOrigin.Begin);
                 _file.Write(bytes, 0, length);
                 _file.Flush();
+                return true;
             }
             catch (Exception ex)
             {
                 _fault = ex;
-                throw new IOException("旁路写盘失败：" + ex.Message, ex);
+                return false;
             }
             finally
             {

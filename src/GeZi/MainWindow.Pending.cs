@@ -201,7 +201,9 @@ namespace GeZi
                             Status = t.StatusText,
                             // 🚨 2026-11-22：失败原因也要落盘。
                             // 原来只写「失败」两个字，用户重开软件只能看到「这条不能续传」，
-                            ResumeHint = t.State == JobState.Failed ? (t.Error ?? "") : "",
+                            ResumeHint = (t.State == JobState.Failed
+                                || (t.State == JobState.Paused && !string.IsNullOrEmpty(t.Error)))
+                                ? (t.Error ?? "") : "",
                             // 直链 + 请求头（加密）：断网/取链失败时的兜底，见 LinkSnapshot 的注释。
                             LinkSnapshot = GeZi.Core.Support.LinkSnapshot.Pack(
                                 t.Job.Url, t.Job.Cookie, t.Job.Referer,

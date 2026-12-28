@@ -1,4 +1,4 @@
-using GeZi.DownloadEngine.Framework.Extensions.Logging;
+﻿using GeZi.DownloadEngine.Framework.Extensions.Logging;
 using System;
 using System.Collections;
 using System.Collections.Concurrent;
@@ -33,6 +33,11 @@ internal class ConcurrentPacketBuffer<T> : IReadOnlyCollection<T>, IDisposable w
         set
         {
             _bufferSize = (value <= 0) ? long.MaxValue : value;
+            // 2026-12-28：运行中调大上限后，若当前队列已低于新上限，立即恢复入队。
+            if (Interlocked.Read(ref _queuedBytes) <= _bufferSize)
+            {
+                try { _addingBlocker.Resume(); } catch { /* 已释放时忽略 */ }
+            }
         }
     }
 
@@ -127,7 +132,7 @@ internal class ConcurrentPacketBuffer<T> : IReadOnlyCollection<T>, IDisposable w
     /// <summary>调用方**写完**一批之后必须调这个，用于恢复「刷新阻塞」和「写入背压」。</summary>
     public void NotifyBatchConsumed()
     {
-        ResumeAddingIfEmpty();
+        ResumeAddingIfLowWatermark();
     }
 
     private bool TryTakeBatchInternal(int maxCount, long maxBytes, List<T> output)
@@ -170,12 +175,18 @@ internal class ConcurrentPacketBuffer<T> : IReadOnlyCollection<T>, IDisposable w
         StopAdding();
     }
 
-    private void ResumeAddingIfEmpty()
+    private void ResumeAddingIfLowWatermark()
     {
+        // 2026-12-28：高低水位背压 —— 高水位停、降到 75% 就恢复，不再「全停等空」。
+        long queued = Interlocked.Read(ref _queuedBytes);
+        long low = _bufferSize == long.MaxValue ? long.MaxValue : _bufferSize * 3 / 4;
+        if (queued <= low)
+        {
+            ResumeAdding();
+        }
         if (IsEmpty)
         {
             _flushBlocker.Resume();
-            ResumeAdding();
         }
     }
 

@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 using System;
 using System.ComponentModel;
@@ -408,10 +408,10 @@ namespace GeZi
                         // 收尾（合并分片）：核心层报阶段说明
                         return string.IsNullOrEmpty(_phase) ? "下载中" : _phase;
                     case JobState.Paused:
-                        // 暂停即时生效，取消「暂停中…」
-                        return "已暂停";
+                        // 2026-12-28：有错误信息 = 可继续/可重试；普通暂停仍显示已暂停。
+                        return string.IsNullOrEmpty(Error) ? "已暂停" : "可继续";
                     case JobState.Completed: return "完成";
-                    case JobState.Failed: return "失败";
+                    case JobState.Failed: return "可继续";
                     case JobState.Cancelled: return "已取消";
                     // 去重跳过：非失败，同文件已在下
                     case JobState.Skipped: return "已跳过";
@@ -426,8 +426,8 @@ namespace GeZi
         {
             get
             {
-                if (State == JobState.Failed && !string.IsNullOrEmpty(Error))
-                    return "失败: " + Error;
+                if ((State == JobState.Failed || State == JobState.Paused) && !string.IsNullOrEmpty(Error))
+                    return "可继续: " + Error;
                 // 「已跳过」须带原因。
                 if (State == JobState.Skipped && !string.IsNullOrEmpty(Error))
                     return "已跳过: " + Error;

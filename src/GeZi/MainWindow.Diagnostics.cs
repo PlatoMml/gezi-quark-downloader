@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 // MainWindow partial（拆分自 MainWindow.Log.cs）：诊断包导出、忙碌态与播放器状态显示
 
@@ -110,11 +110,13 @@ namespace GeZi
 
                 var info = new List<KeyValuePair<string, string>>
                 {
-                    // 🚨2026-11-07：改报四家实际连接数，免误导。
-                    new KeyValuePair<string, string>("并发连接数（夸克/UC/阿里/迅雷）",
-                        string.Format("{0} / {1} / {2} / {3}",
+                    // 2026-12-28：八家全部列出；每任务独立，不再共享预算。
+                    new KeyValuePair<string, string>("单任务并发设置（夸克/UC/阿里/迅雷/移动/115/天翼/PikPak）",
+                        string.Format("{0} / {1} / {2} / {3} / {4} / {5} / {6} / {7}",
                             ThreadsFor(PanKind.Quark), ThreadsFor(PanKind.Uc),
-                            ThreadsFor(PanKind.Aliyun), ThreadsFor(PanKind.Xunlei))),
+                            ThreadsFor(PanKind.Aliyun), ThreadsFor(PanKind.Xunlei),
+                            ThreadsFor(PanKind.C139), ThreadsFor(PanKind.Pan115),
+                            ThreadsFor(PanKind.Tianyi), ThreadsFor(PanKind.PikPak))),
                     new KeyValuePair<string, string>("同时下载任务数", EffectiveConcurrentTasks().ToString()),
                     // 2026-12-04（T54）：生效值入包。
                     new KeyValuePair<string, string>("全场限速",
@@ -147,7 +149,7 @@ namespace GeZi
                     new KeyValuePair<string, string>("使用系统代理", _settings.UseSystemProxy ? "开" : "关"),
                     new KeyValuePair<string, string>("主题", _settings.Theme.ToString()),
                     new KeyValuePair<string, string>("已登录", string.IsNullOrEmpty(_settings.Who) ? "否" : "是"),
-                    new KeyValuePair<string, string>("全局连接预算",
+                    new KeyValuePair<string, string>("单任务线程上限（每任务独立，最高 2048）",
                         ThreadAllocator.DefaultBudget.ToString()),
                 };
 
@@ -189,22 +191,18 @@ namespace GeZi
                         if (index >= 30) break;
                         if (t == null) continue;
 
-                        bool interesting =
-                            !string.IsNullOrEmpty(t.Error)
-                            || (t.State == JobState.Downloading && t.Speed < 1)
-                            || t.State == JobState.Paused
-                            || t.State == JobState.Cancelling;
-                        if (!interesting) continue;
-
+                        // 2026-12-28：多任务总览列全部任务（最多 30 条），不再只列 interesting。
                         index++;
                         info.Add(new KeyValuePair<string, string>(
                             "任务现场 " + index.ToString("00"),
-                            string.Format("{0} | {1} | {2} | {3}/{4} | {5}/s | 连接 {6} | {7}",
+                            string.Format("{0} | {1} | {2} | {3}/{4} | {5}/s | 设置 {6} | 连接 {7} | 阶段 {8} | {9}",
                                 t.Name, t.PanGroup, t.State,
                                 Util.FormatSize(t.Done), Util.FormatSize(t.Total),
                                 Util.FormatSize((long)t.Speed),
+                                t.Job != null ? t.Job.Threads : 0,
                                 t.ActiveConnections,
-                                string.IsNullOrEmpty(t.Error) ? "(无错误)" : t.Error)));
+                                string.IsNullOrEmpty(t.Phase) ? "-" : t.Phase,
+                                string.IsNullOrEmpty(t.Error) ? "(无)" : t.Error)));
                     }
                 }
                 catch

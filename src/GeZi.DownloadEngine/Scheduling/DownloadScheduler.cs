@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 using System;
 using System.Collections.Concurrent;
@@ -48,27 +48,11 @@ namespace GeZi.DownloadEngine
         /// <summary>同时下载任务数上限（构造时固定）。</summary>
         private readonly int _maxConcurrent;
 
-        /// <summary>全局连接预算租约。UI 的「按文件大小分配」只是每个任务的**期望值**， 这里才是**硬上限**：多个批次（续传批次 + 新下载批次）、甚至多个 实例同时存在时，所有在飞任务的连接额度 合计也不会超过各自的网盘预算。</summary>
-        private static readonly SemaphoreSlim[] PanConnLease = new SemaphoreSlim[]
-        {
-            new SemaphoreSlim(GeZi.Core.Support.PanConnBudget.Quark, GeZi.Core.Support.PanConnBudget.Quark),
-            new SemaphoreSlim(GeZi.Core.Support.PanConnBudget.Uc, GeZi.Core.Support.PanConnBudget.Uc),
-            new SemaphoreSlim(GeZi.Core.Support.PanConnBudget.Aliyun, GeZi.Core.Support.PanConnBudget.Aliyun),
-            new SemaphoreSlim(GeZi.Core.Support.PanConnBudget.Xunlei, GeZi.Core.Support.PanConnBudget.Xunlei),
-            new SemaphoreSlim(GeZi.Core.Support.PanConnBudget.C139, GeZi.Core.Support.PanConnBudget.C139),
-            new SemaphoreSlim(GeZi.Core.Support.PanConnBudget.Pan115, GeZi.Core.Support.PanConnBudget.Pan115),
-            new SemaphoreSlim(GeZi.Core.Support.PanConnBudget.Tianyi, GeZi.Core.Support.PanConnBudget.Tianyi),
-            new SemaphoreSlim(GeZi.Core.Support.PanConnBudget.PikPak, GeZi.Core.Support.PanConnBudget.PikPak),
-        };
-
-        /// <summary>网盘连接租约数组长度（自检钉死必须等于 PanConnBudget.PanCount）。</summary>
+        /// <summary>网盘数量（自检钉死必须等于 PanConnBudget.PanCount）。</summary>
         public static int PanLeaseCount
         {
-            get { return PanConnLease.Length; }
+            get { return GeZi.Core.Support.PanConnBudget.PanCount; }
         }
-
-        /// <summary>每个网盘当前**正在跑**的任务数（用于算单任务平均份额与阻塞下限）。</summary>
-        private static readonly int[] PanRunning = new int[GeZi.Core.Support.PanConnBudget.PanCount];
 
         /// <summary>每个**磁盘**当前正在跑的任务数（用于机械盘并发按盘聚合）。</summary>
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> DiskRunning =
@@ -104,76 +88,8 @@ namespace GeZi.DownloadEngine
             return 1;
         }
 
-        /// <summary>取该网盘的租约信号量（越界按夸克）。</summary>
-        private static SemaphoreSlim LeaseOf(int panKind)
-        {
-            return PanConnLease[GeZi.Core.Support.PanConnBudget.NormalizePanKind(panKind)];
-        }
-
-        /// <summary>用户显式并发档位（0 = 自动，按机器资源推导）；由宿主在策略重建时注入。</summary>
-        public static int ExplicitTier { get; set; }
-
-        /// <summary>同时下载任务数（由宿主注入，用来算全局池容量）。</summary>
-        public static int PlannedTasks { get; set; } = 3;
-
-        private static readonly object GlobalLeaseLock = new object();
-        private static SemaphoreSlim _globalLease;
-        private static int _globalLeaseSize;
-
-        /// <summary>当前全局池容量（0 表示还没建）。</summary>
-        private static int GlobalLeaseSize()
-        {
-            lock (GlobalLeaseLock) return _globalLeaseSize;
-        }
-
-        /// <summary>取全局在飞池。容量变了就换一个新池：旧池里还挂着的任务照旧归还到旧池， 新任务用新池 —— 切换窗口内可能短暂超出新上限，但绝不会永久泄漏。</summary>
-        private static SemaphoreSlim GlobalLease()
-        {
-            // 显式档位：容量=档位×任务数，单任务拿满档位，
-            // 不再被自动推导夹成 256（2026-12-05 真机修正）。
-            int budget = GeZi.Core.Support.ConcurrencyBudget.ForExplicit(ExplicitTier, PlannedTasks);
-            if (budget <= 0)
-            {
-                budget = GeZi.Core.Support.ConcurrencyBudget.GlobalFor(
-                    GeZi.Core.Support.ConcurrencyBudget.AvailableMemoryBytes(),
-                    GeZi.Core.Support.ConcurrencyBudget.CpuCount(),
-                    0);
-            }
-            if (budget < 1) budget = 1;
-
-            lock (GlobalLeaseLock)
-            {
-                if (_globalLease == null || _globalLeaseSize != budget)
-                {
-                    _globalLease = new SemaphoreSlim(budget, budget);
-                    _globalLeaseSize = budget;
-                }
-                return _globalLease;
-            }
-        }
-
-        /// <summary>登记一个任务进入本网盘（返回进入后的在跑数，供算份额）。</summary>
-        private static int EnterPan(int panKind)
-        {
-            int idx = GeZi.Core.Support.PanConnBudget.NormalizePanKind(panKind);
-            return System.Threading.Interlocked.Increment(ref PanRunning[idx]);
-        }
-
-        /// <summary>登记一个任务离开本网盘。</summary>
-        private static void LeavePan(int panKind)
-        {
-            int idx = GeZi.Core.Support.PanConnBudget.NormalizePanKind(panKind);
-            int v = System.Threading.Interlocked.Decrement(ref PanRunning[idx]);
-            if (v < 0) System.Threading.Interlocked.Exchange(ref PanRunning[idx], 0);
-        }
-
-        /// <summary>本网盘当前在跑几个任务（至少 1）。</summary>
-        private static int RunningInPan(int panKind)
-        {
-            int idx = GeZi.Core.Support.PanConnBudget.NormalizePanKind(panKind);
-            int v = Volatile.Read(ref PanRunning[idx]);
-            return v < 1 ? 1 : v;
-        }
+        /// <summary>2026-12-28：全局限速由宿主统一注入；任务不再各自 SetRate 覆盖。</summary>
+        public static long GlobalRateLimitBytes { get; set; }
 
         /// <summary>诊断日志出口（转给融合引擎）。</summary>
         public Action<string> Log { get; set; }
@@ -211,23 +127,16 @@ namespace GeZi.DownloadEngine
         /// <summary>全局连接预算上限。仅供诊断/日志。</summary>
         public int ConnectionBudget => ThreadAllocator.DefaultBudget;
 
-        /// <summary>当前已被在飞任务占用的连接额度（跨实例、四网盘合计）。</summary>
+        /// <summary>2026-12-28：多任务各自独立并发，不再有共享租约；保留属性供诊断/自检兼容。</summary>
         public int LeasedConnections
         {
-            get
-            {
-                int sum = 0;
-                for (int i = 0; i < PanConnLease.Length; i++)
-                {
-                    int cap = GeZi.Core.Support.PanConnBudget.BudgetFor(i);
-                    sum += cap - PanConnLease[i].CurrentCount;
-                }
-                return sum;
-            }
+            get { return 0; }
         }
 
         public async Task RunAllAsync(IReadOnlyList<DownloadJob> jobs, IProgress<JobUpdate> progress, CancellationToken globalCancel)
         {
+            // 2026-12-28：全局限速只由宿主设置一次，任务不再各自覆盖。
+            GlobalRateLimiter.Instance.SetRate(GlobalRateLimitBytes);
             // 份额分母用批次规模：sem.CurrentCount 先到先读，三任务各算 256/256/170 超预算。
             // 2026-11-07：单文件分母按 1（否则 512/3≈170 吃不满，实测在飞 163~177）；≥2 仍均分。
             int planned = GeZi.Core.Support.DownloadSizing.PlannedConcurrency(jobs.Count, _maxConcurrent);
@@ -401,6 +310,26 @@ namespace GeZi.DownloadEngine
             return true;
         }
 
+        /// <summary>2026-12-28：运行中改内存写缓冲后，把新上限同步到当前活跃任务。</summary>
+        public void UpdateMemoryBufferLimits()
+        {
+            try
+            {
+                foreach (var kv in _activeServices)
+                {
+                    DownloadService svc = kv.Value;
+                    if (svc == null) continue;
+                    bool hdd = DiskMedia.TreatsAsHdd(kv.Key);
+                    long bytes = GeZi.Core.Support.DownloadSizing.MemoryBufferBytes(hdd);
+                    svc.SetMemoryBufferBytes(bytes);
+                }
+            }
+            catch
+            {
+                // 运行中更新失败不影响下载；新任务仍会读取新预算。
+            }
+        }
+
         /// <summary>取消某个文件的播放优先级（恢复纯 FIFO）。</summary>
         public void ClearPlaybackPriority(string destPath)
         {
@@ -443,11 +372,8 @@ namespace GeZi.DownloadEngine
             string destKey = DestKey(job.Dest);
             bool owned = false;
             int leased = 0;
-            // 全局在飞额度 T09：与网盘租约分记，finally 逐份归还。
-            SemaphoreSlim glease = null;
-            int leasedGlobal = 0;
-            // 本盘在跑数须成对（finally 也减），否则份额越摊越小。
-            bool panEntered = false;
+            // 活跃任务计数成对标记；多任务不再共享连接预算。
+            bool activeEntered = false;
             // 磁盘在跑数成对标记（同 panEntered）：
             // 仅在登记成功后才在 finally 减，免减别人的计数。
             bool diskEntered = false;
@@ -468,10 +394,9 @@ namespace GeZi.DownloadEngine
                 }
                 owned = true;
 
-                // 算份额前登记本盘在跑数，
-                // 使 share 反映真实并发（含自己）。
-                EnterPan(job.PanKind);
-                panEntered = true;
+                // 登记活跃任务数，供内存写缓冲按实际活跃任务切分。
+                System.Threading.Interlocked.Increment(ref GeZi.Core.Support.DownloadSizing.ActiveTasks);
+                activeEntered = true;
 
                 // 磁盘软上限前登记在跑数，否则 3 任务同盘各拿满 128 路。
                 EnterDisk(job.Dest);
@@ -519,64 +444,13 @@ namespace GeZi.DownloadEngine
                     want = job.MaxParallelCount;
                 }
 
-                // 预算按网盘独立（2026-11-07）：四家配额各算，共用 512 会互相侵占（夸克 512+迅雷 16，夸克永远拿不到 512）。
-                int panBudget = GeZi.Core.Support.PanConnBudget.BudgetFor(job.PanKind);
-                int running = RunningInPan(job.PanKind);
-
-                // 2026-10-25：勿把 want 硬压到 share。实测 20GB+5GB+100MB：Allocate 256/249/6=511，
-                // 硬压后 170/170/6=346，闲置 166 条（32%）。改软上限（≤2× 平均份额），硬上限仍为网盘租约。
-                int softCap = GeZi.Core.Support.PanConnBudget.SoftCap(panBudget, running);
-                if (want > softCap)
-                {
-                    Log("[并发] 本网盘 " + running + " 个任务共享 " + panBudget + " 条连接，本任务 "
-                        + want + " -> " + softCap);
-                    want = softCap;
-                }
-
-                // 记申请/实得，纯日志：leased≈want＝服务端配额慢；leased≪want＝预算/分母卡。
-                int blockingFloor = GeZi.Core.Support.PanConnBudget.BlockingMinimum(panBudget, running);
-                SemaphoreSlim lease = LeaseOf(job.PanKind);
-                int wantedLease = want;
-                for (int i = 0; i < want; i++)
-                {
-                    if (i < blockingFloor)
-                    {
-                        await lease.WaitAsync(globalCancel).ConfigureAwait(false);
-                        leased++;
-                        continue;
-                    }
-                    if (!await lease.WaitAsync(0, globalCancel).ConfigureAwait(false))
-                        break;
-                    leased++;
-                }
-
-                // 全局在飞额度 T09：四家各 4096 会挂满整机；至少 1 条，拿不满即还网盘租约。
-                glease = GlobalLease();
-                for (int i = 0; i < leased; i++)
-                {
-                    if (i == 0)
-                    {
-                        await glease.WaitAsync(globalCancel).ConfigureAwait(false);
-                        leasedGlobal++;
-                        continue;
-                    }
-                    if (!await glease.WaitAsync(0, globalCancel).ConfigureAwait(false))
-                        break;
-                    leasedGlobal++;
-                }
-                if (leasedGlobal < leased)
-                {
-                    if (Log != null)
-                        Log("[并发] 全局预算只给得出 " + leasedGlobal + " 条，本任务 " + leased
-                        + " -> " + leasedGlobal + "（全局上限 " + GlobalLeaseSize() + "）");
-                    lease.Release(leased - leasedGlobal);
-                    leased = leasedGlobal;
-                }
-
+                // 2026-12-28：多任务各自独立，不再共享 2048 预算/租约/全局池。
+                // 每个任务按自己的网盘设置吃满（最高 2048/任务）；机械盘/小文件/服务端上限仍按本任务夹取。
+                leased = want;
                 if (Log != null)
-                    Log("[并发] 连接租约：申请 " + wantedLease + "，实得 " + leased
-                        + "（本网盘预算 " + panBudget + "，本网盘在跑 " + running
-                        + " 个任务，同批计划 " + plannedConcurrency + " 个任务）");
+                    Log("[并发] 本任务独立并发：" + leased
+                        + "（设置 " + job.Threads + "，网盘上限 " + panCap
+                        + "，同批计划 " + plannedConcurrency + " 个任务；多任务不共享）");
 
                 using (var linked = CancellationTokenSource.CreateLinkedTokenSource(globalCancel, job.Cancel.Token))
                 {
@@ -648,27 +522,29 @@ namespace GeZi.DownloadEngine
                         Report(progress, job, JobState.Cancelled, res.Message);
                     else
                     {
-                        // 2026-12-27：失败文案明确「已自动重试 N 次，进度已保留」。
+                        // 2026-12-28：永不判失败。保留文件/进度，转为「可继续/可重试」的中性状态。
                         string failMsg = res.Message ?? "";
+                        failMsg = failMsg.Replace("失败", "未完成");
                         if (attempt > 1 && failMsg.IndexOf("进度已保留", StringComparison.Ordinal) < 0)
                         {
                             failMsg += "（已自动重试 " + (attempt - 1) + " 次，进度已保留）";
                         }
-                        Report(progress, job, JobState.Failed, failMsg);
+                        if (string.IsNullOrEmpty(failMsg))
+                            failMsg = "未完成，进度已保留，可继续/重试";
+                        else if (failMsg.IndexOf("可继续", StringComparison.Ordinal) < 0
+                            && failMsg.IndexOf("进度已保留", StringComparison.Ordinal) < 0)
+                            failMsg = "未完成，进度已保留，可继续/重试：" + failMsg;
+                        Report(progress, job, JobState.Paused, failMsg);
                     }
                 }
             }
             finally
             {
-                // 先还连接额度再放并发槽，下个任务即可拿；
-                // 全局额度也须还，漏一份永久泄漏、后续排死。
-                if (leasedGlobal > 0 && glease != null)
-                    glease.Release(leasedGlobal);
-                if (leased > 0)
-                    LeaseOf(job.PanKind).Release(leased);
-                // 在跑数须在额度归还后减，否则新任务份额偏大、抢不到额度。
-                if (panEntered)
-                    LeavePan(job.PanKind);
+                // 多任务不共享租约；这里只维护活跃任务计数。
+                if (activeEntered)
+                {
+                    System.Threading.Interlocked.Decrement(ref GeZi.Core.Support.DownloadSizing.ActiveTasks);
+                }
                 // 退出本盘在跑数，同样在归还后。
                 if (diskEntered)
                     LeaveDisk(job.Dest);

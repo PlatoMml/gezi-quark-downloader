@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 using System;
 using System.Collections.Generic;
@@ -199,10 +199,18 @@ public sealed class FragmentMergeStorage : IChunkStorage
         return Task.CompletedTask;
     }
 
-    public void WriteBypass(long position, byte[] bytes, int length)
+    public bool WriteBypass(long position, byte[] bytes, int length)
     {
-        if (length <= 0 || _disposed) return;
-        WriteToPart(position, bytes, length);
+        if (length <= 0 || _disposed) return false;
+        try
+        {
+            WriteToPart(position, bytes, length);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public Task<bool> FlushAsync(bool force = false)

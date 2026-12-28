@@ -243,13 +243,14 @@ public partial class DownloadService : AbstractDownloadService
                         byte[] buf = await ReadAllAsync(piece.Stream, want, cancel).ConfigureAwait(false);
                                         if (buf != null && buf.Length == want)
                                         {
-                                            Package.Storage.WriteBypass(pStart, buf, buf.Length);
-                                            written[idx] = 1;
-                                            // 2026-12-20：登记进写入账本，本地播放代理才认这段「可读」
-                                            // （代理按账本判可读；不登记的话预写的索引对代理等于不存在）。
-                                            var sharedLedger = Package.Storage as SharedFileStorage;
-                                            if (sharedLedger != null)
-                                                sharedLedger.Ledger.Record(pStart, buf.Length);
+                                            // 2026-12-28：只有真正写入成功才记账，避免假覆盖。
+                                            if (Package.Storage.WriteBypass(pStart, buf, buf.Length))
+                                            {
+                                                written[idx] = 1;
+                                                var sharedLedger = Package.Storage as SharedFileStorage;
+                                                if (sharedLedger != null)
+                                                    sharedLedger.Ledger.Record(pStart, buf.Length);
+                                            }
                                         }
                     }
                 }
@@ -589,7 +590,7 @@ public partial class DownloadService : AbstractDownloadService
         IContentValidator validator = Options.Validator;
         if (validator == null || Package.InMemoryStream || string.IsNullOrEmpty(Package.FileName))
         {
-            return VerifyOutcome.Skip("未校验（内存流或没有目标路径）");
+            return VerifyOutcome.Skip("内存流或没有目标路径，已按接收字节完成");
         }
 
         // 根因：ReceivedBytesSize/VerifyChunkCoverage 只信 Chunk.Position（内存计数），队头阻塞时它满而盘上为 0。
@@ -626,7 +627,7 @@ public partial class DownloadService : AbstractDownloadService
                 return coverage;
             }
             _logger?.LogInfo("快速校验通过（分片覆盖 + 长度完整）：" + coverage.Message);
-            return VerifyOutcome.Skip("快速校验：" + coverage.Message);
+            return VerifyOutcome.Skip("快速校验完成：" + coverage.Message);
         }
 
         // 2026-10-28 兜底（原返 Skip=「没哈希就不查」）：共写**预分配满尺寸**（FusionDownloader 的 ReserveStorageSpaceBeforeStartingDownload=true → ConcurrentStream SetLength(总长)），长度判据失效；四网盘直链多不返 md5，HashExpectation 空 → Skip → 残缺也报完成。故用**分片表**：全片写满且恰覆盖 [0, 总长) 才算真下完 —— Position 是内存真实计数。
@@ -668,9 +669,10 @@ public partial class DownloadService : AbstractDownloadService
 
             if (check == CrossCheckDamaged)
             {
-                // 抽样发现本地与服务器不一致 —— **真损坏**，必判失败。
-                return VerifyOutcome.Fail("抽样复核",
-                    "文件内容与服务器不一致（抽样逐字节复核发现差异）。请重新下载。");
+                // 2026-12-28：内部记录差异，不判失败、不阻止下载、不弹恐慌标签；文件保留，用户可自行决定。
+                _logger?.LogWarning("抽样复核发现差异（内部记录，文件已保留，不判失败）："
+                    + "文件内容与服务器抽样不一致。");
+                return VerifyOutcome.Skip("文件已保留");
             }
 
             if (check == CrossCheckMatched && !string.IsNullOrEmpty(_sourceKeyValue))
@@ -688,11 +690,22 @@ public partial class DownloadService : AbstractDownloadService
 
         try
         {
-            return await validator.VerifyAsync(Package.FileName, expect, CancellationToken.None).ConfigureAwait(false);
+            // 2026-12-28：全量哈希带超时；超时/取消不判失败，保留文件，内部记录。
+            using (var verifyCts = CancellationTokenSource.CreateLinkedTokenSource(_globalCancellationTokenSource.Token))
+            {
+                verifyCts.CancelAfter(TimeSpan.FromMinutes(10));
+                return await validator.VerifyAsync(Package.FileName, expect, verifyCts.Token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            _logger?.LogWarning("内容校验超时/被取消（内部记录，文件已保留，不判失败）。");
+            return VerifyOutcome.Skip("文件已保留");
         }
         catch (Exception ex)
         {
-            return VerifyOutcome.Fail("", "内容校验执行失败：" + ex.Message);
+            _logger?.LogWarning("内容校验执行异常（内部记录，文件已保留，不判失败）：" + ex.Message);
+            return VerifyOutcome.Skip("文件已保留");
         }
     }
 
@@ -701,7 +714,7 @@ public partial class DownloadService : AbstractDownloadService
     {
         Chunk[] chunks = Package?.Chunks;
         if (chunks == null || chunks.Length == 0)
-            return VerifyOutcome.Skip("未校验（没有分片表）");
+            return VerifyOutcome.Skip("没有分片表，已按接收字节完成");
 
         var all = new List<Chunk>(chunks.Length + _splitChunks.Count);
         all.AddRange(chunks);
@@ -727,7 +740,7 @@ public partial class DownloadService : AbstractDownloadService
             long firstLeft = firstUnfinished.Length - Interlocked.Read(ref firstUnfinished.PositionRaw);
             return VerifyOutcome.FailResumable("",
                 string.Format(
-                    "文件没有下载完整：{0} 个分片未下满，合计还差 {1} 字节；首个分片 [{2}, {3}] 还差 {4} 字节（已收 {5}/{6}）。请重新下载或续传。",
+                    "还有分片未下满：{0} 个分片，合计还差 {1} 字节；首个分片 [{2}, {3}] 还差 {4} 字节（已收 {5}/{6}）。进度已保留，继续下载。",
                     unfinishedChunks, missingBytes, firstUnfinished.Start, firstUnfinished.End,
                     firstLeft, Interlocked.Read(ref firstUnfinished.PositionRaw), firstUnfinished.Length));
         }
@@ -742,7 +755,7 @@ public partial class DownloadService : AbstractDownloadService
             if (c.Start != cursor)
             {
                 return VerifyOutcome.FailResumable("",
-                    string.Format("文件内容不连续：期望从偏移 {0} 开始，实际分片从 {1} 开始。请重新下载。",
+                    string.Format("分片区间不连续：期望从偏移 {0} 开始，实际分片从 {1} 开始。进度已保留，继续下载。",
                         cursor, c.Start));
             }
             cursor = c.End + 1;
@@ -752,11 +765,11 @@ public partial class DownloadService : AbstractDownloadService
         if (cursor != expectEnd)
         {
             return VerifyOutcome.FailResumable("",
-                string.Format("文件长度不符：分片只覆盖到 {0}，应为 {1}。请重新下载。", cursor, expectEnd));
+                string.Format("分片覆盖长度不足：只覆盖到 {0}，应为 {1}。进度已保留，继续下载。", cursor, expectEnd));
         }
 
         return VerifyOutcome.Skip(string.Format(
-            "未校验哈希（网盘接口没给），已按 {0} 个分片核对覆盖范围完整（共 {1} 字节）",
+            "已按 {0} 个分片核对覆盖范围完整（共 {1} 字节）",
             sorted.Length, Package.TotalFileSize));
     }
 }

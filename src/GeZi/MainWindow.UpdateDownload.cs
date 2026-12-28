@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 using System;
 using System.Collections.Generic;
@@ -208,6 +208,7 @@ namespace GeZi
                     UseH2 = H2Switch.Enabled,
                     Threads = Math.Min(16, Math.Max(1, ThreadsFor(PanKind.Quark))),
                     MaxParallelCount = ThreadsFor(PanKind.Quark),
+                    MaxTotalSpeedBytes = TotalSpeedCapBytes,
                     PanKind = (int)PanKind.Quark,
                     SkipPersist = true,
                     EnableSpeedHeal = false,
@@ -259,9 +260,10 @@ namespace GeZi
                 NotifyUpdateDownload();
                 ShowIslandUpdateDone(state.Dest);
             }
-            else if (u.State == JobState.Failed)
+            else if (u.State == JobState.Failed
+                || (u.State == JobState.Paused && !string.IsNullOrEmpty(u.Error)))
             {
-                FailUpdateDownload(state, string.IsNullOrEmpty(u.Error) ? "下载失败" : u.Error);
+                FailUpdateDownload(state, string.IsNullOrEmpty(u.Error) ? "更新包未完成，可重试" : u.Error);
             }
             else if (u.State == JobState.Cancelled)
             {
@@ -276,9 +278,9 @@ namespace GeZi
         {
             if (state == null) return;
             state.Phase = "failed";
-            state.Message = string.IsNullOrEmpty(message) ? "下载失败" : message;
+            state.Message = string.IsNullOrEmpty(message) ? "更新包未完成，可重试" : message;
             NotifyUpdateDownload();
-            RunOnUi(() => ShowIslandNotice("更新包下载失败：" + state.Message));
+            RunOnUi(() => ShowIslandNotice("更新包未完成：" + state.Message));
         }
 
         private void NotifyUpdateDownload()

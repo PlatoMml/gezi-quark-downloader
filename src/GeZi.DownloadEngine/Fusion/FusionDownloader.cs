@@ -126,6 +126,7 @@ namespace GeZi.DownloadEngine
             // ---- 降速自愈 ----
             int selfHealCount = 0;
             int selfHealNeeded = 0;
+            long healRecoverSinceTicks = 0;
             // 跨轮全局峰值只增不减，判本轮有无希望。
             // 原 5 分钟冷却太钝；改看：①开局仍近全局峰值 ②现速<本轮峰值 40% 且续 6 秒。
             double globalPeakBps = 0;
@@ -337,6 +338,21 @@ namespace GeZi.DownloadEngine
 
                         // 2 秒×3=6 秒确认
                         long nowTicks = Environment.TickCount;
+                        // 2026-12-28：稳定恢复 60 秒后重置自愈次数，避免 12 次后永久不再自愈。
+                        if (selfHealCount > 0 && globalPeakBps > 0 && smoothNow >= globalPeakBps * 0.8)
+                        {
+                            if (healRecoverSinceTicks == 0) healRecoverSinceTicks = nowTicks;
+                            else if (nowTicks - healRecoverSinceTicks >= 60000)
+                            {
+                                selfHealCount = 0;
+                                healRecoverSinceTicks = 0;
+                                log?.Invoke("[诊断] 降速自愈：已稳定恢复，重置自愈次数");
+                            }
+                        }
+                        else
+                        {
+                            healRecoverSinceTicks = 0;
+                        }
                         if (nowTicks - lastEvalTicks >= 2000)
                         {
                             lastEvalTicks = nowTicks;
@@ -421,7 +437,7 @@ namespace GeZi.DownloadEngine
                                     + "持续 {4:0} 秒，热切换直链（第 {5} 次，上限 {6} 次）…",
                                     lowAbs
                                         ? ("跌破 " + (AbsoluteFloorBps / 1048576.0).ToString("0.0") + " MB/s")
-                                        : "跌破本轮峰值 40%",
+                                        : "跌破本轮峰值 30%",
                                     smoothNow / 1048576.0, peakBps / 1048576.0, globalPeakBps / 1048576.0,
                                     neededStreak * 2, selfHealCount + 1, MaxSelfHealPerTask));
 
@@ -436,10 +452,19 @@ namespace GeZi.DownloadEngine
                                         string healed = picked.Url;
                                         bool fromPool = picked.FromPool;
 
-                                        // 同主机只记不拦：再叠跳过滤则冷却到点亦被吞，永不真换。
+                                        // 2026-12-28：同主机换链只是换签名，服务端按主机/IP 限速时无效；跳过并冷却，不再空转。
                                         string newHost = HostOf(healed);
                                         bool sameHost = !string.IsNullOrEmpty(newHost)
                                             && string.Equals(newHost, HostOf(currentUrl), StringComparison.OrdinalIgnoreCase);
+                                        if (sameHost)
+                                        {
+                                            log?.Invoke("[诊断] 降速观察：新链与当前链同一主机（" + newHost
+                                                + "），跳过换链，等待服务端配额。");
+                                            lowStreak = 0;
+                                            Interlocked.Exchange(ref selfHealNeeded, 0);
+                                            nextHealAllowedUtc = DateTime.UtcNow.AddSeconds(60);
+                                            return;
+                                        }
 
                                         if (!string.IsNullOrEmpty(healed) && healService.HotSwitchLink(healed))
                                         {
@@ -462,7 +487,10 @@ namespace GeZi.DownloadEngine
                                             peakSmoothBps = 0;
                                             lowStreak = 0;
                                             lastEvalTicks = 0;
-                                            if (linkAvgBps >= AbsoluteFloorBps)
+                                            double healSuccessLine = AbsoluteFloorBps > 0
+                                                ? AbsoluteFloorBps
+                                                : Math.Max(1.0, globalPeakBps * 0.6);
+                                            if (linkAvgBps >= healSuccessLine)
                                             {
                                                 // 有效：隔 60 秒再议，否则清零后 6 秒再触（三分钟 12 次）。
                                                 healFutileStreak = 0;
@@ -480,7 +508,7 @@ namespace GeZi.DownloadEngine
                                                 nextHealAllowedUtc = DateTime.UtcNow.AddSeconds(backoff);
                                                 log?.Invoke("[诊断] 确认限速期：上一条均速 "
                                                     + (linkAvgBps / 1048576.0).ToString("0.0")
-                                                    + " MB/s 没回到 " + (AbsoluteFloorBps / 1048576.0).ToString("0.0")
+                                                    + " MB/s 没回到 " + (healSuccessLine / 1048576.0).ToString("0.0")
                                                     + " MB/s，" + (LimitCooldownSeconds / 60) + " 分钟后再试一次换链"
                                                     + (sameHost ? "（新链与当前链同一主机）" : "") + "。");
                                             }
@@ -878,7 +906,7 @@ namespace GeZi.DownloadEngine
 
             if (finalFailure != null)
             {
-                log?.Invoke("融合引擎失败：" + finalFailure.Message);
+                log?.Invoke("融合引擎未完成：" + finalFailure.Message);
                 return new DownloadResult { Ok = false, Message = DescribeFailure(finalFailure) };
             }
 
@@ -927,17 +955,15 @@ namespace GeZi.DownloadEngine
             string expectedSha256,
             LinkByteCounter linkCounter)
         {
-            // 限速按总速率设，共享一令牌桶；原每片一份会浪费额度。
-            GlobalRateLimiter.Instance.SetRate(job.MaxTotalSpeedBytes);
+            // 2026-12-28：全局限速由宿主/调度器统一设置，任务不再各自 SetRate 覆盖。
+            // H2 目标流数/AIMD 按任务隔离，任务间不互相覆盖。
+            string h2TaskId = job.Dest ?? job.Name ?? "";
+            H2ChunkTransport.EnableAimd(job.UseH2 && job.MaxTotalSpeedBytes > 0,
+                job.MaxTotalSpeedBytes, h2TaskId);
 
-            // 设限速才开 AIMD（目标即设定值），否则勿用闭环。
-            H2ChunkTransport.EnableAimd(job.UseH2 && job.MaxTotalSpeedBytes > 0);
-
-            // 2026-11-21：并发档告 h2 定连接数（吞吐=连接数×窗口÷RTT，连接数=并发÷96）；不传则池定 8，1024 档封 768 路。
-            // T34：传 eff（实租），勿传 MaxParallelCount（上限≠实得，白开连接白付握手）。
             if (job.UseH2)
             {
-                H2ChunkTransport.SetTargetStreams(eff);
+                H2ChunkTransport.SetTargetStreams(eff, h2TaskId);
             }
 
             var request = new RequestConfiguration();
@@ -1015,6 +1041,7 @@ namespace GeZi.DownloadEngine
                 ParallelCount = eff,
                 // 2026-12-21：限速自适应按网盘分家 + 用户并发值（恢复用）+ UI 提示回调。
                 PanKind = job.PanKind,
+                TaskId = job.Dest ?? job.Name ?? "",
                 UserParallelCount = eff,
                 Notice = job.Notice,
                 MaximumMemoryBufferBytes = memBufferBytes,
@@ -1519,14 +1546,14 @@ namespace GeZi.DownloadEngine
 
                 if (we.InnerException != null && !string.IsNullOrEmpty(we.InnerException.Message))
                 {
-                    return "下载失败：" + we.InnerException.Message;
+                    return "下载未完成：" + we.InnerException.Message;
                 }
-                return "下载失败：" + (string.IsNullOrEmpty(we.Message) ? "网络错误" : we.Message);
+                return "下载未完成：" + (string.IsNullOrEmpty(we.Message) ? "网络错误" : we.Message);
             }
 
             if (ex is InvalidDataException)
             {
-                return "内容校验失败：" + ex.Message;
+                return "内容校验未完成：" + ex.Message;
             }
 
             // 2026-11-21：程序集加载失败须先判——缺 DLL 抛 FileNotFoundException/FileLoadException，继承 IOException、贴「写盘失败」，
@@ -1552,7 +1579,7 @@ namespace GeZi.DownloadEngine
             string msg = ex.Message;
             if (string.IsNullOrEmpty(msg))
             {
-                return "下载失败（无错误信息）";
+                return "下载未完成（无错误信息）";
             }
             return msg;
         }

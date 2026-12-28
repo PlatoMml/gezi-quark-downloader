@@ -1,4 +1,4 @@
-// GeZi - 鸽子下载器
+﻿// GeZi - 鸽子下载器
 
 using System;
 using System.IO;
@@ -77,9 +77,17 @@ public sealed class IfRangeValidator : IContentValidator
 
         if (response.StatusCode == 206)
         {
-            // ContentRangeStart < 0 表示响应里没带 Content-Range，无法校验，
-            // 这种情况交给上层按「整文件覆盖」的既有逻辑处理，不在这里拦。
-            if (response.ContentRangeStart >= 0 && response.ContentRangeStart != request.Start)
+            // 2026-12-28：206 必须带 Content-Range，且起点/总长要能对上；缺头或不符一律拒绝写入，交给上层重试/换链。
+            if (response.ContentRangeStart < 0)
+            {
+                return ChunkGuardResult.StartMismatch;
+            }
+            if (response.ContentRangeStart != request.Start)
+            {
+                return ChunkGuardResult.StartMismatch;
+            }
+            if (request.End >= request.Start && response.ContentRangeTotal > 0
+                && response.ContentRangeTotal <= request.End)
             {
                 return ChunkGuardResult.StartMismatch;
             }
@@ -135,8 +143,16 @@ public sealed class IfRangeValidator : IContentValidator
                 using (var hash = CreateHash(probe.Algorithm))
                 using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, HashBufferSize, FileOptions.SequentialScan))
                 {
-                    byte[] digest = hash.ComputeHash(fs);
-                    probe.Actual = ToHex(digest);
+                    // 2026-12-28：分块计算并响应取消，避免大文件全量哈希卡在 99% 无法超时/取消。
+                    byte[] buf = new byte[HashBufferSize];
+                    int n;
+                    while ((n = fs.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        cancel.ThrowIfCancellationRequested();
+                        hash.TransformBlock(buf, 0, n, null, 0);
+                    }
+                    hash.TransformFinalBlock(new byte[0], 0, 0);
+                    probe.Actual = ToHex(hash.Hash);
                 }
             }
             catch (OperationCanceledException)
