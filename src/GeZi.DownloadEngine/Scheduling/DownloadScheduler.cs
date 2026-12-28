@@ -127,6 +127,9 @@ namespace GeZi.DownloadEngine
         /// <summary>全局连接预算上限。仅供诊断/日志。</summary>
         public int ConnectionBudget => ThreadAllocator.DefaultBudget;
 
+        /// <summary>当前调度器实际允许的同时下载任务数（取链水位按它算，避免设置改动后与信号量不一致）。</summary>
+        public int MaxConcurrent => _maxConcurrent;
+
         /// <summary>2026-12-28：多任务各自独立并发，不再有共享租约；保留属性供诊断/自检兼容。</summary>
         public int LeasedConnections
         {

@@ -239,6 +239,16 @@ namespace GeZi
                 }
             }
 
+            /// <summary>取链循环正常结束：不再有未启动的块；返回 true 表示当前已无在跑块，可立刻收尾。</summary>
+            public bool Seal()
+            {
+                lock (_sync)
+                {
+                    _chunksLeft = 0;
+                    return _chunksActive == 0;
+                }
+            }
+
             /// <summary>取链提前结束（取消/异常）时把没启动的块作废；返回 true 表示可以立刻收尾。</summary>
             public bool AbortRemaining()
             {
@@ -357,7 +367,14 @@ namespace GeZi
         {
             // 🚨2026-11-22：磁盘不足原只在下半程 IOException 才失败。
             if (!EnsureDiskSpaceForJobs(jobs))
+            {
+                if (chain != null && chain.NotifyChunkDone())
+                {
+                    try { await FinishBatchAsync(chain.AllJobs).ConfigureAwait(true); }
+                    catch (Exception ex) { Log("收尾异常: " + ex.Message); }
+                }
                 return;
+            }
 
             var progress = new Progress<JobUpdate>(OnJobUpdate);
             // scheduler 存局部。

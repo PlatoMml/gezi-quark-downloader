@@ -381,3 +381,7 @@ Icons.xaml 是全项目唯一图标源（24×24 viewBox、1.7 描边规格），
 **59. 自适应 TCP 连接数 + 自适应活跃流（2026-12-28 用户拍板）。**
 每任务独立：H2 基础连接 ceil(流/64) 最少 2，每 TCP 限速上限 ceil(流/2) 夹 MaxConnections（默认 64，可配 128）；每 5 秒看 wire 字节，2 倍试探加 TCP，6 秒有效保留、无提升回退冷却 60 秒。活跃流 H2 起始 128 / h1 起始 64，饱和且队列有货时 2 倍试探，6 秒有效保留、无提升回退冷却 60 秒；用户档位仍是上限（最高 2048）。限速降并发、收尾 cap、自适应 cap 用 EffectiveClimbCap 取小，互不覆盖；流试探与连接试探互斥；H2ChunkTransport.TaskState 必须锁保护；任务结束 ForgetTask 释放按任务连接池/状态。ByteArrayPool 必须保留精确长度语义，单长度 32 块、总上限 32MB；自动内存写缓冲单任务封顶 64MB（显式 256/512 仍生效）。
 位置：H2ChunkTransport、DownloadService.Chunking、DownloadService、DownloadConfiguration.ActiveStreamLimit、ByteArrayPool、DownloadSizing。
+
+**60. 取链批次上限 = 同时下载任务数（2026-12-28 用户拍板）。**
+8 家网盘统一：每次取链/转存的文件数上限 = 当前调度器实际并发数（DownloadScheduler.MaxConcurrent，1/2/3，机械盘可能 1）；已取链未完成（Queued + Downloading + Paused + Cancelling，暂停仍占调度槽）始终 <= 并发数，空几个槽只补几个，禁止再按首块 8/之后 30 预取，禁止 downloading==0 放行和 10 秒逃生阀提前取下一批。普通分享批量下载、续传、直链弹窗都走同一水位；动态批次数用 ChainRun.Seal() 收尾；RunJobsCoreAsync 任何提前返回（如磁盘不足取消）都必须 NotifyChunkDone，否则链不收尾。改水位/取链逻辑必须同时检查这三条路径，不能只改 QueueInChunksAsync。
+位置：MainWindow.Download（WatermarkNeed/WatermarkSatisfied/WaitForWatermarkAsync）、MainWindow.Download.Fetch（QueueInChunksAsync/StartDownloadFromItems）、MainWindow.Pending.Resume（ResumePendingBatchAsync/CommitResumedJobs）、MainWindow.Tasks（ChainRun.Seal）、DownloadScheduler.MaxConcurrent。

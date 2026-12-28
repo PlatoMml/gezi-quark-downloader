@@ -962,7 +962,7 @@ namespace GeZi
             }
         }
 
-        /// <summary>用**已取到的链接**直接建任务入队（不再重新取链）。</summary>
+        /// <summary>用**已取到的链接**直接建任务入队（不再重新取链；2026-12-28：按并发数动态分批，不提前给全部文件预取多链）。</summary>
         private async Task StartDownloadFromItems(List<DownloadItem> items)
         {
             // 2026-12-05：策略入口取一次，批内勿再读_settings。
@@ -971,130 +971,171 @@ namespace GeZi
             // 迅雷拿夸克0→256并发→503。
             PanKind srcKind = DownloadPanKind;
             var alloc = AllocateThreads(items.Select(i => i.Size).ToList(), srcKind);
-            var jobs = new List<DownloadJob>();
             // 同批可同名video.mp4；两dest未落盘→同路径→第二个被丢。
             var takenDests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             int skippedExisting = 0;
-            for (int i = 0; i < items.Count; i++)
+            int queued = 0;
+            int concurrent = Math.Max(1, CurrentConcurrentTasks());
+            var chain = new ChainRun(items.Count, items.Count);
+            var taskGroup = MakeTaskGroupFromItems(items);
+            bool loopCompleted = false;
+            LogDetail("直链下载批次上限 = 同时下载任务数 " + concurrent + "（下到哪取到哪）。");
+            _pendingSuppress++;
+            try
             {
-                var it = items[i];
-                if (string.IsNullOrEmpty(it.Url)) continue;
-                string destDir = Path.Combine(EffectiveOutDir(), it.RelDir ?? "");
-                try { Directory.CreateDirectory(destDir); }
-                catch (Exception ex) { Log("创建下载目录失败: " + destDir + " — " + ex.Message); continue; }
-
-                // 2026-12-22（issue #59）：已完整存在→跳过；断点还在→复用原路径；否则唯一命名。
-                string dest = ResolveEnqueueDest(destDir, it.Name, it.Size, takenDests);
-                if (dest == null) { skippedExisting++; continue; }
-                var item = it;
-                jobs.Add(new DownloadJob
+                int pos = 0;
+                while (pos < items.Count)
                 {
-                    Name = item.Name, Url = item.Url, Dest = dest,
-                    // 2026-12-22（issue #44）：列表大小存进任务，收尾与直链长度交叉比对防预览流假完成。
-                    ExpectedSize = item.Size,
-                    // 2026-12-21：限速/恢复这类状态变化走灵动岛提示，让用户明确感知（不让他以为是 bug）。
-                    Notice = msg => RunOnUi(() => ShowIslandNotice(msg)),
-                    // 降速自愈随换链；关则仅失效换。
-                    EnableSpeedHeal = _settings.AltLinks > 1,
-                    // 链龄起点：排队久则开跑前换链。
-                    UrlIssuedUtc = DateTime.UtcNow,
-                    // T71：链声明过期（夸克/UC300秒、阿里4小时、迅雷随分享）。免固定TTL。
-                    UrlExpiresUnix = LinkQuality.ExpiresUnix(item.Url),
-                    // 非夸克盘签名直链，不带夸克Cookie。
-                    Cookie = string.IsNullOrEmpty(item.GuestCookie) ? DownloadCookie : item.GuestCookie,
-                    // 🚨2026-11-22：续期后下载用新Cookie（__puus约3小时），否则换链成功仍401。
-                    CookieProvider = () =>
+                    int need = WatermarkNeed();
+                    if (need <= 0)
                     {
-                        string live = LiveCookieFor(srcKind, item.AccountKey);
-                        return !string.IsNullOrEmpty(live) ? live : item.GuestCookie;
-                    },
-                    Referer = OwnDownloadReferer,
-                    UserAgent = OwnDownloadUserAgent,
-                    Origin = OwnDownloadOrigin,
-                    UseOpenSsl = OwnDownloadUseOpenSsl,
-                    UseH2 = GeZi.DownloadEngine.Models.H2Switch.Enabled,
-                    // 按任务来源限流；迅雷32条即503，按夸克不限必败。
-                    MaxParallelCount = ThreadsFor(srcKind),
-                    // 全场总速上限（0=不限）。
-                    MaxTotalSpeedBytes = TotalSpeedCapBytes,
-                    // 慢链下限按网盘（SlowFloorFor）：阿里/UC配额低。
-                    SlowFloorBps = SlowFloorFor(srcKind),
-                    // 2026-11-05：数据面补客户端头。
-                    PanKind = (int)srcKind,
-                    // 🚨2026-11-14：快速校验（默认关）。true=全量；false=覆盖+长度。
-                    StrictVerify = policy.StrictVerify,
-                    ExtraHeaders = DownloadExtraHeadersFor(srcKind),
-                    Threads = CapThreadsByLink(i < alloc.Length ? alloc[i] : ThreadsFor(srcKind), item.MaxConnections),
-                    MaxConnections = item.MaxConnections,
-                    Md5 = item.Md5, Sha1 = item.Sha1, Sha256 = item.Sha256,
-                    // 写入方式取设置页全局值。
-                    PartsRoot = string.IsNullOrWhiteSpace(policy.PartsRoot) ? null : policy.PartsRoot,
-                    // 2026-11-04：源指纹写入.geziresume，防换源串进度。
-                    SourceKey = BuildSourceKey(item.Size, (int)srcKind, item.Fid),
-                    LinkRefresher = ct => RefreshLinkAsync(item, ct),
-                    AlternateUrls = await ResolveAlternateUrlsAsync(item, CancellationToken.None).ConfigureAwait(true),
-                    AlternateUrlsRefresher = c => ResolveAlternateUrlsAsync(item, c),
-                    // 免转存→续传无新链，勿承诺可续。
-                    ResumeCannotRefresh = item.FromShare,
-                    Pending = new PendingInfo
+                        await WaitForWatermarkAsync(CancellationToken.None).ConfigureAwait(true);
+                        continue;
+                    }
+                    int take = Math.Min(need, items.Count - pos);
+                    int batchStart = pos;
+                    pos += take;
+                    var batchJobs = new List<DownloadJob>(take);
+                    for (int j = 0; j < take; j++)
                     {
-                        PwdId = _share.PwdId, Stoken = _share.Stoken, Passcode = item.Passcode,
-                        Fid = item.Fid, Token = item.Token, FromShare = item.FromShare,
-                        // 🚨2026-11-03：链接+fid入续传。
-                        ShareUrl = item.ShareUrl ?? _share.ShareUrl,
-                        SavedFid = item.SavedFid,
-                        RelDir = item.RelDir ?? "", Dest = dest, Size = item.Size,
-                        Md5 = item.Md5, Sha1 = item.Sha1, Sha256 = item.Sha256,
-                        // 重解析上下文（换stoken）。
-                        StartFid = item.StartFid, ShareRelDir = item.ShareRelDir,
-                        // 来源网盘（0=夸克）。
-                        PanKind = (int)srcKind,
-                        // 🚨2026-11-14：另记账号；仅kind会取旧账号文件。
-                        AccountTag = ComputeAccountTag((int)srcKind),
-                    },
-                });
-                // 终态靠dest反查转存副本。
-                TrackItemForDest(dest, item);
+                        int i = batchStart + j;
+                        var it = items[i];
+                        if (string.IsNullOrEmpty(it.Url)) continue;
+                        string destDir = Path.Combine(EffectiveOutDir(), it.RelDir ?? "");
+                        try { Directory.CreateDirectory(destDir); }
+                        catch (Exception ex) { Log("创建下载目录失败: " + destDir + " — " + ex.Message); continue; }
+
+                        // 2026-12-22（issue #59）：已完整存在→跳过；断点还在→复用原路径；否则唯一命名。
+                        string dest = ResolveEnqueueDest(destDir, it.Name, it.Size, takenDests);
+                        if (dest == null) { skippedExisting++; continue; }
+                        var item = it;
+                        batchJobs.Add(new DownloadJob
+                        {
+                            Name = item.Name, Url = item.Url, Dest = dest,
+                            // 2026-12-22（issue #44）：列表大小存进任务，收尾与直链长度交叉比对防预览流假完成。
+                            ExpectedSize = item.Size,
+                            // 2026-12-21：限速/恢复这类状态变化走灵动岛提示，让用户明确感知（不让他以为是 bug）。
+                            Notice = msg => RunOnUi(() => ShowIslandNotice(msg)),
+                            // 降速自愈随换链；关则仅失效换。
+                            EnableSpeedHeal = _settings.AltLinks > 1,
+                            // 链龄起点：排队久则开跑前换链。
+                            UrlIssuedUtc = DateTime.UtcNow,
+                            // T71：链声明过期（夸克/UC300秒、阿里4小时、迅雷随分享）。免固定TTL。
+                            UrlExpiresUnix = LinkQuality.ExpiresUnix(item.Url),
+                            // 非夸克盘签名直链，不带夸克Cookie。
+                            Cookie = string.IsNullOrEmpty(item.GuestCookie) ? DownloadCookie : item.GuestCookie,
+                            // 🚨2026-11-22：续期后下载用新Cookie（__puus约3小时），否则换链成功仍401。
+                            CookieProvider = () =>
+                            {
+                                string live = LiveCookieFor(srcKind, item.AccountKey);
+                                return !string.IsNullOrEmpty(live) ? live : item.GuestCookie;
+                            },
+                            Referer = OwnDownloadReferer,
+                            UserAgent = OwnDownloadUserAgent,
+                            Origin = OwnDownloadOrigin,
+                            UseOpenSsl = OwnDownloadUseOpenSsl,
+                            UseH2 = GeZi.DownloadEngine.Models.H2Switch.Enabled,
+                            // 按任务来源限流；迅雷32条即503，按夸克不限必败。
+                            MaxParallelCount = ThreadsFor(srcKind),
+                            // 全场总速上限（0=不限）。
+                            MaxTotalSpeedBytes = TotalSpeedCapBytes,
+                            // 慢链下限按网盘（SlowFloorFor）：阿里/UC配额低。
+                            SlowFloorBps = SlowFloorFor(srcKind),
+                            // 2026-11-05：数据面补客户端头。
+                            PanKind = (int)srcKind,
+                            // 🚨2026-11-14：快速校验（默认关）。true=全量；false=覆盖+长度。
+                            StrictVerify = policy.StrictVerify,
+                            ExtraHeaders = DownloadExtraHeadersFor(srcKind),
+                            Threads = CapThreadsByLink(i < alloc.Length ? alloc[i] : ThreadsFor(srcKind), item.MaxConnections),
+                            MaxConnections = item.MaxConnections,
+                            Md5 = item.Md5, Sha1 = item.Sha1, Sha256 = item.Sha256,
+                            // 写入方式取设置页全局值。
+                            PartsRoot = string.IsNullOrWhiteSpace(policy.PartsRoot) ? null : policy.PartsRoot,
+                            // 2026-11-04：源指纹写入.geziresume，防换源串进度。
+                            SourceKey = BuildSourceKey(item.Size, (int)srcKind, item.Fid),
+                            LinkRefresher = ct => RefreshLinkAsync(item, ct),
+                            AlternateUrls = await ResolveAlternateUrlsAsync(item, CancellationToken.None).ConfigureAwait(true),
+                            AlternateUrlsRefresher = c => ResolveAlternateUrlsAsync(item, c),
+                            // 免转存→续传无新链，勿承诺可续。
+                            ResumeCannotRefresh = item.FromShare,
+                            Pending = new PendingInfo
+                            {
+                                PwdId = _share.PwdId, Stoken = _share.Stoken, Passcode = item.Passcode,
+                                Fid = item.Fid, Token = item.Token, FromShare = item.FromShare,
+                                // 🚨2026-11-03：链接+fid入续传。
+                                ShareUrl = item.ShareUrl ?? _share.ShareUrl,
+                                SavedFid = item.SavedFid,
+                                RelDir = item.RelDir ?? "", Dest = dest, Size = item.Size,
+                                Md5 = item.Md5, Sha1 = item.Sha1, Sha256 = item.Sha256,
+                                // 重解析上下文（换stoken）。
+                                StartFid = item.StartFid, ShareRelDir = item.ShareRelDir,
+                                // 来源网盘（0=夸克）。
+                                PanKind = (int)srcKind,
+                                // 🚨2026-11-14：另记账号；仅kind会取旧账号文件。
+                                AccountTag = ComputeAccountTag((int)srcKind),
+                            },
+                        });
+                        // 终态靠dest反查转存副本。
+                        TrackItemForDest(dest, item);
+                    }
+                    if (batchJobs.Count == 0)
+                    {
+                        chain.SkipChunk();
+                        continue;
+                    }
+
+                    LogAllocation(batchJobs.Select(j => j.Threads).ToArray());
+                    var reuseRows = new List<TaskItem>(batchJobs.Count);
+                    foreach (var job in batchJobs)
+                        reuseRows.Add(new TaskItem(job, job.Name,
+                            taskGroup != null ? taskGroup.Id : null,
+                            taskGroup != null ? taskGroup.Name : null));
+                    AddTaskRows(reuseRows);
+                    chain.AllJobs.AddRange(batchJobs);
+                    queued += batchJobs.Count;
+                    if (queued < items.Count)
+                        Log("已加入下载队列: " + batchJobs.Count + " 个文件（复用已取链接，累计 " + queued + "/" + items.Count + "）");
+                    else
+                        Log("已加入下载队列: " + batchJobs.Count + " 个文件（复用已取链接）");
+                    ShowIsland(batchJobs.Count, SumJobBytes(batchJobs));
+                    chain.ChunkStarted();
+                    _ = RunJobsCoreAsync(batchJobs, chain);
+                }
+                loopCompleted = true;
+                if (chain.Seal() && chain.AllJobs.Count > 0)
+                {
+                    try { await FinishBatchAsync(chain.AllJobs).ConfigureAwait(true); }
+                    catch (Exception ex) { Log("收尾异常: " + ex.Message); }
+                }
+            }
+            finally
+            {
+                _pendingSuppress--;
+                if (_pendingSuppress <= 0)
+                {
+                    _pendingSuppress = 0;
+                    _pendingSkipped = 0;
+                    _pendingLightSig = -1;
+                    SyncPending();
+                }
+                if (!loopCompleted && chain.AbortRemaining())
+                {
+                    try { await FinishBatchAsync(chain.AllJobs).ConfigureAwait(true); }
+                    catch (Exception ex) { Log("收尾异常: " + ex.Message); }
+                }
             }
             if (skippedExisting > 0)
                 Log("已跳过 " + skippedExisting + " 个本地已完整存在的文件。");
-            if (jobs.Count == 0) { Log("没有可下载的条目。"); return; }
-
-            LogAllocation(alloc);
-            // 「下载这些文件」亦一任务一组；无ShareFileItem，用RelDir顶层名。
-            var taskGroup = MakeTaskGroupFromItems(items);
-            // 一次性加，免反复重排。
-            var reuseRows = new List<TaskItem>(jobs.Count);
-            foreach (var job in jobs)
-                reuseRows.Add(new TaskItem(job, job.Name,
-                    taskGroup != null ? taskGroup.Id : null,
-                    taskGroup != null ? taskGroup.Name : null));
-            AddTaskRows(reuseRows);
-            Log("已加入下载队列: " + jobs.Count + " 个文件（复用已取链接）");
-            // 用灵动岛（2026-10-26）。
-            ShowIsland(jobs.Count, SumJobBytes(jobs));
-            RunJobs(jobs);
+            if (queued == 0) Log("没有可下载的条目。");
         }
 
-        /// <summary>顺次取链 + 顺次下载。</summary>
+        /// <summary>顺次取链 + 顺次下载（2026-12-28：取链批次上限 = 同时下载任务数，下到哪取到哪）。</summary>
         private async Task QueueInChunksAsync(List<ShareFileItem> files, bool forceNoSave,
             PanKind srcKind, CancellationToken ct, TaskGroupRef taskGroup = null)
         {
-            // 🚨首块8个：2000文件时先开下。
-            const int ChunkSize = 30;
-            const int FirstChunkSize = 8;
-            var chunks = new List<List<ShareFileItem>>();
-            int pos = 0;
-            if (files.Count > 0)
-            {
-                int first = Math.Min(FirstChunkSize, files.Count);
-                chunks.Add(files.Take(first).ToList());
-                pos = first;
-            }
-            for (; pos < files.Count; pos += ChunkSize)
-                chunks.Add(files.Skip(pos).Take(ChunkSize).ToList());
-
-            var chain = new ChainRun(chunks.Count, files.Count);
+            int concurrent = Math.Max(1, CurrentConcurrentTasks());
+            // 动态分批：先取满并发数；之后空几个槽只补几个，已取链未完成始终不超过并发数。
+            var chain = new ChainRun(files.Count, files.Count);
             var takenDests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             int queued = 0;
             // 🚨取链走完否；仅取消/异常才finally补收。
@@ -1102,6 +1143,7 @@ namespace GeZi
 
             // 🚨立亮灵动岛。
             SetIslandChainProgress(0, files.Count);
+            LogDetail("取链批次上限 = 同时下载任务数 " + concurrent + "（下到哪取到哪，不提前多取）。");
 
             // 🚨抑制pending落盘（每块改_tasks.Count）。
             _pendingSuppress++;
@@ -1110,13 +1152,21 @@ namespace GeZi
                 // 🚨水位驱动（2026-10-31）；首块不等。
                 ResetQueueWatermark();
 
-                for (int ci = 0; ci < chunks.Count; ci++)
+                int pos = 0;
+                while (pos < files.Count)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var chunk = chunks[ci];
 
-                    if (ci > 0)
+                    int need = WatermarkNeed();
+                    if (need <= 0)
+                    {
                         await WaitForWatermarkAsync(ct);
+                        continue;
+                    }
+
+                    int take = Math.Min(need, files.Count - pos);
+                    var chunk = files.GetRange(pos, take);
+                    pos += take;
 
                     ct.ThrowIfCancellationRequested();
 
@@ -1140,7 +1190,7 @@ namespace GeZi
                         continue;
                     }
 
-                    // 整块一次加：30条仅1次刷新（AddTaskRows）。
+                    // 整批一次加：并发数最多 3 条，仅 1 次刷新（AddTaskRows）。
                     var newRows = new List<TaskItem>(jobs.Count);
                     foreach (var job in jobs)
                         newRows.Add(new TaskItem(job, job.Name,
@@ -1150,7 +1200,7 @@ namespace GeZi
                     chain.AllJobs.AddRange(jobs);
                     queued += jobs.Count;
 
-                    if (chunks.Count > 1)
+                    if (queued < files.Count)
                         Log("已加入下载队列: " + jobs.Count + " 个文件（累计 " + queued + "/" + files.Count + "）");
                     else
                         Log("已加入下载队列: " + jobs.Count + " 个文件");
@@ -1163,6 +1213,11 @@ namespace GeZi
                     _ = RunJobsCoreAsync(jobs, chain);
                 }
                 loopCompleted = true;
+                if (chain.Seal() && chain.AllJobs.Count > 0)
+                {
+                    try { await FinishBatchAsync(chain.AllJobs).ConfigureAwait(true); }
+                    catch (Exception ex) { Log("收尾异常: " + ex.Message); }
+                }
             }
             finally
             {

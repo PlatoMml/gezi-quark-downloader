@@ -523,7 +523,7 @@ namespace GeZi
             // 注意用的是**局部** client：自动登录完成时会换掉全局客户端，
             var clients = new ResumeClientRef(await EnsureClientForResumeAsync());
             // 🚨🚨 2026-11-04 补充说明（UC 续传 403 的现场）：
-            // 所以 clients.Value 拿错不会直接导致失败 —— 但 `PendingDownloadCookie(kind, clients.Value)`
+            // 所以 clients.Value 拿错不会直接导致失败 —— 但 PendingDownloadCookie(kind, clients.Value)
             if (clients.Value == null && !IsLoggedInAny)
             {
                 NoticeNeedLogin("续传需要先登录，进度记录都在，登录后继续即可");
@@ -531,7 +531,8 @@ namespace GeZi
             }
 
             SetBusy(true);
-            // 🚨 2026-10-28：取链失败/超时/未登录这几种情况原来都是裸 `continue`，
+            bool busy = true;
+            // 🚨 2026-10-28：取链失败/超时/未登录这几种情况原来都是裸 continue，
             var skipped = new List<SkippedResume>();
             // 🚨🚨 2026-11-02 修「阿里云盘续传 2 个任务永远失败」：
             // 于是重启后必然取链失败，日志是一句没头没尾的「续传失败」。
@@ -544,142 +545,175 @@ namespace GeZi
 
             // 2026-11-02：取链时会拿到真实大小（DownloadLink.Size），记在这里，
             // 取链结束后用它**重新分配线程** —— 否则 Size=0 的记录永远只有 4 路。
-            // 2026-12-26：改并发取链（最多 6 条并发），knownSizes 换 ConcurrentDictionary。
+            // 2026-12-28：续传也按「取链批次上限 = 同时下载任务数」动态补位，不再一次把全部待续传任务取完。
             var knownSizes = new System.Collections.Concurrent.ConcurrentDictionary<PendingTask, long>();
             var resultGate = new object();
-            var jobsByIndex = new DownloadJob[tasks.Count];
+            var chain = new ChainRun(tasks.Count, tasks.Count);
+            LogDetail("续传取链批次上限 = 同时下载任务数 " + Math.Max(1, CurrentConcurrentTasks()) + "（下到哪取到哪）。");
             try
             {
-                int concurrency = Math.Min(6, Math.Max(1, tasks.Count));
-                using (var gate = new System.Threading.SemaphoreSlim(concurrency, concurrency))
+                int pos = 0;
+                while (pos < tasks.Count)
                 {
-                    var workers = new List<Task>(tasks.Count);
-                    for (int i = 0; i < tasks.Count; i++)
+                    int need = WatermarkNeed();
+                    if (need <= 0)
                     {
-                        int idx = i;
-                        var p = tasks[idx];
-                        int myAlloc = idx < alloc.Length ? alloc[idx] : ThreadsFor((PanKind)p.PanKindValue);
-                        workers.Add(Task.Run(async () =>
+                        await WaitForWatermarkAsync(CancellationToken.None).ConfigureAwait(true);
+                        continue;
+                    }
+
+                    int take = Math.Min(need, tasks.Count - pos);
+                    var batch = tasks.GetRange(pos, take);
+                    int batchStart = pos;
+                    pos += take;
+                    var jobsByIndex = new DownloadJob[batch.Count];
+                    int concurrency = Math.Min(6, Math.Max(1, batch.Count));
+                    using (var gate = new System.Threading.SemaphoreSlim(concurrency, concurrency))
+                    {
+                        var workers = new List<Task>(batch.Count);
+                        for (int i = 0; i < batch.Count; i++)
                         {
-                            await gate.WaitAsync().ConfigureAwait(false);
-                            try
+                            int localIdx = i;
+                            int idx = batchStart + i;
+                            var p = batch[localIdx];
+                            int myAlloc = idx < alloc.Length ? alloc[idx] : ThreadsFor((PanKind)p.PanKindValue);
+                            workers.Add(Task.Run(async () =>
                             {
-                                // 这条任务这次取链失败时的**真实**原因（别再把一切都写成"需要登录"）。
-                                string failWhy = null;
-                                bool failLogin = false;
-                                // 账号疑似不同（只作提示用，见 CheckAccountMismatch）。
-                                // 单独存：取链失败的真实原因更重要，不能被这句话覆盖掉。
-                                string accHint = null;
+                                await gate.WaitAsync().ConfigureAwait(false);
                                 try
                                 {
-                                    // 🚨🚨 2026-11-14 先校验账号：换账号续传会拿错凭证取链
-                                    //   （取不到 / 取到别的账号里的同名文件）。老任务没有 AccountTag，放行。
-                                    string accMismatch = CheckAccountMismatch(p);
-                                    if (!string.IsNullOrEmpty(accMismatch))
+                                    // 这条任务这次取链失败时的**真实**原因（别再把一切都写成"需要登录"）。
+                                    string failWhy = null;
+                                    bool failLogin = false;
+                                    // 账号疑似不同（只作提示用，见 CheckAccountMismatch）。
+                                    // 单独存：取链失败的真实原因更重要，不能被这句话覆盖掉。
+                                    string accHint = null;
+                                    try
                                     {
-                                        // 真换了账号时取链必然失败，那时再拿这句话归因才准确。
-                                        Log("[" + (p.Name ?? "?") + "] 提示：" + accMismatch);
-                                        accHint = accMismatch;
-                                    }
-                                    // 🚨 2026-10-26：取链**必须有超时**。
-                                    // 45 秒对正常取链绰绰有余（实测 <2s），超时只当这一条失败、继续下一条。
-                                    using (var linkCts = new CancellationTokenSource(TimeSpan.FromSeconds(45)))
-                                    {
-                                        PanKind kind = (PanKind)p.PanKindValue;
-                                        // 四路取链整体在 FetchResumeUrlAsync 里（Step 4b）；这里只处理三种结局。
-                                        var fet = await FetchResumeUrlAsync(p, clients, knownSizes, linkCts.Token).ConfigureAwait(false);
-                                        if (fet.Skip != null)
+                                        // 🚨🚨 2026-11-14 先校验账号：换账号续传会拿错凭证取链
+                                        //   （取不到 / 取到别的账号里的同名文件）。老任务没有 AccountTag，放行。
+                                        string accMismatch = CheckAccountMismatch(p);
+                                        if (!string.IsNullOrEmpty(accMismatch))
                                         {
-                                            lock (resultGate) skipped.Add(fet.Skip);
-                                            return;
+                                            // 真换了账号时取链必然失败，那时再拿这句话归因才准确。
+                                            Log("[" + (p.Name ?? "?") + "] 提示：" + accMismatch);
+                                            accHint = accMismatch;
                                         }
-                                        if (fet.NeedsReparse)
+                                        // 🚨 2026-10-26：取链**必须有超时**。
+                                        // 45 秒对正常取链绰绰有余（实测 <2s），超时只当这一条失败、继续下一条。
+                                        using (var linkCts = new CancellationTokenSource(TimeSpan.FromSeconds(45)))
                                         {
-                                            lock (resultGate) needReparse.Add(fet.Name ?? "?");
-                                            return;
-                                        }
-                                        string url = fet.Url;
-                                        string guestCookie = fet.GuestCookie;
-                                        int maxConn = fet.MaxConnections;
-                                        failWhy = fet.FailWhy;
-                                        failLogin = fet.FailLogin;
-
-                                        // 快照兜底 + 建 job 全在 BuildResumeJob 里（同步、无 await，线程落点不变）。
-                                        // 返回 null 的唯一语义：直链和存量快照都为空 —— 这时才算这条失败。
-                                        DownloadJob job = BuildResumeJob(p, url, myAlloc, policy, clients.Value, kind, knownSizes, guestCookie, maxConn);
-                                        if (job == null)
-                                        {
-                                            Log("[" + p.Name + "] 续传取链失败（可能分享已失效或需要重新解析）。");
-                                            lock (resultGate)
+                                            PanKind kind = (PanKind)p.PanKindValue;
+                                            // 四路取链整体在 FetchResumeUrlAsync 里（Step 4b）；这里只处理三种结局。
+                                            var fet = await FetchResumeUrlAsync(p, clients, knownSizes, linkCts.Token).ConfigureAwait(false);
+                                            if (fet.Skip != null)
                                             {
-                                                skipped.Add(new SkippedResume
-                                                {
-                                                    Name = p.Name ?? "?",
-                                                    Reason = ResumeBatchRules.SkipReasonForFetchFailure(failWhy, accHint),
-                                                    NeedLogin = failLogin,
-                                                    AccountMismatch = !string.IsNullOrEmpty(accHint),
-                                                });
+                                                lock (resultGate) skipped.Add(fet.Skip);
+                                                return;
                                             }
-                                            return;
-                                        }
-                                        jobsByIndex[idx] = job;
-                                    }
-                                }
-                                catch (OperationCanceledException)
-                                {
-                                    Log("[" + (p.Name ?? "?") + "] 续传取链超时（45 秒无响应），已跳过这条。"
-                                        + "可稍后重试，进度记录都在，不会重下。");
-                                    lock (resultGate)
-                                    {
-                                        skipped.Add(new SkippedResume
-                                        {
-                                            Name = p.Name ?? "?",
-                                            Reason = "取链超时（45 秒无响应）",
-                                        });
-                                    }
-                                }
-                                catch (Exception ex)
-                                {
-                                    Log("[" + (p.Name ?? "?") + "] 续传失败: " + ex.Message);
-                                    lock (resultGate)
-                                    {
-                                        skipped.Add(new SkippedResume
-                                        {
-                                            Name = p.Name ?? "?",
-                                            Reason = ex.Message,
-                                        });
-                                    }
-                                }
-                            }
-                            finally
-                            {
-                                gate.Release();
-                            }
-                        }));
-                    }
-                    await Task.WhenAll(workers).ConfigureAwait(true);
-                }
+                                            if (fet.NeedsReparse)
+                                            {
+                                                lock (resultGate) needReparse.Add(fet.Name ?? "?");
+                                                return;
+                                            }
+                                            string url = fet.Url;
+                                            string guestCookie = fet.GuestCookie;
+                                            int maxConn = fet.MaxConnections;
+                                            failWhy = fet.FailWhy;
+                                            failLogin = fet.FailLogin;
 
-                var jobs = new List<DownloadJob>(tasks.Count);
-                for (int i = 0; i < jobsByIndex.Length; i++)
-                {
-                    if (jobsByIndex[i] != null) jobs.Add(jobsByIndex[i]);
+                                            // 快照兜底 + 建 job 全在 BuildResumeJob 里（同步、无 await，线程落点不变）。
+                                            // 返回 null 的唯一语义：直链和存量快照都为空 —— 这时才算这条失败。
+                                            DownloadJob job = BuildResumeJob(p, url, myAlloc, policy, clients.Value, kind, knownSizes, guestCookie, maxConn);
+                                            if (job == null)
+                                            {
+                                                Log("[" + p.Name + "] 续传取链失败（可能分享已失效或需要重新解析）。");
+                                                lock (resultGate)
+                                                {
+                                                    skipped.Add(new SkippedResume
+                                                    {
+                                                        Name = p.Name ?? "?",
+                                                        Reason = ResumeBatchRules.SkipReasonForFetchFailure(failWhy, accHint),
+                                                        NeedLogin = failLogin,
+                                                        AccountMismatch = !string.IsNullOrEmpty(accHint),
+                                                    });
+                                                }
+                                                return;
+                                            }
+                                            jobsByIndex[localIdx] = job;
+                                        }
+                                    }
+                                    catch (OperationCanceledException)
+                                    {
+                                        Log("[" + (p.Name ?? "?") + "] 续传取链超时（45 秒无响应），已跳过这条。"
+                                            + "可稍后重试，进度记录都在，不会重下。");
+                                        lock (resultGate)
+                                        {
+                                            skipped.Add(new SkippedResume
+                                            {
+                                                Name = p.Name ?? "?",
+                                                Reason = "取链超时（45 秒无响应）",
+                                            });
+                                        }
+                                    }
+                                    catch (Exception ex)
+                                    {
+                                        Log("[" + (p.Name ?? "?") + "] 续传失败: " + ex.Message);
+                                        lock (resultGate)
+                                        {
+                                            skipped.Add(new SkippedResume
+                                            {
+                                                Name = p.Name ?? "?",
+                                                Reason = ex.Message,
+                                            });
+                                        }
+                                    }
+                                }
+                                finally
+                                {
+                                    gate.Release();
+                                }
+                            }));
+                        }
+                        await Task.WhenAll(workers).ConfigureAwait(true);
+                    }
+
+                    var batchJobs = new List<DownloadJob>(batch.Count);
+                    for (int i = 0; i < jobsByIndex.Length; i++)
+                    {
+                        if (jobsByIndex[i] != null) batchJobs.Add(jobsByIndex[i]);
+                    }
+                    if (batchJobs.Count == 0)
+                    {
+                        chain.SkipChunk();
+                        continue;
+                    }
+                    ReallocateResumeThreads(batchJobs, knownSizes, batch.Count);
+                    CommitResumedJobs(batchJobs, alloc, chain);
+                    if (busy)
+                    {
+                        busy = false;
+                        RunOnUi(() => SetBusy(false));
+                    }
                 }
 
                 ReportResumeSkips(skipped, needReparse);
-                if (jobs.Count == 0)
+                if (chain.AllJobs.Count == 0)
                 {
                     ReportNothingResumed(skipped);
                     return;
                 }
-                ReallocateResumeThreads(jobs, knownSizes, tasks.Count);
-                CommitResumedJobs(jobs, alloc);
+                if (chain.Seal())
+                {
+                    try { await FinishBatchAsync(chain.AllJobs).ConfigureAwait(true); }
+                    catch (Exception ex) { Log("收尾异常: " + ex.Message); }
+                }
             }
             finally
             {
                 // 🚨🚨 2026-11-01 修复「续传后必须刷新界面才看到任务 / 等很久没速度 / 部分任务续传失败」。
                 // 根因（startup-error.log 实锤，21:10 / 21:25 / 22:00 三次）：
-                RunOnUi(() => SetBusy(false));
+                if (busy) RunOnUi(() => SetBusy(false));
             }
         }
 
@@ -1174,9 +1208,9 @@ namespace GeZi
         }
 
         /// <summary>续传批次提交：打印预分配、建行、一次性切回 UI 线程把任务加进去并启动。</summary>
-        private void CommitResumedJobs(List<DownloadJob> jobs, int[] alloc)
+        private void CommitResumedJobs(List<DownloadJob> jobs, int[] alloc, ChainRun chain = null)
         {
-            LogAllocation(alloc);
+            LogAllocation(jobs.Select(j => j.Threads).ToArray());
 
             // 🚨 2026-11-01：这三步**全是 UI 操作**（改 _tasks 集合、刷日志框、
             // 「任务加进来了但一直排队、没速度」。必须整体切回主线程。
@@ -1205,11 +1239,24 @@ namespace GeZi
                     var taskGroup = NewTaskGroupRef();
                     resumedRows.Add(new TaskItem(job, job.Name, taskGroup.Id, taskGroup.Name));
                 }
-                if (accepted.Count == 0) return;
+                if (accepted.Count == 0)
+                {
+                    if (chain != null) chain.SkipChunk();
+                    return;
+                }
 
                 AddTaskRows(resumedRows);
                 Log("已续传 " + accepted.Count + " 个任务。");
-                RunJobs(accepted);
+                if (chain != null)
+                {
+                    chain.AllJobs.AddRange(accepted);
+                    chain.ChunkStarted();
+                    _ = RunJobsCoreAsync(accepted, chain);
+                }
+                else
+                {
+                    RunJobs(accepted);
+                }
             });
         }
 

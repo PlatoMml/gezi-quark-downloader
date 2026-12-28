@@ -72,65 +72,52 @@ namespace GeZi
             return links;
         }
 
-        // ==== 取链水位（2026-10-31） ====
-
-        /// <summary>队列里「排队中 + 下载中」的任务数低于这个值就补货（保留给旧路径，见 里新的判据）。</summary>
-        private int _queueLowWater = 6;
-
-        /// <summary>🚨 2026-11-01 用户定的硬规则：**已取到直链但还没开始下载的，最多只允许 比「正在下载的」多两个**。</summary>
-        private const int QueueAheadLimit = 2;
-
-        /// <summary>剩余时间预算（秒）。</summary>
-        private const double QueueLeadSeconds = 20.0;
+        // ==== 取链水位（2026-12-28：取链批次上限 = 同时下载任务数） ====
 
         /// <summary>水位满足时由 唤醒等待方。</summary>
         private TaskCompletionSource<bool> _watermarkTcs;
 
-        /// <summary>按当前并发数重算低水位。</summary>
-        private void ResetQueueWatermark()
+        /// <summary>当前调度器实际允许的同时下载任务数（1/2/3；机械盘可能为 1）。</summary>
+        private int CurrentConcurrentTasks()
         {
-            int conc = EffectiveConcurrentTasks();
-            // 下限3：在跑+缓冲，免空转。
-            _queueLowWater = Math.Max(3, conc + QueueAheadLimit);
+            var s = _scheduler;
+            if (s != null && s.MaxConcurrent > 0) return s.MaxConcurrent;
+            return EffectiveConcurrentTasks();
         }
 
-        /// <summary>当前队列是否已经降到该补货的位置。</summary>
-        private bool WatermarkSatisfied()
+        /// <summary>已取链但还没结束的任务数（排队 + 下载中 + 暂停 + 取消中；暂停仍占调度槽）。</summary>
+        private int ActivePipelineCount()
         {
-            // 🚨2026-11-01硬规则：
-            int downloading = 0;   // 正在下载
-            int queued = 0;        // 已拿到直链、排队等着下
-            long remainBytes = 0;
-            double speedSum = 0.0;
-
+            int n = 0;
             for (int i = 0; i < _tasks.Count; i++)
             {
                 var t = _tasks[i];
                 if (t == null) continue;
                 var st = t.State;
-                if (st == JobState.Queued) { queued++; continue; }
-                if (st != JobState.Downloading) continue;
-
-                downloading++;
-                if (t.Speed <= 0) continue;
-
-                long total = t.Total;
-                long done = (long)(total * (t.Percent / 100.0));
-                long left = total - done;
-                if (left > 0) remainBytes += left;
-                speedSum += t.Speed;
+                if (st == JobState.Queued || st == JobState.Downloading
+                    || st == JobState.Paused || st == JobState.Cancelling) n++;
             }
+            return n;
+        }
 
-            // ① 排队≤下载+2。
-            if (queued <= downloading + QueueAheadLimit) return true;
+        /// <summary>还能再取几个文件：并发数 - 已取链未完成数；≤0 表示等槽位。</summary>
+        private int WatermarkNeed()
+        {
+            int conc = CurrentConcurrentTasks();
+            if (conc < 1) conc = 1;
+            int need = conc - ActivePipelineCount();
+            return need > 0 ? need : 0;
+        }
 
-            // ② 无一下载⇒放行，免卡死。
-            if (downloading == 0 && queued > 0) return true;
+        /// <summary>水位满足 = 还有空槽可以取下一批（已取链未完成 &lt; 并发数）。</summary>
+        private bool WatermarkSatisfied()
+        {
+            return WatermarkNeed() > 0;
+        }
 
-            // ③ 将跑完⇒提前补货。
-            if (speedSum > 0 && (remainBytes / speedSum) <= QueueLeadSeconds) return true;
-
-            return false;
+        /// <summary>兼容旧调用：新水位按实际并发数动态算，不再用固定低水位。</summary>
+        private void ResetQueueWatermark()
+        {
         }
 
         /// <summary>进度回调里调一次：水位满足就唤醒正在等的取链循环。</summary>
@@ -142,37 +129,22 @@ namespace GeZi
             tcs.TrySetResult(true);
         }
 
-        /// <summary>等到队列降到水位以下再返回。</summary>
+        /// <summary>等到出现空槽再返回；严格不提前取下一批（取消可打断）。</summary>
         private async Task WaitForWatermarkAsync(CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
-            if (WatermarkSatisfied()) return;
-
-            int idleRounds = 0;
-            while (true)
+            while (!WatermarkSatisfied())
             {
                 ct.ThrowIfCancellationRequested();
-                if (WatermarkSatisfied()) return;
-
                 var tcs = new TaskCompletionSource<bool>();
                 _watermarkTcs = tcs;
-                bool woken = false;
                 try
                 {
-                    var done = await Task.WhenAny(tcs.Task, Task.Delay(2000)).ConfigureAwait(true);
-                    woken = done == tcs.Task;
+                    await Task.WhenAny(tcs.Task, Task.Delay(2000, ct)).ConfigureAwait(true);
                 }
                 finally
                 {
                     _watermarkTcs = null;
-                }
-                if (woken) return;
-
-                // 🚨逃生阀：多轮无进度⇒不可无限等，
-                if (++idleRounds >= 5)
-                {
-                    Log("取链等待超时（队列长时间没有进度），继续取下一批。");
-                    return;
                 }
             }
         }

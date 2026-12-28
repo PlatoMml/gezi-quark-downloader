@@ -4023,3 +4023,21 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **什么没验证**：八家真机 × 16/32/64/128/256/512/1024/2048 × 单/多任务 × 大小文件 × SSD/HDD × 高速/低速 × 每 TCP/每流/总限速矩阵；TCP/活跃流实际增减、内存/CPU、wire/payload、TCP 重传；流试探与连接试探长期是否震荡；ForgetTask 与 moov 后台重试竞态；h1 ServicePoint 多任务共享；自动写缓冲 >8 任务时总预算超出 128MB 的边界。
 
 **下一步**：按八家矩阵真机跑上述场景，观察 GeZi.log 的「连接自适应」「自适应活跃流」「限速」日志与任务管理器 TCP/内存/CPU；根据实测调试探窗口/冷却/起始流。
+
+---
+
+## 2026-12-28 第四十六轮：取链批次上限 = 同时下载任务数（下到哪取到哪）
+
+**用户要求**：8 家网盘统一改为每次取链数量刚好等于同时下载任务数（1/2/3），不再提前取 8/30 个，做到下到哪取到哪。
+
+**改法**：
+- DownloadScheduler 暴露 MaxConcurrent；MainWindow.Download 水位改为 WatermarkNeed = 并发数 - (Queued + Downloading + Paused + Cancelling)，WatermarkSatisfied 只认有空槽；删除「排队 <= 下载中 + 2」、downloading==0 放行和 10 秒逃生阀；磁盘不足取消时补 NotifyChunkDone 防链不收尾。
+- QueueInChunksAsync 改为动态分批：首批取满并发数，之后空几个槽只补几个；ChainRun 新增 Seal() 支持动态批次数收尾。
+- StartDownloadFromItems（直链弹窗）与 ResumePendingBatchAsync（续传）也改为按并发数动态分批取链/建任务，不再一次给全部文件预取多链或全部续传取链。
+- 续传首批提交后即释放 SetBusy，后续批次在后台按空槽补取；CommitResumedJobs 支持 ChainRun。
+
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 6ba460bee1ab491c08895eaf5cc28e8b；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 2026-12-27 旧文件）。
+
+**什么没验证**：八家真机 × 100 文件 × 并发 1/2/3 的实际取链/转存批次数量与「已取链未完成 <= 并发数」；续传分批、直链弹窗分批、多直链（AltLinks>1）分批；等待空槽期间暂停/取消/删除任务；同时开多批下载时的全局水位；ChainRun.Seal 与最后一块收尾竞态；UI 忙碌态与续传提示时机。
+
+**下一步**：真机按八家 × 并发 1/2/3 跑 100 文件，观察日志「取链批次上限」「已加入下载队列（累计）」与任务列表是否始终只有并发数个已取链任务；再测续传/直链弹窗/多直链。
