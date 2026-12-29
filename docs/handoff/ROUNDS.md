@@ -4165,3 +4165,15 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 4f076288c208b179cb29812c2604ceee；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
 **什么没验证**：真机 512/1024/2048 三档复测（分片错误数是否下降/消失、`连接连续 3 秒零吞吐`/退役数、TCP 是否按带宽试探增长、每连接上限是否稳定、实际耗时）；2048@48 初始 171 流/TCP 是否仍触发压力；八家网盘 × 三档 × H2/h1/OpenSSL/HttpClient × 多直链/多任务 × 限速/不限速 × 大小文件/未知大小/续传/边下边看。
 **下一步**：真机同文件跑标准/输出/超载三档，重点看 GeZi.log 的「下载出错」「连接连续 3 秒零吞吐」「容量需要 TCP」「试探 TCP（每连接带宽）」「每连接上限试探」「在途分布」与任务管理器 TCP/CPU/线程；再按八家矩阵跑全模式。
+
+---
+## 2026-12-29 第五十六轮：按流目标补足初始 TCP，覆盖 2048 档与低并发网盘
+
+**依据**：实测夸克 CDN `dl-pc-sz.drive.quark.cn` 的 HTTP/2 `SETTINGS_MAX_CONCURRENT_STREAMS=128`；上一版 2048@48 初始 12 TCP/171 流超过 128，仍会触发连接级错误；1024@48 初始 12 TCP/86 流虽低于 128，但 TCP 偏少。
+**改法**：`AdaptiveTuning.InitialTcpCount(maxConnections, streams)` 改为基础 `sqrt(maxConnections)*2`，再按 `ceil(streams / maxConnections)` 补足（目标每连接流数不超过 MaxConnections），夹到 `streams` 与 `maxConnections`；`InitialPerConnLimit` 与 `H2ChunkTransport.SetTargetStreams` 使用新公式；`SetTargetStreams` 流目标上升时按 `TcpTargetForStreams` 同步补足 TCP 目标。
+**结果**：1024@48→22 TCP/47 流；2048@48→43 TCP/48；2048@64→32 TCP/64；2048@128→22 TCP/94；1024@36→29 TCP/36；512@48→12 TCP/43；512@64→16 TCP/32；512@128→22 TCP/24。
+**自检**：更新 `adaptive.initial_per_conn` 期望，新增 `h2_adaptive.desired_2048`。
+**备份**：tag `backup-before-comprehensive-h2-tuning-20261229`；bundle `backup/backup-before-comprehensive-h2-tuning-20261229.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 614ce20213f26ae98281ff643b51e70d；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+**什么没验证**：真机 512/1024/2048 三档复测（分片错误数、TCP 是否 22/43/32 条、每连接 47/48/64/94 是否稳定、43 TCP 对 2048@48 的握手/路由/每 IP 限流影响、实际耗时）；八家网盘 × 三档 × H2/h1/OpenSSL/HttpClient × 多直链/多任务 × 限速/不限速 × 大小文件/未知大小/续传/边下边看；h1/OpenSSL/HttpClient 未改。
+**下一步**：真机同文件跑标准/输出/超载三档，重点看 GeZi.log 的「下载出错」「连接连续 3 秒零吞吐」「容量需要 TCP」「试探 TCP（每连接带宽）」「每连接上限试探」「在途分布」与任务管理器 TCP/CPU/线程；再按八家矩阵跑全模式。

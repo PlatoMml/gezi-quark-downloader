@@ -474,7 +474,7 @@ namespace GeZi.DownloadEngine.Transport
                 {
                     st.LimitPerConn = AdaptiveTuning.InitialPerConnLimit(streams, maxConn);
                     st.PerConnInitialized = true;
-                    int initialTcp = AdaptiveTuning.InitialTcpCount(maxConn);
+                    int initialTcp = AdaptiveTuning.InitialTcpCount(maxConn, streams);
                     if (initialTcp > streams) initialTcp = streams;
                     if (st.DesiredConnections < initialTcp) st.DesiredConnections = initialTcp;
                 }
@@ -494,6 +494,13 @@ namespace GeZi.DownloadEngine.Transport
                             streams, Math.Max(1, st.LimitPerConn), maxConn);
                         if (st.DesiredConnections > capByPerConn)
                             st.DesiredConnections = capByPerConn;
+                    }
+                    else
+                    {
+                        int needTcp = AdaptiveTuning.TcpTargetForStreams(
+                            streams, Math.Max(1, st.LimitPerConn), maxConn);
+                        if (st.DesiredConnections < needTcp)
+                            st.DesiredConnections = needTcp;
                     }
                     if (st.DesiredConnections <= 0) st.DesiredConnections = 1;
                     if (st.DesiredConnections > maxConn) st.DesiredConnections = maxConn;

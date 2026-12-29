@@ -90,11 +90,20 @@ namespace GeZi.DownloadEngine.Framework
             return (int)scaled;
         }
 
-        /// <summary>初始 TCP 数：按 MaxConnections 的平方根乘 2 分摊，不写死固定 TCP 数；每连接流数由目标流数反推。</summary>
-        public static int InitialTcpCount(int maxConnections)
+        /// <summary>初始 TCP 数：按 MaxConnections 的平方根推导基础值；有流目标时再按目标每连接流数补足，不写死固定 TCP 数。</summary>
+        public static int InitialTcpCount(int maxConnections, int streams = 0)
         {
             if (maxConnections < 1) maxConnections = 1;
-            int initial = (int)Math.Sqrt(maxConnections) * 2;
+            int root = (int)Math.Sqrt(maxConnections);
+            if (root < 1) root = 1;
+            int initial = root * 2;
+            if (streams > 0)
+            {
+                int targetPerConn = maxConnections;
+                int need = (streams + targetPerConn - 1) / targetPerConn;
+                if (need > initial) initial = need;
+                if (initial > streams) initial = streams;
+            }
             if (initial < 1) initial = 1;
             if (initial > maxConnections) initial = maxConnections;
             return initial;
@@ -105,7 +114,7 @@ namespace GeZi.DownloadEngine.Framework
         {
             if (streams < 1) streams = 1;
             if (maxConnections < 1) maxConnections = 1;
-            int initialTcp = InitialTcpCount(maxConnections);
+            int initialTcp = InitialTcpCount(maxConnections, streams);
             if (initialTcp > streams) initialTcp = streams;
             return (streams + initialTcp - 1) / initialTcp;
         }

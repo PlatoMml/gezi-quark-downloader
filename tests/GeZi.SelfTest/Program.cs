@@ -5159,9 +5159,11 @@ namespace GeZi.SelfTest
                 "超载档 2048 起始流应直接用用户上限");
             Check("adaptive.initial_per_conn", AdaptiveTuning.InitialPerConnLimit(512, 64) == 32
                 && AdaptiveTuning.InitialPerConnLimit(1024, 64) == 64
-                && AdaptiveTuning.InitialPerConnLimit(2048, 64) == 128
+                && AdaptiveTuning.InitialPerConnLimit(2048, 64) == 64
                 && AdaptiveTuning.InitialPerConnLimit(512, 128) == 24
-                && AdaptiveTuning.InitialPerConnLimit(1024, 36) == 86,
+                && AdaptiveTuning.InitialPerConnLimit(1024, 36) == 36
+                && AdaptiveTuning.InitialPerConnLimit(2048, 48) == 48
+                && AdaptiveTuning.InitialPerConnLimit(2048, 128) == 94,
                 "初始每连接流上限应按目标流数与初始 TCP 数推导，不写死 96/64");
             Check("adaptive.double", AdaptiveTuning.DoubleUp(3, 10) == 6 && AdaptiveTuning.DoubleUp(8, 10) == 10,
                 "加倍试探应受上限夹取");
@@ -5227,10 +5229,15 @@ namespace GeZi.SelfTest
                 H2ChunkTransport.ForgetTask(id);
                 H2ChunkTransport.SetPoolCount(1, id);
                 H2ChunkTransport.SetTargetStreams(1024, id);
-                int initialTcp = AdaptiveTuning.InitialTcpCount(H2ChunkTransport.MaxConnections);
+                int initialTcp = AdaptiveTuning.InitialTcpCount(H2ChunkTransport.MaxConnections, 1024);
                 Check("h2_adaptive.desired_min", H2ChunkTransport.GetDesiredConnections(id) == initialTcp,
-                    "H2 起始 TCP 目标应由 MaxConnections 推导，不再固定 2/4/16，实际 "
+                    "H2 起始 TCP 目标应由 MaxConnections 与目标流数推导，不再固定 2/4/16，实际 "
                     + H2ChunkTransport.GetDesiredConnections(id) + "，期望 " + initialTcp);
+                H2ChunkTransport.SetTargetStreams(2048, id);
+                int initialTcp2048 = AdaptiveTuning.InitialTcpCount(H2ChunkTransport.MaxConnections, 2048);
+                Check("h2_adaptive.desired_2048", H2ChunkTransport.GetDesiredConnections(id) == initialTcp2048,
+                    "H2 超载档起始 TCP 目标应由 MaxConnections 与 2048 流推导，实际 "
+                    + H2ChunkTransport.GetDesiredConnections(id) + "，期望 " + initialTcp2048);
                 H2ChunkTransport.SetPoolCount(3, id);
                 Check("h2_adaptive.pool_min", H2ChunkTransport.GetDesiredConnections(id) >= 3,
                     "多直链 pool 数增加时总 TCP 目标至少覆盖每个 pool 1 条");
