@@ -130,6 +130,45 @@ namespace GeZi.DownloadEngine.Framework
             return (int)next;
         }
 
+        /// <summary>H1 每连接 1 流：给定每 pool 目标流数与 pool 数，总 TCP 目标就是流总数。</summary>
+        public static int H1TargetConnections(int streamsPerPool, int pools)
+        {
+            if (streamsPerPool < 1) streamsPerPool = 1;
+            if (pools < 1) pools = 1;
+            long total = (long)streamsPerPool * pools;
+            if (total > int.MaxValue) total = int.MaxValue;
+            return (int)total;
+        }
+
+        /// <summary>H1 初始 TCP：每个 pool 按自身目标流数用 InitialTcpCount 推导，再乘 pool 数；不写死固定 TCP。</summary>
+        public static int H1InitialTcpCount(int streamsPerPool, int pools)
+        {
+            if (streamsPerPool < 1) streamsPerPool = 1;
+            if (pools < 1) pools = 1;
+            int perPool = InitialTcpCount(streamsPerPool, streamsPerPool);
+            long total = (long)perPool * pools;
+            int target = H1TargetConnections(streamsPerPool, pools);
+            if (total > target) total = target;
+            if (total < pools) total = pools;
+            return (int)total;
+        }
+
+        /// <summary>H2 连接零吞吐退役采样数：按本任务已建立的基线样本数推导，不写死固定秒数。</summary>
+        public static int ZeroThroughputRetireSamples(int baselineSamples)
+        {
+            if (baselineSamples < 2) baselineSamples = 2;
+            int n = (int)Math.Ceiling(Math.Sqrt(baselineSamples));
+            return n < 2 ? 2 : n;
+        }
+
+        /// <summary>连接失败退役阈值：按每连接流数推导，不写死固定 3 次；H1 每连接 1 流即 1 次。</summary>
+        public static int RetireFailureThreshold(int streamsPerConnection)
+        {
+            if (streamsPerConnection < 1) streamsPerConnection = 1;
+            int n = (int)Math.Ceiling(Math.Log(Math.Max(2, streamsPerConnection), 2));
+            return n < 1 ? 1 : n;
+        }
+
         /// <summary>整体限速判据：基线已建立、过半样本慢，且总吞吐低于基线噪声带；基线未建立时不误判。</summary>
         public static bool IsSystemicSlow(double totalBps, double baselineMean, double baselineStdDev,
             int sampled, int slowCount)

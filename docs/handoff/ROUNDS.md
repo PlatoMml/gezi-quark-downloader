@@ -4189,3 +4189,13 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 c02a7fa35d02240b5da3769c09bb1dc1；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）；带旧 `<UseH2>true</UseH2>` 的用户配置启动正常。
 **什么没验证**：真机八家网盘 × 三档下载；`--h2bench` 诊断；UC/夸克 API 的 OpenSSL 登录/账号桥（只删了分片流式代码，未改 API 路径）；配置保存后旧 `UseH2` 节点是否被清理；H2 之外是否还有隐藏反射调用。
 **下一步**：真机跑一次普通下载确认 H2 正常；再按八家矩阵复测；如发现任何旧通道被外部调用再补回。
+
+---
+## 2026-12-29 第五十八轮：按 host 识别协议，H2 优先 + H1 最小路线
+
+**用户要求**：H2 优先；按 host 自动识别协议（H2/H1 都支持优先 H2，只支持 H1 只用 H1，只支持 H2 只用 H2）；必要时补最小 H1 路线；八家网盘通用；三档位 512/1024/2048；自适应不硬编码；不疯狂重试/轮询。
+**改法**：`H2ChunkTransport` 新增 `HostProtocolState`，缓存键 `scheme://authority|proxy/direct`（含端口与代理路由），每 host 每进程只探测一次，第一次真实分片请求即探测，不额外发探测请求、不周期轮询；先要 H2，WinHTTP 自动退 1.1 时读 `resp.Version` 标记 H1；H2 成功后普通网络错误不降级 H1；H1 缓存后不再尝试 H2；仅协议级错误/连接失败失效重探，失败按实测退避；日志每 host 只打一次 `[h2]/[h1] ... 协议识别`。H1 最小路线在 `H2ChunkTransport` 内部按 host 分支：每连接 1 请求；TCP 目标=流目标 1:1（受 115 URL `c` 等 provider 上限和 2048 物理上限约束，不套 H2 的 `MaxConnections`）；初始 TCP 按每 pool 目标流数用 `InitialTcpCount` 推导（约 2√N），之后按实测吞吐试探升到流目标，失败回退并指数退避；禁用 H2 的每连接流上限、`MaybeProbeUp`、`NoteSuccess` 倍增、零吞吐看门狗和整池降级；H1/H2 混合多链按 pool 分别计算目标；限速时流与 TCP 同步降/恢复，降 TCP 先停派发、在途归零再释放；多任务仍每任务独立。H2 零吞吐退役采样数、连接失败退役阈值改为按基线/每连接流数推导，不再写死 3 秒/3 次。`REDLINES.md` 第 69 条改写并新增第 70 条；`MEMORY-INDEX.md` 更新 D22、新增 D23。
+**备份**：tag `backup-before-host-protocol-h1-20261229`；bundle `backup/backup-before-host-protocol-h1-20261229.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（含新增 `host_protocol_h1`、`h1_loopback` 与自适应断言）；空 catch 门禁 43/43；本地回环 H1 服务器 4 路并发成功、识别 H1、请求数≥5、使用≥2 连接；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 103177ae5b17b25a957c45a77aefeb85；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+**什么没验证**：八家网盘真实下载 host 的 H2/H1 识别（仅夸克三个 host 做过 Python 只读 ALPN 探测：`dl-pc-zb.pds.quark.cn` H1-only，`dl-pc-sz.drive.quark.cn`/`dl-pc-zb.drive.quark.cn` H2/128；其余七家未验证）；真机 H1 host 512/1024/2048 三档下载（错误数、速度、TCP 数、退役数、限速降/恢复）；真机 H2 host 三档复测（尤其 2048@48 的 43 TCP）；H1 回退路径（首次 H2 连接失败后 H1 探测）未用真机/本地稳定触发验证；115 URL `c` 在 H2/H1 下实际限制、迅雷 8/16 的 503 边界、天翼下载 host 是否需 IPv4、PikPak 代理下 H2/H1、UC 下载 TLS 指纹、多任务 H1 端口压力、`--h2bench` 真机；本机 .NET TLS 在沙盒不可用，真机验证需在沙盒外部署版或用户机器进行。
+**下一步**：真机先跑夸克 H1 host（`dl-pc-zb.pds.quark.cn`）与 H2 host（`dl-pc-sz.drive.quark.cn`/`dl-pc-zb.drive.quark.cn`）512/1024/2048 三档，看 GeZi.log 的 `[h1]/[h2] 协议识别`、`[h1] 连接自适应`、`下载出错`、`在途分布` 与任务管理器 TCP；再按八家 × 三档 × 多直链/多任务 × 限速/不限速 × 大小文件/未知大小/续传/边下边看矩阵复测。

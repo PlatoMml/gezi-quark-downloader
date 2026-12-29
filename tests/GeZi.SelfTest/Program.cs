@@ -139,6 +139,8 @@ namespace GeZi.SelfTest
         Run("adaptive_tuning", TestAdaptiveTuning);
         Run("adaptive_throttle_detector", TestAdaptiveThrottleDetector);
         Run("h2_adaptive_target", TestH2AdaptiveTarget);
+        Run("host_protocol_h1", TestHostProtocolH1);
+        Run("h1_loopback", TestH1Loopback);
         Run("resume_safety_margin", TestResumeSafetyMargin);
         Run("hot_link_switch", TestHotLinkSwitch);
         Run("xunlei_link_priority", TestXunleiLinkPriority);
@@ -5189,6 +5191,20 @@ namespace GeZi.SelfTest
                 && !AdaptiveTuning.IsSystemicSlow(95, 100, 10, 4, 3)
                 && !AdaptiveTuning.IsSystemicSlow(50, 0, 0, 4, 3),
                 "整体限速应看相对基线噪声带，基线未建立时不误判");
+            Check("adaptive.h1_target", AdaptiveTuning.H1TargetConnections(512, 1) == 512
+                && AdaptiveTuning.H1TargetConnections(256, 2) == 512,
+                "H1 每连接 1 流，总 TCP 目标应等于流总数");
+            Check("adaptive.h1_initial", AdaptiveTuning.H1InitialTcpCount(512, 1) == 44
+                && AdaptiveTuning.H1InitialTcpCount(1024, 1) == 64
+                && AdaptiveTuning.H1InitialTcpCount(2048, 1) == 90,
+                "H1 初始 TCP 应由目标流数推导，不写死 12/43/48");
+            Check("adaptive.zero_retire", AdaptiveTuning.ZeroThroughputRetireSamples(2) == 2
+                && AdaptiveTuning.ZeroThroughputRetireSamples(16) == 4,
+                "H2 零吞吐退役采样数应按基线样本推导，不写死 3 秒");
+            Check("adaptive.retire_threshold", AdaptiveTuning.RetireFailureThreshold(1) == 1
+                && AdaptiveTuning.RetireFailureThreshold(8) == 3
+                && AdaptiveTuning.RetireFailureThreshold(48) == 6,
+                "连接失败退役阈值应按每连接流数推导，不写死 3 次");
         }
 
         private static void TestAdaptiveThrottleDetector()
@@ -5254,6 +5270,255 @@ namespace GeZi.SelfTest
             finally
             {
                 H2ChunkTransport.ForgetTask(id);
+            }
+        }
+
+        private static void TestHostProtocolH1()
+        {
+            string id = "selftest-h1-" + Guid.NewGuid().ToString("N");
+            string mixed = "selftest-mixed-" + Guid.NewGuid().ToString("N");
+            try
+            {
+                H2ChunkTransport.ResetHostProtocolsForTest();
+                string quarkH1 = "https://dl-pc-zb.pds.quark.cn/file";
+                string quarkH2 = "https://dl-pc-zb.drive.quark.cn/file";
+                string pik = "https://api-drive.mypikpak.com/file";
+                Check("protocol.key_host",
+                    H2ChunkTransport.ProtocolKeyForTest(quarkH1) != H2ChunkTransport.ProtocolKeyForTest(quarkH2),
+                    "协议缓存必须按 host 区分，不能按网盘写死");
+                Check("protocol.key_proxy",
+                    H2ChunkTransport.ProtocolKeyForTest(pik).EndsWith("|proxy", StringComparison.Ordinal)
+                    && H2ChunkTransport.ProtocolKeyForTest(quarkH1).EndsWith("|direct", StringComparison.Ordinal),
+                    "协议缓存键必须包含代理路由，PikPak 强制代理不能与直连串用");
+                Check("protocol.unknown", H2ChunkTransport.ProtocolForTest(quarkH1) == 0,
+                    "未探测 host 初始应为 Unknown");
+                H2ChunkTransport.MarkHostProtocolForTest(quarkH1, (int)H2ChunkTransport.HostProtocol.H1);
+                Check("protocol.h1", H2ChunkTransport.ProtocolForTest(quarkH1) == (int)H2ChunkTransport.HostProtocol.H1,
+                    "H1-only host 应缓存为 H1");
+                H2ChunkTransport.MarkHostProtocolForTest(quarkH1, (int)H2ChunkTransport.HostProtocol.H2);
+                Check("protocol.h2", H2ChunkTransport.ProtocolForTest(quarkH1) == (int)H2ChunkTransport.HostProtocol.H2,
+                    "host 协议变化后应更新缓存");
+                Check("protocol.host_isolated", H2ChunkTransport.ProtocolForTest(quarkH2) == 0,
+                    "同网盘不同 host 的协议缓存必须隔离");
+
+                H2ChunkTransport.ForgetTask(id);
+                H2ChunkTransport.SetPoolCount(1, id);
+                H2ChunkTransport.SetTargetStreams(512, id);
+                H2ChunkTransport.RegisterPoolForTest(id, "h1.test", (int)H2ChunkTransport.HostProtocol.H1);
+                Check("h1.target_512", H2ChunkTransport.GetH1TargetStreams(id) == 512,
+                    "H1 512 档目标流应为 512，实际 " + H2ChunkTransport.GetH1TargetStreams(id));
+                Check("h1.initial_512",
+                    H2ChunkTransport.GetH1DesiredConnections(id) == AdaptiveTuning.H1InitialTcpCount(512, 1),
+                    "H1 512 档初始 TCP 应由流目标推导，实际 " + H2ChunkTransport.GetH1DesiredConnections(id));
+                H2ChunkTransport.SetTargetStreams(1024, id);
+                Check("h1.target_1024", H2ChunkTransport.GetH1TargetStreams(id) == 1024,
+                    "H1 1024 档目标流应为 1024");
+                Check("h1.initial_1024",
+                    H2ChunkTransport.GetH1DesiredConnections(id) == AdaptiveTuning.H1InitialTcpCount(1024, 1),
+                    "H1 1024 档初始 TCP 应由流目标推导，实际 " + H2ChunkTransport.GetH1DesiredConnections(id));
+                H2ChunkTransport.BeginThrottle(256, id);
+                int throttled = H2ChunkTransport.GetH1DesiredConnections(id);
+                Check("h1.throttle_down", throttled >= 1 && throttled < 64,
+                    "H1 限速时 TCP 应随流同步收缩，实际 " + throttled);
+                H2ChunkTransport.EndThrottle(1024, id);
+                Check("h1.throttle_restore", H2ChunkTransport.GetH1DesiredConnections(id) == 64,
+                    "H1 退出限速后 TCP 应恢复，实际 " + H2ChunkTransport.GetH1DesiredConnections(id));
+                H2ChunkTransport.SetPoolCount(2, id);
+                H2ChunkTransport.RegisterPoolForTest(id, "h1b.test", (int)H2ChunkTransport.HostProtocol.H1);
+                Check("h1.pool_target", H2ChunkTransport.GetH1TargetStreams(id) == 1024,
+                    "多直链 H1 总目标仍应等于流总数，实际 " + H2ChunkTransport.GetH1TargetStreams(id));
+                Check("h1.pool_initial", H2ChunkTransport.GetH1DesiredConnections(id) >= 2,
+                    "多直链 H1 初始 TCP 至少覆盖每个 pool 一条");
+                Check("h1.no_connections", H2ChunkTransport.GetActiveConnections(id) == 0,
+                    "未建连时 H1 实际可用连接数应为 0");
+
+                H2ChunkTransport.ForgetTask(mixed);
+                H2ChunkTransport.SetPoolCount(2, mixed);
+                H2ChunkTransport.SetTargetStreams(512, mixed);
+                H2ChunkTransport.RegisterPoolForTest(mixed, "h2.test", (int)H2ChunkTransport.HostProtocol.H2);
+                H2ChunkTransport.RegisterPoolForTest(mixed, "h1.test", (int)H2ChunkTransport.HostProtocol.H1);
+                Check("mixed.h1_target", H2ChunkTransport.GetH1TargetStreams(mixed) == 256,
+                    "混合 H2/H1 多链时 H1 目标只算 H1 pool，实际 " + H2ChunkTransport.GetH1TargetStreams(mixed));
+                Check("mixed.h1_initial",
+                    H2ChunkTransport.GetH1DesiredConnections(mixed) == AdaptiveTuning.H1InitialTcpCount(256, 1),
+                    "混合 H2/H1 时 H1 初始 TCP 应按 H1 pool 目标推导，实际 "
+                    + H2ChunkTransport.GetH1DesiredConnections(mixed));
+                Check("mixed.h2_desired", H2ChunkTransport.GetDesiredConnections(mixed) > 0,
+                    "混合 H2/H1 时 H2 目标仍应保留");
+            }
+            finally
+            {
+                H2ChunkTransport.ForgetTask(id);
+                H2ChunkTransport.ForgetTask(mixed);
+                H2ChunkTransport.ResetHostProtocolsForTest();
+            }
+        }
+
+        private static void ServeH1Connection(System.Net.Sockets.TcpClient client, CancellationToken stop, int[] requestCount)
+        {
+            try
+            {
+                using (client)
+                using (var stream = client.GetStream())
+                {
+                    var buffer = new byte[8192];
+                    var sb = new System.Text.StringBuilder();
+                    while (!stop.IsCancellationRequested)
+                    {
+                        sb.Length = 0;
+                        while (true)
+                        {
+                            int n = stream.Read(buffer, 0, buffer.Length);
+                            if (n <= 0) return;
+                            sb.Append(System.Text.Encoding.ASCII.GetString(buffer, 0, n));
+                            if (sb.ToString().IndexOf("\r\n\r\n", StringComparison.Ordinal) >= 0) break;
+                        }
+                        string headers = sb.ToString();
+                        int start = 0;
+                        int end = 3;
+                        int rangeAt = headers.IndexOf("Range: bytes=", StringComparison.OrdinalIgnoreCase);
+                        if (rangeAt >= 0)
+                        {
+                            int dash = headers.IndexOf('-', rangeAt);
+                            int lineEnd = headers.IndexOf('\r', dash);
+                            if (dash > rangeAt && lineEnd > dash)
+                            {
+                                int.TryParse(headers.Substring(rangeAt + 13, dash - (rangeAt + 13)), out start);
+                                int.TryParse(headers.Substring(dash + 1, lineEnd - (dash + 1)), out end);
+                            }
+                        }
+                        if (end < start) end = start;
+                        int len = end - start + 1;
+                        string head = "HTTP/1.1 206 Partial Content\r\n"
+                            + "Content-Length: " + len + "\r\n"
+                            + "Content-Range: bytes " + start + "-" + end + "/100\r\n"
+                            + "Connection: keep-alive\r\n\r\n";
+                        byte[] headBytes = System.Text.Encoding.ASCII.GetBytes(head);
+                        stream.Write(headBytes, 0, headBytes.Length);
+                        byte[] body = new byte[len];
+                        for (int i = 0; i < len; i++) body[i] = (byte)('A' + (i % 26));
+                        stream.Write(body, 0, body.Length);
+                        stream.Flush();
+                        Interlocked.Increment(ref requestCount[0]);
+                    }
+                }
+            }
+            catch
+            {
+                // 测试服务器在客户端关闭/监听器停止时退出，属正常收尾。
+            }
+        }
+
+        private static void TestH1Loopback()
+        {
+            string id = "selftest-h1-loop-" + Guid.NewGuid().ToString("N");
+            var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            listener.Start();
+            int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+            int accepted = 0;
+            int[] requestCount = new int[1];
+            var stop = new CancellationTokenSource();
+            var server = Task.Run(() =>
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    System.Net.Sockets.TcpClient client;
+                    try { client = listener.AcceptTcpClient(); }
+                    catch { break; }
+                    Interlocked.Increment(ref accepted);
+                    var c = client;
+                    Task.Run(() => ServeH1Connection(c, stop.Token, requestCount));
+                }
+            });
+            try
+            {
+                H2ChunkTransport.ResetHostProtocolsForTest();
+                H2ChunkTransport.ForgetTask(id);
+                H2ChunkTransport.SetPoolCount(1, id);
+                H2ChunkTransport.SetTargetStreams(4, id);
+                string url = "http://127.0.0.1:" + port + "/file";
+                var req = new ChunkRequest
+                {
+                    Url = url,
+                    Start = 0,
+                    End = 3,
+                    TaskId = id,
+                    TimeoutMs = 5000,
+                };
+                using (ChunkResponse resp = H2ChunkTransport.Instance.OpenAsync(req, CancellationToken.None)
+                    .GetAwaiter().GetResult())
+                {
+                    Check("h1_loop.status", resp.StatusCode == 206,
+                        "本地 H1 服务器应返回 206，实际 " + resp.StatusCode);
+                    byte[] buf = new byte[4];
+                    int read = 0;
+                    while (read < 4)
+                    {
+                        int n = resp.Stream.Read(buf, read, 4 - read);
+                        if (n <= 0) break;
+                        read += n;
+                    }
+                    Check("h1_loop.body", read == 4 && buf[0] == (byte)'A' && buf[3] == (byte)'D',
+                        "H1 响应体读取不完整，实际 " + read);
+                }
+                Check("h1_loop.protocol",
+                    H2ChunkTransport.ProtocolForTest(url) == (int)H2ChunkTransport.HostProtocol.H1,
+                    "本地 HTTP/1.1 服务器应被识别为 H1");
+                Check("h1_loop.target", H2ChunkTransport.GetH1TargetStreams(id) == 4,
+                    "H1 目标流应为 4，实际 " + H2ChunkTransport.GetH1TargetStreams(id));
+                Check("h1_loop.initial",
+                    H2ChunkTransport.GetH1DesiredConnections(id) == AdaptiveTuning.H1InitialTcpCount(4, 1),
+                    "H1 初始 TCP 应由流目标推导，实际 " + H2ChunkTransport.GetH1DesiredConnections(id));
+                Check("h1_loop.connections", H2ChunkTransport.GetActiveConnections(id) >= 1,
+                    "H1 请求后应有可用连接");
+
+                var tasks = new Task<ChunkResponse>[4];
+                for (int i = 0; i < 4; i++)
+                {
+                    tasks[i] = H2ChunkTransport.Instance.OpenAsync(new ChunkRequest
+                    {
+                        Url = url,
+                        Start = 0,
+                        End = 3,
+                        TaskId = id,
+                        TimeoutMs = 5000,
+                    }, CancellationToken.None);
+                }
+                bool allDone = Task.WaitAll(tasks, 10000);
+                int ok = 0;
+                if (allDone)
+                {
+                    for (int i = 0; i < tasks.Length; i++)
+                    {
+                        if (tasks[i].Status != TaskStatus.RanToCompletion) continue;
+                        using (ChunkResponse resp = tasks[i].Result)
+                        {
+                            byte[] buf = new byte[4];
+                            int read = 0;
+                            while (read < 4)
+                            {
+                                int n = resp.Stream.Read(buf, read, 4 - read);
+                                if (n <= 0) break;
+                                read += n;
+                            }
+                            if (resp.StatusCode == 206 && read == 4) ok++;
+                        }
+                    }
+                }
+                Check("h1_loop.concurrent", ok == 4,
+                    "H1 4 路并发应全部成功，实际 " + ok);
+                Check("h1_loop.requests", Volatile.Read(ref requestCount[0]) >= 5,
+                    "H1 服务器应收到至少 5 次请求，实际 " + Volatile.Read(ref requestCount[0]));
+                Check("h1_loop.conns_used", Volatile.Read(ref accepted) >= 2,
+                    "H1 并发应使用多条 TCP，实际 " + Volatile.Read(ref accepted));
+            }
+            finally
+            {
+                H2ChunkTransport.ForgetTask(id);
+                H2ChunkTransport.ResetHostProtocolsForTest();
+                stop.Cancel();
+                try { listener.Stop(); } catch { /* 监听器已停止。 */ }
+                try { server.Wait(2000); } catch { /* 测试服务器收尾失败不影响断言。 */ }
             }
         }
 
