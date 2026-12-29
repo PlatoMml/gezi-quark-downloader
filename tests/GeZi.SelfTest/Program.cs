@@ -5157,6 +5157,11 @@ namespace GeZi.SelfTest
                 "单连接通道应从最小单元起步");
             Check("adaptive.initial_h2_2048", AdaptiveTuning.InitialStreamTarget(true, 2048) == 2048,
                 "超载档 2048 起始流应直接用用户上限");
+            Check("adaptive.initial_per_conn", AdaptiveTuning.InitialPerConnLimit(512, 64) == 64
+                && AdaptiveTuning.InitialPerConnLimit(1024, 64) == 128
+                && AdaptiveTuning.InitialPerConnLimit(2048, 64) == 256
+                && AdaptiveTuning.InitialPerConnLimit(512, 128) == 47,
+                "初始每连接流上限应按目标流数与 MaxConnections 推导，不写死 96/64");
             Check("adaptive.double", AdaptiveTuning.DoubleUp(3, 10) == 6 && AdaptiveTuning.DoubleUp(8, 10) == 10,
                 "加倍试探应受上限夹取");
             Check("adaptive.halve", AdaptiveTuning.HalveDown(5) == 2 && AdaptiveTuning.HalveDown(1) == 1,

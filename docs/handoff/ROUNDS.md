@@ -4139,3 +4139,13 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 02cde9cc49a67346f9526d27daece18b；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
 **什么没验证**：真机 512/1024/2048 三档同文件复测（实际 TCP 是否 6/11/22、每连接 96 是否适合夸克、容量直接扩容是否过扩、限速次数/出错/退役/耗时）；八家网盘 × 三档 × H2/h1/OpenSSL/HttpClient × 多直链/多任务 × 限速/不限速 × 大小文件/未知大小/续传/边下边看；96 上限对服务端上限更低/更高的网盘是否合适。
 **下一步**：真机同文件跑标准/输出/超载三档，重点看 GeZi.log 的「容量需要 TCP」「每连接上限试探」「连接自适应」「整体限速中」「下载出错」「在途分布」与任务管理器 TCP/CPU/线程；再按八家矩阵跑全模式。
+
+---
+## 2026-12-29 第五十四轮：去掉 96 硬编码，TCP 按每连接带宽自适应试探
+
+**用户要求**：不要硬编码，要自适应；按 TCP 限速的网盘不能 TCP 太少；不要同一个操作疯狂刷。
+**改法**：去掉运行时 96 硬上限；`AdaptiveTuning.InitialPerConnLimit(streams, maxConnections)` 按目标流数与 MaxConnections 平方根推导初始每连接流上限（512/1024/2048 @64 → 64/128/256；@128 → 47/94/187），`SetTargetStreams` 首次初始化；`NoteSuccess`/`MaybeProbeUp`/`StreamsPerConnectionNow`/`EndThrottle`/`SetTargetStreams`/`TuneConnections` 不再夹 96，96 常量仅旧自检兼容；压力学习仍可减半并记住 `PerConnCeiling`，容量不足直接按 `TcpTargetForStreams` 扩容。新增每连接带宽 TCP 试探：基线稳定且当前在峰值、还有流可发、未到 `MaxConnections`/`TcpScaleCeiling`、不在限速/其他试探、未达全局限速目标时，`cur + max(1, cur/2)` 试探 3 秒；只有总吞吐 > 试探前 + 标准差才保留；失败回退并指数退避，连续 2 次失败记住 `TcpScaleCeiling` 不再加；成功重置失败计数并等一个试探窗口再继续；试探期间冻结每连接流上限（`NoteSuccess`/`MaybeProbeUp`/`AimdTick` 返回）。
+**备份**：tag `backup-before-tcp-bandwidth-probe-20261229`；bundle `backup/backup-before-tcp-bandwidth-probe-20261229.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 9eab3fee9300c0d28c8935d4204e9c64；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+**什么没验证**：真机 512/1024/2048 三档同文件复测（每 TCP 限速网盘 TCP 是否按 8→12→18… 增长、每 IP 限速是否失败回退并记住上限、每流限速是否无效回退、实际耗时/出错/退役）；初始每连接上限 64/128/256 是否适合夸克/八家；试探窗口/噪声/退避是否稳定；八家网盘 × 三档 × H2/h1/OpenSSL/HttpClient × 多直链/多任务 × 限速/不限速 × 大小文件/未知大小/续传/边下边看；多任务全局 TCP/主机拥塞协调仍未做。
+**下一步**：真机同文件跑标准/输出/超载三档，重点看 GeZi.log 的「试探 TCP（每连接带宽）」「带宽有效」「无提升，回退」「容量需要 TCP」「每连接上限试探」「连接自适应」「下载出错」「在途分布」与任务管理器 TCP/CPU/线程；再按八家矩阵跑全模式。

@@ -90,6 +90,17 @@ namespace GeZi.DownloadEngine.Framework
             return (int)scaled;
         }
 
+        /// <summary>初始每连接流上限：按目标流数与 MaxConnections 的平方根分摊，不写死 96/64 或固定 TCP 数。</summary>
+        public static int InitialPerConnLimit(int streams, int maxConnections)
+        {
+            if (streams < 1) streams = 1;
+            if (maxConnections < 1) maxConnections = 1;
+            int initialTcp = (int)Math.Sqrt(maxConnections);
+            if (initialTcp < 1) initialTcp = 1;
+            if (initialTcp > streams) initialTcp = streams;
+            return (streams + initialTcp - 1) / initialTcp;
+        }
+
         /// <summary>每连接流上限按成功样本增长，不超过当前流目标。</summary>
         public static int NextPerConnLimit(int current, int maxStreams)
         {

@@ -409,3 +409,7 @@ H2 `AcquireAsync` 的周期控制（TuneConnections/MaybeProbeUp/MaybeReviveAll/
 **66. 每连接流上限必须有协议安全硬上限；容量不足直接按需扩 TCP（2026-12-29 三档位补）。**
 H2 每连接流上限受 `MaxStreamsPerConnection=96` 硬约束（协议安全边界，不是速度阈值），`LimitPerConn` 从 96 起步；`NoteSuccess`/`MaybeProbeUp`/`StreamsPerConnectionNow`/`EndThrottle`/`SetTargetStreams` 都必须夹到 96；压力学习可降到 48/24…，恢复按退避试探回 96。`TuneConnections` 容量不足（`TargetStreams > cur * perConn`）时直接按 `TcpTargetForStreams` 扩容，每次最多翻倍，不再等 3 秒试探；按 96 推导 512→6 TCP、1024→11、2048→22。禁止让 2048 档单连接塞 1024/2048 路。
 位置：H2ChunkTransport.TaskState.LimitPerConn、StreamsPerConnectionNow、NoteSuccess、MaybeProbeUp、EndThrottle、SetTargetStreams、TuneConnections。
+
+**67. 禁止把 96/64 或固定 TCP 数写死；TCP 数按每连接带宽自适应试探（2026-12-29 用户纠正）。**
+运行时每连接流上限由 `AdaptiveTuning.InitialPerConnLimit(streams, maxConnections)` 按目标流数与 MaxConnections 平方根推导初始值，再由错误反馈学习 `PerConnCeiling`；96 常量只留旧自检兼容，不得再作为运行时硬上限。TCP 数必须与流容量解耦：容量不足直接按 `TcpTargetForStreams` 扩容；容量够但当前在峰值、还有流可发时，按 `cur + max(1, cur/2)` 做有界带宽试探，3 秒窗口，只有总吞吐 > 试探前 + 标准差才保留；失败回退并指数退避，连续 2 次失败记住 `TcpScaleCeiling` 不再加；试探期间冻结每连接流上限；限速期/其他试探/全局限速已达时不试探。禁止写死 6/11/22 TCP，禁止高频试探。
+位置：AdaptiveTuning.InitialPerConnLimit、H2ChunkTransport.SetTargetStreams、TuneConnections、TrialForBandwidth、TcpScaleCeiling、NoteSuccess、MaybeProbeUp、AimdTick。
