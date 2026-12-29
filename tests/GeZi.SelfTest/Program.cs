@@ -187,6 +187,8 @@ namespace GeZi.SelfTest
         Run("verify_multi_algorithm", TestVerifyMultiAlgorithm);
         Run("verify_decision", TestVerifyDecision);
         Run("verify_expected_length", TestVerifyExpectedLength);
+        Run("request_headers", TestRequestHeaders);
+        Run("h2_headers", TestH2Headers);
         Run("advisor_engine", TestAdvisorEngine);
             Run("update_asset", TestUpdateAsset);
             Run("playback_range", TestPlaybackRange);
@@ -2659,6 +2661,45 @@ namespace GeZi.SelfTest
             }
         }
 
+
+        /// <summary>2026-12-29：响应头大小写不敏感（不同网盘/CDN 可能回小写 content-range/content-length）。</summary>
+        private static void TestRequestHeaders()
+        {
+            var req = new Request("http://localhost/test");
+            var lowerRange = new Dictionary<string, string> { { "content-range", "bytes 0-0/123456" } };
+            Check("request.content_range_lowercase",
+                req.GetTotalSizeFromContentRange(lowerRange) == 123456,
+                "小写 content-range 必须能解析出总长");
+            var lowerLength = new Dictionary<string, string> { { "content-length", "98765" } };
+            Check("request.content_length_lowercase",
+                req.GetTotalSizeFromContentLength(lowerLength) == 98765,
+                "小写 content-length 必须能解析出总长");
+            var upperUnit = new Dictionary<string, string> { { "Content-Range", "Bytes 100-199/2000" } };
+            Check("request.content_range_unit_case",
+                req.GetTotalSizeFromContentRange(upperUnit) == 2000,
+                "Content-Range 单位大小写不应影响解析");
+        }
+
+        /// <summary>2026-12-29：H2 必须能从内容头读到 Content-Range / Last-Modified，否则 206 全被判 StartMismatch。</summary>
+        private static void TestH2Headers()
+        {
+            using (var resp = new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.PartialContent))
+            {
+                resp.Content = new System.Net.Http.StringContent("");
+                resp.Content.Headers.TryAddWithoutValidation("Content-Range", "bytes 0-1023/186678707");
+                resp.Content.Headers.TryAddWithoutValidation("Last-Modified", "Wed, 21 Oct 2015 07:28:00 GMT");
+                resp.Headers.TryAddWithoutValidation("ETag", "\"abc\"");
+                Check("h2.header.content_range",
+                    H2ChunkTransport.HeaderOrNull(resp, "Content-Range") == "bytes 0-1023/186678707",
+                    "Content-Range 在 resp.Content.Headers，H2 必须能读到");
+                Check("h2.header.last_modified",
+                    H2ChunkTransport.HeaderOrNull(resp, "Last-Modified") == "Wed, 21 Oct 2015 07:28:00 GMT",
+                    "Last-Modified 在 resp.Content.Headers，H2 必须能读到");
+                Check("h2.header.etag",
+                    H2ChunkTransport.HeaderOrNull(resp, "ETag") == "\"abc\"",
+                    "ETag 在 resp.Headers，H2 必须能读到");
+            }
+        }
 
         private static void TestResumeGaps()
         {

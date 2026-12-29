@@ -389,3 +389,7 @@ Icons.xaml 是全项目唯一图标源（24×24 viewBox、1.7 描边规格），
 **61. 检查更新夸克下载必须走正常夸克转存逻辑（2026-12-28 用户拍板）。**
 检查更新里的「夸克下载」不得再直接只走 GetShareDownloadAsync 免转存：已登录先转存到 GeZi 中转文件夹，用转存后的 fid 取直链，下载结束/取消/失败后清理转存副本（遵守自动清理设置与恢复日志）；容量不足、转存失败或转存后取链失败才自动降级免转存。保留更新包独立下载（SkipPersist、独立 DownloadScheduler(1)、更新弹窗/灵动岛进度），不要塞进任务列表。只改下载过程，不加任何新日志/提示/界面文案，也不额外改任务参数。改更新下载必须同时检查转存、容量降级、换链复用转存副本、终态清理四条。
 位置：MainWindow.UpdateDownload（RunUpdateDownloadAsync、EnsureUpdateTransitFolderAsync、GetUpdateSavedLinkAsync、CleanupUpdateTransferAsync）。
+
+**62. H2 响应头必须读内容头；进度帧不得把已知总大小清零（2026-12-29 用户要求彻底修）。**
+H2ChunkTransport 的 HeaderOrNull 必须同时查 resp.Headers 与 resp.Content.Headers：Content-Range、Last-Modified 属于内容头，只查 resp.Headers 会让所有 206 分片读不到区间起点，被 IfRangeValidator 判 StartMismatch，整任务 0 字节。Request 的响应头字典必须大小写不敏感，Content-Range 单位忽略大小写，大小解析用 TryGetHeader 兜底（不同网盘/CDN 可能回小写头）。OnJobUpdate 只在 u.Progress.Total > 0 时更新 item.Total，totalBecameKnown 必须在写入前判断；禁止用初始化阶段 Total=0 的帧覆盖已知总大小。改 H2/进度/大小解析必须同时核对 h1、HttpClient、OpenSSL 三条通道与八家网盘。
+位置：H2ChunkTransport.HeaderOrNull、Request（_responseHeaders/GetTotalSizeFromContentRange/GetTotalSizeFromContentLength/IsSupportDownloadInRange）、MainWindow.Tasks.OnJobUpdate。

@@ -54,8 +54,8 @@ public class Request
 
         Address = uri;
         _configuration = config ?? new RequestConfiguration();
-        _responseHeaders = new Dictionary<string, string>();
-        _contentRangePattern = new Regex(@"bytes\s*((?<from>\d*)\s*-\s*(?<to>\d*)|\*)\s*\/\s*(?<size>\d+|\*)", RegexOptions.Compiled);
+        _responseHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        _contentRangePattern = new Regex(@"bytes\s*((?<from>\d*)\s*-\s*(?<to>\d*)|\*)\s*\/\s*(?<size>\d+|\*)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     }
 
     private HttpWebRequest GetRequest(string method)
@@ -246,19 +246,17 @@ public class Request
         await FetchResponseHeaders().ConfigureAwait(false);
 
         // https://www.w3.org/Protocols/rfc2616/rfc2616-sec14.html#sec14.5
-        if (_responseHeaders.TryGetValue(HeaderAcceptRangesKey, out string acceptRanges) &&
-            acceptRanges.ToLower() == "none")
+        string acceptRanges = GetResponseHeader(HeaderAcceptRangesKey);
+        if (!string.IsNullOrEmpty(acceptRanges) && acceptRanges.ToLower() == "none")
         {
             return false;
         }
 
         // https://www.w3.org/Protocols/rfc2616/rfc2616-sec14.html#sec14.16
-        if (_responseHeaders.TryGetValue(HeaderContentRangeKey, out string contentRange))
+        string contentRange = GetResponseHeader(HeaderContentRangeKey);
+        if (!string.IsNullOrWhiteSpace(contentRange))
         {
-            if (string.IsNullOrWhiteSpace(contentRange) == false)
-            {
-                return true;
-            }
+            return true;
         }
 
         return false;
@@ -266,7 +264,8 @@ public class Request
 
     public long GetTotalSizeFromContentRange(Dictionary<string, string> headers)
     {
-        if (headers.TryGetValue(HeaderContentRangeKey, out string contentRange) &&
+        string contentRange;
+        if (TryGetHeader(headers, HeaderContentRangeKey, out contentRange) &&
             string.IsNullOrWhiteSpace(contentRange) == false &&
             _contentRangePattern.IsMatch(contentRange))
         {
@@ -283,13 +282,31 @@ public class Request
 
     public long GetTotalSizeFromContentLength(Dictionary<string, string> headers)
     {
-        if (headers.TryGetValue(HeaderContentLengthKey, out string contentLengthText) &&
+        string contentLengthText;
+        if (TryGetHeader(headers, HeaderContentLengthKey, out contentLengthText) &&
             long.TryParse(contentLengthText, out long contentLength))
         {
             return contentLength;
         }
 
         return -1L;
+    }
+
+    private static bool TryGetHeader(Dictionary<string, string> headers, string key, out string value)
+    {
+        value = null;
+        if (headers == null || string.IsNullOrEmpty(key)) return false;
+        if (headers.TryGetValue(key, out value)) return true;
+        foreach (var kv in headers)
+        {
+            if (string.Equals(kv.Key, key, StringComparison.OrdinalIgnoreCase))
+            {
+                value = kv.Value;
+                return true;
+            }
+        }
+        value = null;
+        return false;
     }
 
     public async Task<string> GetFileName()

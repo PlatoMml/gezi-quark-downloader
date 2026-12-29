@@ -1021,10 +1021,16 @@ namespace GeZi.DownloadEngine.Transport
             }
         }
 
-        private static string HeaderOrNull(HttpResponseMessage resp, string name)
+        internal static string HeaderOrNull(HttpResponseMessage resp, string name)
         {
             IEnumerable<string> values;
             if (resp.Headers.TryGetValues(name, out values))
+            {
+                foreach (var v in values) return v;
+            }
+            // Content-Range / Last-Modified 属于内容头，不在 resp.Headers 里；
+            // 只查 resp.Headers 会让每个 206 分片都读不到区间起点，被误判为 StartMismatch。
+            if (resp.Content != null && resp.Content.Headers.TryGetValues(name, out values))
             {
                 foreach (var v in values) return v;
             }

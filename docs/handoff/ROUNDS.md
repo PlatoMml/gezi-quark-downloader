@@ -4075,3 +4075,23 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **什么没验证**：真机点「检查更新→夸克下载」的转存/取链/下载/清理全链路；有空间、容量不足、转存失败、转存后取链失败、取消、断网、关闭自动清理、崩溃恢复日志补删；未实际触发更新下载。
 
 **下一步**：真机登录夸克后点检查更新→夸克下载，确认网盘 GeZi 目录出现再消失、下载完成；再测容量不足/关闭自动清理/取消。
+
+---
+
+## 2026-12-29 第四十九轮：修 H2 读不到 Content-Range 导致全部分片 0 字节
+
+**现象**：普通任务一直 0 B/s、0 B、0.0%；日志大量「服务端区间响应异常」「连接吞吐长期偏低 0 KB/s」「整体限速中 128/128 路 0 B/s」。
+
+**根因**：H2ChunkTransport 的 HeaderOrNull 只查 resp.Headers；Content-Range / Last-Modified 属于 resp.Content.Headers，导致每个 206 分片都读不到起点，被 IfRangeValidator 判 StartMismatch，全部退避重试、0 字节写入。另 OnJobUpdate 无条件用进度帧 Total 覆盖 item.Total，初始化阶段 Total=0 会把已知总大小清成 0，界面显示 0 B。
+
+**改法**：
+- H2ChunkTransport.HeaderOrNull 同时查 resp.Headers 与 resp.Content.Headers；Content-Range、Last-Modified 可正常读取。
+- Request 响应头字典改大小写不敏感，Content-Range 单位忽略大小写，大小解析用 TryGetHeader 兜底；覆盖不同网盘/CDN 的小写响应头。
+- OnJobUpdate 只在 u.Progress.Total > 0 时更新 item.Total，并把 totalBecameKnown 判断移到写入之前，避免总大小被清零、保留首次得知总长落 Pending。
+- 自检新增 request.content_range_lowercase / request.content_length_lowercase / request.content_range_unit_case / h2.header.content_range / h2.header.last_modified / h2.header.etag。
+
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（新增断言全过）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 839d09cca90d9ead46ad45ca16f961cc；启动 8 秒进程存活（PID 7968），startup-error.log 字节数未增加。
+
+**什么没验证**：真机 H2 下载八家网盘 × 高限速/不限速/高速 × 大文件/小文件/未知大小/续传/边下边看；实际速度、进度、完成校验与清理；未重新下载截图里的文件。
+
+**下一步**：真机重新下载该文件，确认速度/进度正常、日志不再刷「服务端区间响应异常」；再按八家 × 限速/不限速 × 大小文件/续传/边下边看跑矩阵。

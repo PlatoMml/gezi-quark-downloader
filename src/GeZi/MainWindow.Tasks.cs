@@ -633,6 +633,8 @@ namespace GeZi
             }
             if (u.Progress != null)
             {
+                // 🚨2026-11-02：Total 首正即落 Pending；必须在写入 item.Total 之前判断。
+                bool totalBecameKnown = item.Total <= 0 && u.Progress.Total > 0;
                 // 🚨🚨2026-11-03 修「暂停后进度仍变」：
                 if (!keepPaused)
                 {
@@ -652,10 +654,6 @@ namespace GeZi
                     item.TrackPeak(u.Progress.DisplaySpeed);
                 }
 
-                // 🚨2026-11-02：Total 首正即落 Pending。
-                bool totalBecameKnown = item.Total <= 0 && u.Progress.Total > 0;
-                if (!keepPaused)
-                    item.Total = u.Progress.Total;
                 if (totalBecameKnown)
                     _pendingLightSig = -1;
                 // 阶段说明（如「正在合并分片」）；非下载态清空。
