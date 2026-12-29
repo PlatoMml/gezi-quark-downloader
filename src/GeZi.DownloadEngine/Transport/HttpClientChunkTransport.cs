@@ -25,7 +25,7 @@ namespace GeZi.DownloadEngine.Transport
             handler.AllowAutoRedirect = true;
             handler.AutomaticDecompression = DecompressionMethods.None;
             handler.UseCookies = false;   // Cookie 由我们自己按分片塞头，不用 CookieContainer
-            handler.MaxConnectionsPerServer = 512;
+            handler.MaxConnectionsPerServer = GeZi.DownloadEngine.Planning.ChunkSplitter.MaxRealConcurrency;
 
             // 🚨 代理策略必须与 API 层、老引擎完全一致：默认强制直连。
             NetworkOptions.ApplyTo(handler);

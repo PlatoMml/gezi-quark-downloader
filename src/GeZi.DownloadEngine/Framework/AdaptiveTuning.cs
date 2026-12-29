@@ -1,0 +1,116 @@
+// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+
+using System;
+
+namespace GeZi.DownloadEngine.Framework
+{
+    /// <summary>
+    /// 自适应并发/连接控制的纯计算部分。
+    /// 这里只保留协议/物理边界和用户上限；所有“快慢、试探、退避、降幅”都由实测分布推导，
+    /// 不按网盘或固定 KB/s 写死。
+    /// </summary>
+    public static class AdaptiveTuning
+    {
+        public static int Clamp(int value, int min, int max)
+        {
+            if (max < min) max = min;
+            if (value < min) return min;
+            if (value > max) return max;
+            return value;
+        }
+
+        /// <summary>起始流数：多路复用通道可直接用用户上限，由传输层按每连接容量逐步放开；单连接通道从最小单元起步。</summary>
+        public static int InitialStreamTarget(bool multiplexed, int maxStreams)
+        {
+            if (maxStreams < 1) return 1;
+            return multiplexed ? maxStreams : 1;
+        }
+
+        /// <summary>试探性加倍，不超过用户/协议上限。</summary>
+        public static int DoubleUp(int current, int max)
+        {
+            if (max < 1) max = 1;
+            if (current < 1) current = 1;
+            if (current >= max) return max;
+            long next = (long)current * 2;
+            if (next > max) next = max;
+            return (int)next;
+        }
+
+        /// <summary>限速/失败时按二分法收缩，至少保留 1 路。</summary>
+        public static int HalveDown(int current)
+        {
+            if (current <= 1) return 1;
+            int next = current / 2;
+            return next < 1 ? 1 : next;
+        }
+
+        /// <summary>连续失败按指数退避；基准由实测试探窗口推导，不写死 60 秒/5 分钟。</summary>
+        public static long BackoffTicks(int failures, long baseTicks)
+        {
+            if (baseTicks < 1) baseTicks = 1;
+            int shift = failures < 0 ? 0 : (failures > 10 ? 10 : failures);
+            long mult = 1L << shift;
+            if (baseTicks > long.MaxValue / mult) return long.MaxValue;
+            return baseTicks * mult;
+        }
+
+        /// <summary>试探是否显著优于基线：必须超过基线均值 + 基线标准差（没有方差时至少高于均值）。</summary>
+        public static bool Improved(double trialMean, double baselineMean, double baselineStdDev)
+        {
+            if (trialMean <= 0) return false;
+            if (baselineMean <= 0) return true;
+            double noise = baselineStdDev > 0 ? baselineStdDev : 0;
+            return trialMean > baselineMean + noise;
+        }
+
+        /// <summary>由流目标与实测每连接容量推导 TCP 目标，受用户/协议上限约束。</summary>
+        public static int TcpTargetForStreams(int streams, int perConnLimit, int maxConnections)
+        {
+            if (streams < 1) streams = 1;
+            if (perConnLimit < 1) perConnLimit = 1;
+            if (maxConnections < 1) maxConnections = 1;
+            long need = ((long)streams + perConnLimit - 1) / perConnLimit;
+            if (need < 1) need = 1;
+            if (need > maxConnections) need = maxConnections;
+            return (int)need;
+        }
+
+        /// <summary>限速时按流目标下降比例同步收缩 TCP 目标，至少保留 1 条。</summary>
+        public static int ScaledTcpTarget(int preTcp, int preStreams, int newStreams, int maxConnections)
+        {
+            if (maxConnections < 1) maxConnections = 1;
+            if (preTcp < 1) preTcp = 1;
+            if (preStreams < 1) preStreams = 1;
+            if (newStreams < 1) newStreams = 1;
+            long scaled = ((long)preTcp * newStreams + preStreams - 1) / preStreams;
+            if (scaled < 1) scaled = 1;
+            if (scaled > preTcp) scaled = preTcp;
+            if (scaled > maxConnections) scaled = maxConnections;
+            return (int)scaled;
+        }
+
+        /// <summary>每连接流上限按成功样本增长，不超过当前流目标。</summary>
+        public static int NextPerConnLimit(int current, int maxStreams)
+        {
+            if (maxStreams < 1) maxStreams = 1;
+            if (current < 1) current = 1;
+            if (current >= maxStreams) return maxStreams;
+            long next = (long)current * 2;
+            if (next > maxStreams) next = maxStreams;
+            return (int)next;
+        }
+
+        /// <summary>整体限速判据：过半样本慢，且总吞吐低于基线噪声带（基线未建立时只看过半）。</summary>
+        public static bool IsSystemicSlow(double totalBps, double baselineMean, double baselineStdDev,
+            int sampled, int slowCount)
+        {
+            if (sampled < 2) return false;
+            if (slowCount * 2 < sampled) return false;
+            if (totalBps <= 0) return true;
+            if (baselineMean <= 0) return true;
+            double noise = baselineStdDev > 0 ? baselineStdDev : 0;
+            return totalBps < baselineMean - noise;
+        }
+    }
+}

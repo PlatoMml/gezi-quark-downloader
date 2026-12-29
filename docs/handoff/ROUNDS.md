@@ -4095,3 +4095,19 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **什么没验证**：真机 H2 下载八家网盘 × 高限速/不限速/高速 × 大文件/小文件/未知大小/续传/边下边看；实际速度、进度、完成校验与清理；未重新下载截图里的文件。
 
 **下一步**：真机重新下载该文件，确认速度/进度正常、日志不再刷「服务端区间响应异常」；再按八家 × 限速/不限速 × 大小文件/续传/边下边看跑矩阵。
+
+---
+## 2026-12-29 第五十轮：H2/自适应并发与限速流/TCP 同步降、恢复升回、去固定阈值
+
+**改法**：
+- 新增 AdaptiveTuning/AdaptiveThrottleDetector：初始流、加倍/二分、指数退避、基线+标准差判提升、TCP 目标推导、限速比例缩放、每连接流上限、整体限速判据全部由实测推导，不再按网盘/固定 KB/s/固定 6 秒/60 秒/5%/25%/30 秒。
+- H2ChunkTransport：SetPoolCount 多直链按 pool 分摊 TCP；BeginThrottle/UpdateThrottleTarget/EndThrottle 保存并同步降/恢复流、TCP、每连接上限；TuneConnections 1 秒采样/3 样本/基线+标准差/指数退避，限速期冻结；AimdTick/MaybeProbeUp/NoteSuccess 乘性调整；StepDown/NotePressure 降每连接上限并退避；TrimPool/EnforceTarget 先清 0 在途连接、仍有在途的标记收缩中停止分派新流、归零释放；ReviveAll 不复活收缩中连接；Grow 严格受 DesiredConnections 约束；AcquireAsync 不再满载扩 TCP、不绕过每连接 limit；WatchConnectionThroughput 连续 3 秒零吞吐才退役；OpenAsync 对 429/408/5xx 调 NotePressure；旧 ConnectionsFor/ConnectionsForMax/StreamsPerConnectionCeiling 仅留旧自检兼容。
+- DownloadService.Chunking：AdaptiveThrottleDetector 替代 OverallSlowGate；ComputeInitialAdaptiveCap H2 用用户上限、h1/单连接从 1 起步；UpdateAdaptiveStreamCap 按实测基线/方差、2 样本、指数退避，H2 由传输层控容量；EnterThrottleMode 二分降流并调 BeginThrottle；ExitThrottleMode 恢复限速前流/TCP/每连接上限并清恢复阻塞冷却；PreemptRound 去掉按网盘/固定 KB/s 阈值，动态写 LowestSpeedLimit/SlowDeathFloorBps/DynamicSlowThresholdBps，限速维护按样本响应。
+- DownloadService 启动对 H2 调 SetPoolCount(linkCount)；FusionDownloader/DownloadPolicy/DownloadConfiguration 去掉固定慢速阈值与 30 秒/60 秒/25% 默认；HttpChunkTransport 按 host 活跃任务最大目标设置 ServicePoint.ConnectionLimit（可升可降），任务结束 ForgetTask；HttpClientChunkTransport MaxConnectionsPerServer 改 ChunkSplitter.MaxRealConcurrency。
+- 自检新增 adaptive_tuning / adaptive_throttle_detector / h2_adaptive_target，更新 slow_floor/overall 默认断言。
+
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 9d9a5fdbca91781b4f0433b5319921fd；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+
+**什么没验证**：真机 1024/512 复测（256 流时实际 TCP 是否接近目标而非 10、限速期是否不再试探加码、解除后流/TCP 是否恢复并继续试探、收/退分布）；八家网盘 × 16/32/64/128/256/512/1024/2048 × H2/h1/OpenSSL/HttpClient × 多直链/多任务 × 限速/不限速/高速 × 大小文件/未知大小/续传/边下边看；TrimPool/Draining/ReviveAll 真实连接收缩恢复时序；AcquireAsync 满载 50ms 轮询在 1024 worker 下 CPU/唤醒开销；h1 从 1 路起步爬坡速度；HttpChunkTransport 多任务共享 ServicePoint 行为；剩余固定值（MaxSpeedReconnects、EndgameMinCap、EndgameBytesFor、UsefulConcurrency、SlowStartGate、旧 H2 96/64/2 兼容常量等）未继续替换；多任务全局 TCP/主机拥塞协调未做（保留每任务独立）。
+
+**下一步**：真机复测 1024/512 并看 GeZi.log 的「连接自适应」「自适应活跃流」「限速」日志与任务管理器 TCP；再按八家矩阵跑全模式；根据实测调参并决定是否继续替换剩余固定值。

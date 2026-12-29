@@ -142,26 +142,10 @@ namespace GeZi.DownloadEngine.Planning
             get { return MaxTotalSpeedKb > 0 ? (long)MaxTotalSpeedKb * 1024L : 0L; }
         }
 
-        /// <summary>每网盘的「慢连接」绝对下限（字节/秒）。</summary>
+        /// <summary>每网盘的「慢连接」绝对下限：不再按网盘写死，运行时由本任务实测中位数动态写入。</summary>
         public static long SlowFloorFor(PanKind kind)
         {
-            switch (kind)
-            {
-                case PanKind.Uc:
-                    return 8L * 1024;
-                case PanKind.Aliyun:
-                    return 8L * 1024;
-                case PanKind.Xunlei:
-                    return 16L * 1024;
-                case PanKind.Pan115:
-                    return 8L * 1024;    // 免费档限速量级
-                case PanKind.C139:
-                case PanKind.Tianyi:
-                case PanKind.PikPak:
-                    return 16L * 1024;
-                default:
-                    return 16L * 1024;   // 夸克
-            }
+            return 0;
         }
     }
 }

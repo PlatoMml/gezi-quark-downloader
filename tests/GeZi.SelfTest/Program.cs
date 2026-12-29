@@ -136,6 +136,9 @@ namespace GeZi.SelfTest
         Run("link_age_preswitch", TestLinkAgePreswitch);
         Run("pack_redact", TestPackRedactor);
         Run("h2_connections", TestH2Connections);
+        Run("adaptive_tuning", TestAdaptiveTuning);
+        Run("adaptive_throttle_detector", TestAdaptiveThrottleDetector);
+        Run("h2_adaptive_target", TestH2AdaptiveTarget);
         Run("resume_safety_margin", TestResumeSafetyMargin);
         Run("hot_link_switch", TestHotLinkSwitch);
         Run("xunlei_link_priority", TestXunleiLinkPriority);
@@ -3105,19 +3108,20 @@ namespace GeZi.SelfTest
         {
             var cfg = new DownloadConfiguration();
 
-            // 默认：绝对下限 16KB/s、比例 0.5、动态阈值 0
-            Check("slow.default_absolute", cfg.LowestSpeedLimit == 16L * 1024,
-                "绝对下限应为 16KB/s，实际=" + cfg.LowestSpeedLimit);
+            // 默认：绝对下限不再写死（0），比例 0.5、动态阈值 0
+            Check("slow.default_absolute", cfg.LowestSpeedLimit == 0,
+                "绝对下限默认应为 0（运行时按实测中位数写入），实际=" + cfg.LowestSpeedLimit);
             Check("slow.default_ratio", Math.Abs(cfg.DynamicSlowRatio - 0.5) < 1e-9,
                 "默认比例应为 0.5，实际=" + cfg.DynamicSlowRatio);
             Check("slow.default_dynamic_zero", cfg.DynamicSlowThresholdBps == 0,
                 "未测速时动态阈值应为 0");
 
-            // 512 路摊 10KB/s→阈值 5KB/s，绝对下限 16KB/s 兜底
+            // 显式设置绝对下限时仍可兜底
+            cfg.LowestSpeedLimit = 16L * 1024;
             cfg.DynamicSlowThresholdBps = 5L * 1024;
             long eff1 = Math.Max(cfg.LowestSpeedLimit, cfg.DynamicSlowThresholdBps);
             Check("slow.high_concurrency_floor", eff1 == 16L * 1024,
-                "动态值低于绝对下限时，应以绝对下限为准（防误判），实际=" + eff1);
+                "动态值低于显式绝对下限时，应以绝对下限为准（防误判），实际=" + eff1);
 
             // 8 路摊 200KB/s→阈值 100KB/s，高于下限
             cfg.DynamicSlowThresholdBps = 100L * 1024;
@@ -4975,9 +4979,9 @@ namespace GeZi.SelfTest
             // ⑩ 默认值与判定器语义对齐
             var cfg = new DownloadConfiguration();
             Check("overall.config_defaults",
-                cfg.OverallSlowMinSamples == 4 && cfg.OverallSlowHoldMs == 30000
-                && cfg.PreemptEndgameInflight == 3 && cfg.PreemptMinBps == 12L * 1024,
-                "默认值应为 4 / 30000 / 3 / 12288，实际="
+                cfg.OverallSlowMinSamples == 2 && cfg.OverallSlowHoldMs == 0
+                && cfg.PreemptEndgameInflight == 3 && cfg.PreemptMinBps == 0,
+                "默认值应为 2 / 0 / 3 / 0（运行时按实测推导），实际="
                 + cfg.OverallSlowMinSamples + " / " + cfg.OverallSlowHoldMs + " / "
                 + cfg.PreemptEndgameInflight + " / " + cfg.PreemptMinBps);
 
@@ -5142,6 +5146,84 @@ namespace GeZi.SelfTest
             finally
             {
                 GeZi.DownloadEngine.Transport.H2ChunkTransport.ForcedConnections = savedForced;
+            }
+        }
+
+        private static void TestAdaptiveTuning()
+        {
+            Check("adaptive.initial_h2", AdaptiveTuning.InitialStreamTarget(true, 1024) == 1024,
+                "多路复用通道起始应直接用用户上限，由传输层按每连接容量放开");
+            Check("adaptive.initial_h1", AdaptiveTuning.InitialStreamTarget(false, 1024) == 1,
+                "单连接通道应从最小单元起步");
+            Check("adaptive.double", AdaptiveTuning.DoubleUp(3, 10) == 6 && AdaptiveTuning.DoubleUp(8, 10) == 10,
+                "加倍试探应受上限夹取");
+            Check("adaptive.halve", AdaptiveTuning.HalveDown(5) == 2 && AdaptiveTuning.HalveDown(1) == 1,
+                "限速/失败应按二分法收缩且至少保留 1 路");
+            Check("adaptive.backoff", AdaptiveTuning.BackoffTicks(0, 100) == 100
+                && AdaptiveTuning.BackoffTicks(2, 100) == 400,
+                "退避应按失败次数指数增长，基准由实测试探窗口推导");
+            Check("adaptive.improved", AdaptiveTuning.Improved(110, 100, 5)
+                && !AdaptiveTuning.Improved(103, 100, 5),
+                "试探提升必须超过基线均值 + 标准差，不能写死 5%");
+            Check("adaptive.tcp_target", AdaptiveTuning.TcpTargetForStreams(1024, 64, 48) == 16
+                && AdaptiveTuning.TcpTargetForStreams(1024, 1024, 48) == 1,
+                "TCP 目标应由流目标与实测每连接容量推导");
+            Check("adaptive.scaled_tcp", AdaptiveTuning.ScaledTcpTarget(8, 1024, 512, 48) == 4
+                && AdaptiveTuning.ScaledTcpTarget(1, 1024, 512, 48) == 1,
+                "限速时 TCP 目标应按流目标下降比例同步收缩");
+            Check("adaptive.per_conn", AdaptiveTuning.NextPerConnLimit(1, 1024) == 2
+                && AdaptiveTuning.NextPerConnLimit(600, 1024) == 1024,
+                "每连接流上限应按成功样本倍增且不超过流目标");
+            Check("adaptive.systemic", AdaptiveTuning.IsSystemicSlow(50, 100, 10, 4, 3)
+                && !AdaptiveTuning.IsSystemicSlow(95, 100, 10, 4, 3),
+                "整体限速应看相对基线噪声带，不按固定 KB/s");
+        }
+
+        private static void TestAdaptiveThrottleDetector()
+        {
+            var d = new AdaptiveThrottleDetector();
+            bool newly;
+            bool skip = d.Evaluate(100, 4, 0, 4, 1000, 2000, out newly);
+            Check("throttle_detector.normal", !skip && !d.Active && !newly,
+                "正常吞吐不应进入限速");
+            d.Evaluate(100, 4, 0, 4, 2000, 2000, out newly);
+            skip = d.Evaluate(40, 4, 3, 4, 3000, 2000, out newly);
+            Check("throttle_detector.enter", skip && d.Active && newly,
+                "过半慢且低于基线噪声带应进入限速");
+            skip = d.Evaluate(40, 4, 3, 4, 4000, 2000, out newly);
+            Check("throttle_detector.hold", skip && d.Active && !newly,
+                "限速粘滞窗口内应保持且不重复提示");
+            skip = d.Evaluate(100, 4, 0, 4, 7000, 2000, out newly);
+            Check("throttle_detector.exit", !skip && !d.Active && d.ClearLogged(),
+                "恢复后应退出限速并清掉已提示标记");
+        }
+
+        private static void TestH2AdaptiveTarget()
+        {
+            string id = "selftest-h2-adaptive-" + Guid.NewGuid().ToString("N");
+            try
+            {
+                H2ChunkTransport.ForgetTask(id);
+                H2ChunkTransport.SetPoolCount(1, id);
+                H2ChunkTransport.SetTargetStreams(1024, id);
+                Check("h2_adaptive.desired_min", H2ChunkTransport.GetDesiredConnections(id) == 1,
+                    "H2 起始 TCP 目标应为最小单元 1，不再固定 2/4/16");
+                H2ChunkTransport.SetPoolCount(3, id);
+                Check("h2_adaptive.pool_min", H2ChunkTransport.GetDesiredConnections(id) >= 3,
+                    "多直链 pool 数增加时总 TCP 目标至少覆盖每个 pool 1 条");
+                H2ChunkTransport.BeginThrottle(512, id);
+                int throttled = H2ChunkTransport.GetDesiredConnections(id);
+                Check("h2_adaptive.throttle_target", throttled >= 3 && throttled <= 48,
+                    "限速时 TCP 目标应同步收缩且不越界，实际 " + throttled);
+                H2ChunkTransport.EndThrottle(1024, id);
+                Check("h2_adaptive.restore", H2ChunkTransport.GetDesiredConnections(id) >= 3,
+                    "退出限速后 TCP 目标应恢复");
+                Check("h2_adaptive.no_connections", H2ChunkTransport.GetActiveConnections(id) == 0,
+                    "未建连时实际可用连接数应为 0");
+            }
+            finally
+            {
+                H2ChunkTransport.ForgetTask(id);
             }
         }
 
@@ -5686,14 +5768,14 @@ namespace GeZi.SelfTest
                 && GeZi.Core.Support.SpeedTier.Ceiling(2) == 2048,
                 "档位天花板本身就是 512/1024/2048");
 
-            Check("policy.slow_floor.quark", DownloadPolicy.SlowFloorFor(PanKind.Quark) == 16 * 1024,
-                "夸克慢连接下限 16 KB/s");
-            Check("policy.slow_floor.uc", DownloadPolicy.SlowFloorFor(PanKind.Uc) == 8 * 1024,
-                "UC 慢连接下限 8 KB/s（16 会触发重连风暴）");
-            Check("policy.slow_floor.aliyun", DownloadPolicy.SlowFloorFor(PanKind.Aliyun) == 8 * 1024,
-                "阿里慢连接下限 8 KB/s（151 次慢重连全卡在 10~12 KB/s）");
-            Check("policy.slow_floor.xunlei", DownloadPolicy.SlowFloorFor(PanKind.Xunlei) == 16 * 1024,
-                "迅雷慢连接下限 16 KB/s");
+            Check("policy.slow_floor.quark", DownloadPolicy.SlowFloorFor(PanKind.Quark) == 0,
+                "慢连接下限不再按网盘写死，运行时由本任务实测中位数动态写入");
+            Check("policy.slow_floor.uc", DownloadPolicy.SlowFloorFor(PanKind.Uc) == 0,
+                "UC 慢连接下限不再写死 8 KB/s");
+            Check("policy.slow_floor.aliyun", DownloadPolicy.SlowFloorFor(PanKind.Aliyun) == 0,
+                "阿里慢连接下限不再写死 8 KB/s");
+            Check("policy.slow_floor.xunlei", DownloadPolicy.SlowFloorFor(PanKind.Xunlei) == 0,
+                "迅雷慢连接下限不再写死 16 KB/s");
 
             Check("policy.speed_cap.zero",
                 new DownloadPolicy(1, 3, 0, 0, 0, 0, 0, 32, 0, 1, true, true, "", "", null)

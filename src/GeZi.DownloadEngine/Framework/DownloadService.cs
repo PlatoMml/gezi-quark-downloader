@@ -767,7 +767,10 @@ public partial class DownloadService : AbstractDownloadService
         _adaptiveTrialActive = false;
         _adaptiveCooldownUntilTicks = 0;
         if (Options.Transport is H2ChunkTransport)
+        {
             H2ChunkTransport.SetStreamTrialActive(false, Options.TaskId);
+            H2ChunkTransport.SetPoolCount(linkCount, Options.TaskId);
+        }
         ApplyActiveStreamLimit(initialCap);
 
         var cancel = _globalCancellationTokenSource.Token;

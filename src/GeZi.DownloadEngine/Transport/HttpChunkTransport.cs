@@ -1,6 +1,7 @@
 ﻿// GeZi 鸽子下载器
 
 using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
 using System.Threading;
@@ -14,6 +15,52 @@ namespace GeZi.DownloadEngine.Transport
     {
         /// <summary>共享单例（无状态）。</summary>
         public static readonly HttpChunkTransport Instance = new HttpChunkTransport();
+
+        // h1 的 ServicePoint 按 host 共享；多任务各自限速时取该 host 活跃任务的最大目标，避免一个任务把别的任务压低。
+        private static readonly ConcurrentDictionary<string, ConcurrentDictionary<string, int>> _taskLimits =
+            new ConcurrentDictionary<string, ConcurrentDictionary<string, int>>(StringComparer.OrdinalIgnoreCase);
+
+        public static void SetTaskConnectionLimit(string host, string taskId, int limit)
+        {
+            if (string.IsNullOrEmpty(host)) return;
+            if (limit < 1) limit = 1;
+            ConcurrentDictionary<string, int> map = _taskLimits.GetOrAdd(host,
+                _ => new ConcurrentDictionary<string, int>(StringComparer.Ordinal));
+            map[taskId ?? ""] = limit;
+        }
+
+        public static void ForgetTask(string taskId)
+        {
+            string key = taskId ?? "";
+            foreach (var kv in _taskLimits)
+            {
+                int ignored;
+                kv.Value.TryRemove(key, out ignored);
+            }
+        }
+
+        /// <summary>限速/恢复时更新该任务已登记 host 的连接上限；新 host 由下一次请求登记。</summary>
+        public static void SetTaskConnectionLimitAllHosts(string taskId, int limit)
+        {
+            if (limit < 1) limit = 1;
+            string key = taskId ?? "";
+            foreach (var kv in _taskLimits)
+            {
+                if (kv.Value.ContainsKey(key)) kv.Value[key] = limit;
+            }
+        }
+
+        private static int HostLimitOf(string host)
+        {
+            ConcurrentDictionary<string, int> map;
+            if (string.IsNullOrEmpty(host) || !_taskLimits.TryGetValue(host, out map)) return 0;
+            int max = 0;
+            foreach (var kv in map)
+            {
+                if (kv.Value > max) max = kv.Value;
+            }
+            return max;
+        }
 
         /// <inheritdoc />
         public string Name
@@ -32,11 +79,17 @@ namespace GeZi.DownloadEngine.Transport
             req.AutomaticDecompression = DecompressionMethods.None;
             // 🚨 必须 KeepAlive：一个 128 片 / 16 并发的任务里，每条 worker 要连续领 8 片。
             req.KeepAlive = true;
-            // 2026-12-28：连接池上限跟随自适应活跃流；不再用全局 2048/64 兜底。
-            int wantLimit = request.ConnectionLimit > 0 ? request.ConnectionLimit : 64;
-            if (wantLimit > 0 && req.ServicePoint.ConnectionLimit < wantLimit)
+            // 连接池上限跟随自适应活跃流；按 host 取活跃任务最大目标，可升也可降。
+            int wantLimit = request.ConnectionLimit;
+            if (wantLimit > 0)
             {
-                req.ServicePoint.ConnectionLimit = wantLimit;
+                SetTaskConnectionLimit(request.Host, request.TaskId, wantLimit);
+                int hostLimit = HostLimitOf(request.Host);
+                if (hostLimit > 0)
+                {
+                    try { req.ServicePoint.ConnectionLimit = hostLimit; }
+                    catch { /* ServicePoint 上限设置失败不影响本次请求。 */ }
+                }
             }
             try { req.ServicePoint.MaxIdleTime = 30000; } catch { /* 空闲连接回收时间设置失败不影响本次请求。 */ }
             req.ServicePoint.Expect100Continue = false;

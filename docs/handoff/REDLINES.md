@@ -378,9 +378,9 @@ Icons.xaml 是全项目唯一图标源（24×24 viewBox、1.7 描边规格），
 每个任务按自己的网盘设置独立拿并发，最高 2048/任务；不再共享 2048 总预算、不按任务数/文件大小摊薄、不再有全局租约/全局池。内存写缓冲按实际活跃任务切分，去掉 SSD 32MB/HDD 64MB 硬上限，256/512 档生效；运行中改设置同步生效。全局限速由宿主统一注入，任务不再各自 SetRate 覆盖。
 位置：`ThreadAllocator`、`PanConnBudget`、`DownloadScheduler`、`DownloadSizing`、`DownloadService.Chunking`、`H2ChunkTransport`、`SpeedReconnectGovernor`。
 
-**59. 自适应 TCP 连接数 + 自适应活跃流（2026-12-28 用户拍板）。**
-每任务独立：H2 基础连接 ceil(流/64) 最少 2，每 TCP 限速上限 ceil(流/2) 夹 MaxConnections（默认 64，可配 128）；每 5 秒看 wire 字节，2 倍试探加 TCP，6 秒有效保留、无提升回退冷却 60 秒。活跃流 H2 起始 128 / h1 起始 64，饱和且队列有货时 2 倍试探，6 秒有效保留、无提升回退冷却 60 秒；用户档位仍是上限（最高 2048）。限速降并发、收尾 cap、自适应 cap 用 EffectiveClimbCap 取小，互不覆盖；流试探与连接试探互斥；H2ChunkTransport.TaskState 必须锁保护；任务结束 ForgetTask 释放按任务连接池/状态。ByteArrayPool 必须保留精确长度语义，单长度 32 块、总上限 32MB；自动内存写缓冲单任务封顶 64MB（显式 256/512 仍生效）。
-位置：H2ChunkTransport、DownloadService.Chunking、DownloadService、DownloadConfiguration.ActiveStreamLimit、ByteArrayPool、DownloadSizing。
+**59. 自适应 TCP 连接数 + 自适应活跃流（2026-12-28 拍板，2026-12-29 改为全实测自适应）。**
+每任务独立：H2 初始流用用户上限、h1/单连接从 1 起步；流/连接/每连接流上限按实测吞吐基线+标准差、样本数、指数退避做加倍/二分/乘性调整，不再按网盘写死 KB/s、固定 6 秒/60 秒/5%/25%/30 秒/128/64 起始；H2 连接目标由实测吞吐与每连接容量推导，多直链按 pool 分摊 TCP；限速时流、TCP、每连接上限同步降，限速期冻结所有加码，解除后恢复限速前状态并清恢复阻塞冷却；降 TCP 先清 0 在途连接，仍有在途的标记收缩中停止分派新流、归零释放，ReviveAll 不复活收缩中连接；Grow 严格受 DesiredConnections 约束，AcquireAsync 不再满载扩 TCP、不绕过每连接 limit；用户档位仍是上限（最高 2048）；流试探与连接试探互斥；H2ChunkTransport.TaskState 必须锁保护；任务结束 ForgetTask 释放按任务连接池/状态。ByteArrayPool 必须保留精确长度语义，单长度 32 块、总上限 32MB；自动内存写缓冲单任务封顶 64MB（显式 256/512 仍生效）。
+位置：AdaptiveTuning、AdaptiveThrottleDetector、H2ChunkTransport、DownloadService.Chunking、DownloadService、DownloadConfiguration.ActiveStreamLimit、ByteArrayPool、DownloadSizing。
 
 **60. 取链批次上限 = 同时下载任务数（2026-12-28 用户拍板）。**
 8 家网盘统一：每次取链/转存的文件数上限 = 当前调度器实际并发数（DownloadScheduler.MaxConcurrent，1/2/3，机械盘可能 1）；已取链未完成（Queued + Downloading + Paused + Cancelling，暂停仍占调度槽）始终 <= 并发数，空几个槽只补几个，禁止再按首块 8/之后 30 预取，禁止 downloading==0 放行和 10 秒逃生阀提前取下一批。普通分享批量下载、续传、直链弹窗都走同一水位；动态批次数用 ChainRun.Seal() 收尾；RunJobsCoreAsync 任何提前返回（如磁盘不足取消）都必须 NotifyChunkDone，否则链不收尾。改水位/取链逻辑必须同时检查这三条路径，不能只改 QueueInChunksAsync。
@@ -393,3 +393,7 @@ Icons.xaml 是全项目唯一图标源（24×24 viewBox、1.7 描边规格），
 **62. H2 响应头必须读内容头；进度帧不得把已知总大小清零（2026-12-29 用户要求彻底修）。**
 H2ChunkTransport 的 HeaderOrNull 必须同时查 resp.Headers 与 resp.Content.Headers：Content-Range、Last-Modified 属于内容头，只查 resp.Headers 会让所有 206 分片读不到区间起点，被 IfRangeValidator 判 StartMismatch，整任务 0 字节。Request 的响应头字典必须大小写不敏感，Content-Range 单位忽略大小写，大小解析用 TryGetHeader 兜底（不同网盘/CDN 可能回小写头）。OnJobUpdate 只在 u.Progress.Total > 0 时更新 item.Total，totalBecameKnown 必须在写入前判断；禁止用初始化阶段 Total=0 的帧覆盖已知总大小。改 H2/进度/大小解析必须同时核对 h1、HttpClient、OpenSSL 三条通道与八家网盘。
 位置：H2ChunkTransport.HeaderOrNull、Request（_responseHeaders/GetTotalSizeFromContentRange/GetTotalSizeFromContentLength/IsSupportDownloadInRange）、MainWindow.Tasks.OnJobUpdate。
+
+**63. 限速时流与 TCP 同步降、恢复可升回、去掉固定阈值（2026-12-29 用户拍板）。**
+限速不能只降流不降 TCP；降 TCP 必须先降 0 路在途流的空闲 TCP，仍有在途的标记收缩中停止分派新流、归零释放；条件恢复后流、TCP、每连接上限都要升回并继续试探。整体限速判定用本任务实测吞吐基线/方差，不按网盘写死 KB/s、固定 30 秒/60 秒/5 分钟/25% 降幅/6 秒试探/60 秒冷却；H2 由传输层按每连接实测容量控制流/连接，h1 从 1 路起步按实测加倍/二分/指数退避。多任务保持每任务独立并发，不共享总流预算；全局 TCP/主机拥塞协调尚未实现。
+位置：AdaptiveTuning、AdaptiveThrottleDetector、H2ChunkTransport、DownloadService.Chunking、FusionDownloader、DownloadPolicy、DownloadConfiguration、HttpChunkTransport、HttpClientChunkTransport。

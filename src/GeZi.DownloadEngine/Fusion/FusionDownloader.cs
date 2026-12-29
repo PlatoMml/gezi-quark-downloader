@@ -20,7 +20,7 @@ namespace GeZi.DownloadEngine
     public static class FusionDownloader
     {
         /// <summary>h2 通道下的慢速绝对下限（字节/秒）。</summary>
-        public const long H2SlowFloorBps = 2L * 1024;
+        public const long H2SlowFloorBps = 0;
 
         /// <summary>2026-12-28：单任务降速自愈上限，避免无限换链。</summary>
         private const int MaxSelfHealPerTask = 12;
@@ -1070,28 +1070,20 @@ namespace GeZi.DownloadEngine
                 EnablePlaybackPriority = true,
                 // ★末段补片粒度（2026-11-01，解「收尾掉速、只用极少线程」）：与 PreemptMinBytes 分开，尾块须更细才填满 worker
                 TailRefillMinBytes = 64L * 1024,
-                // 慢连接看门狗：<16 KB/s 续 10 秒断重连。实测：关 126.6 秒 vs 开 22.5 秒（5.6 倍）；LowestSpeedLimit=0 即关。
-                LowestSpeedLimit = job.UseH2
-                    ? H2SlowFloorBps
-                    : (job.SlowFloorBps > 0 ? job.SlowFloorBps : 16L * 1024),
+                // 慢连接看门狗：绝对下限由 PreemptRound 按本任务实测中位数动态写入，不再按网盘写死 KB/s。
+                LowestSpeedLimit = 0,
                 LowestSpeedLimitSeconds = 10,
                 // 2026-12-21：h2（夸克/UC）三条直链同主机，换连接只是重新握手，额度降到 2。
                 MaxSpeedReconnects = job.UseH2 ? 2 : 3,
                 // 2026-12-28：零退避会形成重连风暴；至少 50ms 让出 CPU/握手，仍远快于 1.5 秒。
                 SlowReconnectDelayMs = 50,
-                // 整体限速：多数同低⇒IP 配额低，抢占无用。
-                OverallSlowMinSamples = 4,
-                OverallSlowHoldMs = 30_000,
+                // 整体限速：多数同低⇒IP 配额低，抢占无用；判定用本任务实测基线/方差。
+                OverallSlowMinSamples = 2,
                 PreemptEndgameInflight = 3,
-                // 同上：抢占下限亦换尺子。日志「488/512·12.0 KB/s」——中位数 10，恒取 12。
-                PreemptMinBps = job.UseH2
-                    ? H2SlowFloorBps
-                    : Math.Max(2L * 1024,
-                        (long)(GeZi.Core.Support.PanHealPolicy.FloorBpsFor(job.PanKind) / Math.Max(1, eff))),
-                // 2026-11-21：h2 下慢判据压到地板，实停抢占——h2 512 分片只压 8 条 TCP，AcquireAsync 换的总是这 8 条。
-                PreemptSpeedRatio = job.UseH2 ? 0.01 : 0.34,
-                // 2026-11-21：h2 停用相对动态阈值，只留 4KB/s 死亡地板。原「中位数×DynamicSlowRatio(0.5)」512 路 16.25。
-                DynamicSlowRatio = job.UseH2 ? 0 : 0.5,
+                // 抢占下限由 PreemptRound 按本任务实测中位数动态写入，不再按网盘写死。
+                PreemptMinBps = 0,
+                PreemptSpeedRatio = 0.5,
+                DynamicSlowRatio = 0.5,
                 ResumeStore = FileResumeStore.Instance,
                 Validator = IfRangeValidator.Instance,
                 // 2026-11-04：指纹写 .geziresume 的 sourcekey 行，续传比对：不一致即换源整份重下；空串⇒按 TotalBytes。
