@@ -144,8 +144,6 @@ namespace GeZi
                     Referer = OwnDownloadReferer,
                     UserAgent = OwnDownloadUserAgent,
                     Origin = OwnDownloadOrigin,
-                    UseOpenSsl = OwnDownloadUseOpenSsl,
-                    UseH2 = GeZi.DownloadEngine.Models.H2Switch.Enabled,
                     // 按任务来源限流。
                     MaxParallelCount = ThreadsFor(srcKind),
                     // 总速上限（0=不限）。
@@ -1033,8 +1031,6 @@ namespace GeZi
                             Referer = OwnDownloadReferer,
                             UserAgent = OwnDownloadUserAgent,
                             Origin = OwnDownloadOrigin,
-                            UseOpenSsl = OwnDownloadUseOpenSsl,
-                            UseH2 = GeZi.DownloadEngine.Models.H2Switch.Enabled,
                             // 按任务来源限流；迅雷32条即503，按夸克不限必败。
                             MaxParallelCount = ThreadsFor(srcKind),
                             // 全场总速上限（0=不限）。

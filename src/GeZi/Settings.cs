@@ -72,9 +72,6 @@ namespace GeZi
         /// <summary>用户是否动过「链接池换链加速」开关。</summary>
         public bool LinkPoolConfigured { get; set; }
 
-        /// <summary>走 HTTP/2 通道（默认开）。</summary>
-        public bool UseH2 { get; set; } = true;
-
         /// <summary>【已废弃，仅保留字段兼容旧配置】「未完成」入口静音标志（2026-11-03 引入，2026-11-04 废弃）。</summary>
         [System.Obsolete("2026-11-04 废弃：静音会让「未完成」入口永久消失，改用「有条数就显示」。", false)]
         public bool PendingReminderMuted { get; set; }

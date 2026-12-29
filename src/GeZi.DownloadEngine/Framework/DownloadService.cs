@@ -760,7 +760,7 @@ public partial class DownloadService : AbstractDownloadService
         if (workerCount > ChunkSplitter.MaxRealConcurrency)
             workerCount = ChunkSplitter.MaxRealConcurrency;
 
-        // 2026-12-28：活跃流从安全起点开始（H2 128 / h1 64），由 PreemptRound 按实测加倍试探；
+        // 2026-12-28：活跃流从安全起点开始，由 PreemptRound 按实测加倍试探；
         // 用户线程设置仍是上限，不会固定压低。
         int initialCap = ComputeInitialAdaptiveCap(workerCount);
         _adaptiveCap = initialCap;

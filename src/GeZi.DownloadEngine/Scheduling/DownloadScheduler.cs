@@ -548,7 +548,6 @@ namespace GeZi.DownloadEngine
                 {
                     string taskKey = job.Dest ?? job.Name ?? "";
                     GeZi.DownloadEngine.Transport.H2ChunkTransport.ForgetTask(taskKey);
-                    GeZi.DownloadEngine.Transport.HttpChunkTransport.ForgetTask(taskKey);
                     GeZi.DownloadEngine.Framework.SpeedReconnectGovernor.Forget(taskKey);
                 }
                 catch

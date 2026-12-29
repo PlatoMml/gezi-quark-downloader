@@ -14,12 +14,11 @@ using System.Threading.Tasks;
 using GeZi.Core.Api;
 using GeZi.Core.Models;
 using GeZi.Core.Support;
-using GeZi.DownloadEngine.Transport;
 using GeZi.Providers.Quark;
 
 namespace GeZi
 {
-    /// <summary>h1 / h2 吞吐对比诊断。</summary>
+    /// <summary>H2 吞吐诊断。</summary>
     internal static class H2Bench
     {
         private const string Switch = "--h2bench";
@@ -236,10 +235,8 @@ namespace GeZi
 
             var phases = new[]
             {
-                new Phase { Name = "h1-c512", Mode = "h1", Workers = 512 },
-                new Phase { Name = "h1-c128", Mode = "h1", Workers = 128 },
-                new Phase { Name = "h2-1x128", Mode = "h2", Clients = 1, Streams = 128 },
-                new Phase { Name = "h2-4x128", Mode = "h2", Clients = 4, Streams = 128 },
+                new Phase { Name = "h2-1x128", Clients = 1, Streams = 128 },
+                new Phase { Name = "h2-4x128", Clients = 4, Streams = 128 },
             };
 
             foreach (var p in phases)
@@ -258,8 +255,6 @@ namespace GeZi
         private sealed class Phase
         {
             public string Name;
-            public string Mode;
-            public int Workers;
             public int Clients = 1;
             public int Streams = 128;
         }
@@ -288,8 +283,7 @@ namespace GeZi
             var extra = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             PanClientProfile.ApplyHeaders(PanKind.Quark, extra);
             extra.Remove("Cookie");
-            // Accept 在 HttpWebRequest 里是受限头（产品在 FusionDownloader 里用
-            // request.Accept="*/*" 处理并从 ExtraHeaders 剔除），这里照做。
+            // Accept 由 H2 请求自己补，这里从 ExtraHeaders 剔除。
             extra.Remove("Accept");
             Append("extraHeaders=" + string.Join(",", extra.Keys));
             var cts = new CancellationTokenSource();
@@ -308,61 +302,8 @@ namespace GeZi
 
             void AddBytes(long n) { Interlocked.Add(ref bytes, n); }
 
-            if (phase.Mode == "h1") version = "1.1";
-
             var tasks = new List<Task>();
-            HttpClient[] clients = null;
-
-            if (phase.Mode == "h1")
-            {
-                for (int i = 0; i < phase.Workers; i++)
-                {
-                    tasks.Add(Task.Run(async () =>
-                    {
-                        while (!cts.IsCancellationRequested)
-                        {
-                            try
-                            {
-                                long start = NextStart();
-                                var req = new ChunkRequest
-                                {
-                                    Url = url,
-                                    Start = start,
-                                    End = start + SliceBytes - 1,
-                                    UserAgent = profile.DownloadUserAgent,
-                                    Referer = profile.Referer,
-                                    Origin = profile.Origin,
-                                    Cookie = cookie,
-                                    ConnectionLimit = phase.Workers,
-                                    TimeoutMs = 20000,
-                                    ExtraHeaders = extra,
-                                };
-                                using (var resp = await HttpChunkTransport.Instance
-                                    .OpenAsync(req, cts.Token).ConfigureAwait(false))
-                                {
-                                    Interlocked.CompareExchange(ref status, resp.StatusCode, 200);
-                                    var buf = new byte[65536];
-                                    int n;
-                                    while (!cts.IsCancellationRequested
-                                        && (n = await resp.Stream.ReadAsync(buf, 0, buf.Length, cts.Token)
-                                            .ConfigureAwait(false)) > 0)
-                                    {
-                                        AddBytes(n);
-                                    }
-                                }
-                            }
-                            catch (Exception ex)
-                            {
-                                if (Interlocked.Increment(ref errors) <= 3)
-                                    Append("h1err " + ex.GetType().Name + ": " + ex.Message);
-                            }
-                        }
-                    }));
-                }
-            }
-            else
-            {
-                clients = new HttpClient[Math.Max(1, phase.Clients)];
+            var clients = new HttpClient[Math.Max(1, phase.Clients)];
                 for (int i = 0; i < clients.Length; i++)
                 {
                     var handler = new WinHttpHandler();
@@ -446,7 +387,6 @@ namespace GeZi
                         }));
                     }
                 }
-            }
 
             int maxConns = 0;
             var sampler = Task.Run(async () =>
@@ -463,8 +403,7 @@ namespace GeZi
             await Task.Delay(TimeSpan.FromSeconds(seconds)).ConfigureAwait(false);
             cts.Cancel();
             sw.Stop();
-            // 取消后有的 worker 还卡在阻塞读里（HttpWebRequest 的读不认 CancellationToken），
-            // 最多再等 10 秒就往下走，不让一个卡死的连接拖住整份报告。
+            // 取消后有的 worker 可能还卡在读取里，最多再等 10 秒就往下走，不让一个卡死的连接拖住整份报告。
             try
             {
                 await Task.WhenAny(Task.WhenAll(tasks), Task.Delay(10000)).ConfigureAwait(false);

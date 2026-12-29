@@ -41,12 +41,6 @@ namespace GeZi.DownloadEngine
         /// <summary>下载请求的 Origin。</summary>
         public string Origin { get; set; }
 
-        /// <summary>下载数据面是否走 OpenSSL 桥。</summary>
-        public bool UseOpenSsl { get; set; }
-
-        /// <summary>是否走 HTTP/2 多路复用通道（）。</summary>
-        public bool UseH2 { get; set; }
-
         /// <summary>降速自愈（速度掉到线以下就换一条直链、让连接重连）是否允许。</summary>
         public bool EnableSpeedHeal { get; set; } = true;
 
@@ -170,30 +164,6 @@ namespace GeZi.DownloadEngine
             {
                 return GeZi.Core.Models.ResumePolicy.CanResume(
                     Dest, Fid, FromShare, Token, PwdId, Stoken, PanKind);
-            }
-        }
-    }
-}
-
-namespace GeZi.DownloadEngine.Models
-{
-    /// <summary>HTTP/2 通道的开关。</summary>
-    public static class H2Switch
-    {
-        private static readonly string _env =
-            Environment.GetEnvironmentVariable("GEZI_H2");
-
-        /// <summary>配置文件的默认值，由宿主（MainWindow）在加载设置后注入。</summary>
-        public static bool ConfiguredDefault { get; set; }
-
-        /// <summary>环境变量 GEZI_H2 显式给了 1/0 就听它的（方便同一个 exe 来回对比）， 否则用配置文件里的默认值。</summary>
-        public static bool Enabled
-        {
-            get
-            {
-                if (string.Equals(_env, "1", StringComparison.Ordinal)) return true;
-                if (string.Equals(_env, "0", StringComparison.Ordinal)) return false;
-                return ConfiguredDefault;
             }
         }
     }

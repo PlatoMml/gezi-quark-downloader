@@ -4177,3 +4177,15 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 614ce20213f26ae98281ff643b51e70d；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
 **什么没验证**：真机 512/1024/2048 三档复测（分片错误数、TCP 是否 22/43/32 条、每连接 47/48/64/94 是否稳定、43 TCP 对 2048@48 的握手/路由/每 IP 限流影响、实际耗时）；八家网盘 × 三档 × H2/h1/OpenSSL/HttpClient × 多直链/多任务 × 限速/不限速 × 大小文件/未知大小/续传/边下边看；h1/OpenSSL/HttpClient 未改。
 **下一步**：真机同文件跑标准/输出/超载三档，重点看 GeZi.log 的「下载出错」「连接连续 3 秒零吞吐」「容量需要 TCP」「试探 TCP（每连接带宽）」「每连接上限试探」「在途分布」与任务管理器 TCP/CPU/线程；再按八家矩阵跑全模式。
+
+---
+## 2026-12-29 第五十七轮：删除未使用的 h1/OpenSSL/HttpClient 下载通道与 H2 开关
+
+**用户要求**：软件不会关 H2；删除真正没用到的代码优化体积，但不能删出 bug。
+**审计结论**：当前默认 `UseH2=true`，八家网盘都走 `H2ChunkTransport`；`HttpChunkTransport` 只在关 H2 时 fallback；`OpenSslChunkTransport` 因 `DownloadUseOpenSslFor` 恒 false 不走；`HttpClientChunkTransport` 不在选择链；但 `OpenSslTls` 仍被夸克/UC API、登录、账号桥使用，`PanClientProfile.UseOpenSsl` 仍被 API 客户端与自检使用，不能删。
+**删除/简化**：删除 `HttpChunkTransport`、`HttpClientChunkTransport`、`OpenSslChunkTransport`、`BlockingIoPool`、`H2Switch`、`DownloadJob.UseH2/UseOpenSsl`、`Settings.UseH2`、`DownloadUseOpenSslFor/OwnDownloadUseOpenSsl`；`DownloadConfiguration`/`ChunkDownloader` 默认 H2；`FusionDownloader` 固定 H2；`DownloadService.Chunking` 去掉 h1 分支；`DownloadScheduler` 去掉 h1 ForgetTask；`H2Bench` 只保留 H2 阶段；`OpenSslTls` 只删除分片流式 `OpenChunk/OpenChunkStream/DownloadTo/StreamResult/ParseStatusAndRange`（488 行），保留 API/登录用的 `Send/Get` 等全部能力。
+**体积变化**：`GeZi-download.exe` 1216512→1213952；`GeZi.Core.dll` 103424→95744；`GeZi.DownloadEngine.dll` 355840→346624；合计约 -19 KB。
+**备份**：tag `backup-before-remove-unused-transports-20261229`；bundle `backup/backup-before-remove-unused-transports-20261229.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 c02a7fa35d02240b5da3769c09bb1dc1；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）；带旧 `<UseH2>true</UseH2>` 的用户配置启动正常。
+**什么没验证**：真机八家网盘 × 三档下载；`--h2bench` 诊断；UC/夸克 API 的 OpenSSL 登录/账号桥（只删了分片流式代码，未改 API 路径）；配置保存后旧 `UseH2` 节点是否被清理；H2 之外是否还有隐藏反射调用。
+**下一步**：真机跑一次普通下载确认 H2 正常；再按八家矩阵复测；如发现任何旧通道被外部调用再补回。

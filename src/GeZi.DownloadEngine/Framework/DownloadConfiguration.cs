@@ -77,10 +77,10 @@ public class DownloadConfiguration : ICloneable, INotifyPropertyChanged
         }
     }
 
-    /// <summary>取流通道。默认走 Windows 自带的 SChannel（）； UC 必须换成 ，否则 CDN 会按 TLS 指纹回 403。</summary>
+    /// <summary>取流通道。当前固定走 HTTP/2 多路复用通道。</summary>
     public IChunkTransport Transport
     {
-        get { return _transport ?? HttpChunkTransport.Instance; }
+        get { return _transport ?? H2ChunkTransport.Instance; }
         set
         {
             _transport = value;
@@ -341,7 +341,7 @@ public class DownloadConfiguration : ICloneable, INotifyPropertyChanged
 
     private int _activeStreamLimit;
 
-    /// <summary>2026-12-28：当前自适应活跃流上限（h1 连接池/请求连接上限用；0=回退 ParallelCount）。</summary>
+    /// <summary>2026-12-28：当前自适应活跃流上限（H2 目标流数用；0=回退 ParallelCount）。</summary>
     public int ActiveStreamLimit
     {
         get => Volatile.Read(ref _activeStreamLimit);

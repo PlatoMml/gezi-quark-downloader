@@ -11,7 +11,6 @@ using GeZi.Core.Api;
 using GeZi.Core.Models;
 using GeZi.Core.Support;
 using GeZi.DownloadEngine;
-using GeZi.DownloadEngine.Models;
 using GeZi.Providers.Quark;
 using GeZi.Providers.Shared;
 using GeZi.Services;
@@ -262,8 +261,6 @@ namespace GeZi
                     Referer = profile.Referer,
                     UserAgent = profile.DownloadUserAgent,
                     Origin = profile.Origin,
-                    UseOpenSsl = profile.UseOpenSsl,
-                    UseH2 = H2Switch.Enabled,
                     Threads = Math.Min(16, Math.Max(1, ThreadsFor(PanKind.Quark))),
                     MaxParallelCount = ThreadsFor(PanKind.Quark),
                     MaxTotalSpeedBytes = TotalSpeedCapBytes,

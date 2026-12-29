@@ -49,7 +49,7 @@ internal class ChunkDownloader
         _configuration = config;
         _storage = storage;
         _logger = logger;
-        _transport = transport ?? config?.Transport ?? HttpChunkTransport.Instance;
+        _transport = transport ?? config?.Transport ?? H2ChunkTransport.Instance;
         _validator = validator ?? config?.Validator ?? IfRangeValidator.Instance;
         _validatorValue = validatorValue ?? "";
         _configuration.PropertyChanged += ConfigurationPropertyChanged;
@@ -279,8 +279,7 @@ internal class ChunkDownloader
         _logger?.LogDebug($"开始下载分片 {Chunk.Id}");
         if (Chunk.IsDownloadCompleted() == false)
         {
-            // 取流走 IChunkTransport：默认 SChannel；
-            // UC 换 OpenSSL——其 CDN 按 TLS ClientHello 指纹拒 SChannel。
+            // 取流走 IChunkTransport：当前固定为 H2 多路复用通道。
             ChunkRequest chunkRequest = BuildChunkRequest(downloadRequest);
             using (ChunkResponse response = await _transport.OpenAsync(chunkRequest, cancelToken).ConfigureAwait(false))
             {

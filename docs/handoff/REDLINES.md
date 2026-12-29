@@ -417,3 +417,7 @@ H2 每连接流上限受 `MaxStreamsPerConnection=96` 硬约束（协议安全�
 **68. 分片错误 `An error occurred while sending the request` / `The read operation failed` 必须让故障连接停止接新流（2026-12-29 用户反馈后补）。**
 H2 连接级 `HttpRequestException` 立即软退役；累计失败达到阈值即软退役，不再等 `InFlight<=1`；`H2BodyStream.Read/ReadAsync` 非取消/非 `ObjectDisposedException` 异常调用 `NoteReadFailure` 计入失败并触发压力/退役；连接退役只停止新分派，在途继续跑完，Dispose 仍由 `ReviveOne/ReviveAll` 在在途归零后执行；不得因单次错误重建所有连接或高频重试。
 位置：H2ChunkTransport.MarkBad/OpenAsync/NoteReadFailure/H2BodyStream.Read/ReadAsync、ChunkDownloader.ContinueWithDelay。
+
+**69. 下载数据面只保留 H2；h1/OpenSSL/HttpClient 传输类与 H2 开关已删除（2026-12-29 用户拍板）。**
+软件不会关闭 H2，八家网盘统一走 `H2ChunkTransport`。已删除 `HttpChunkTransport`、`HttpClientChunkTransport`、`OpenSslChunkTransport`、`BlockingIoPool`、`H2Switch`、`DownloadJob.UseH2/UseOpenSsl`、`Settings.UseH2`、`DownloadUseOpenSslFor/OwnDownloadUseOpenSsl`；`DownloadConfiguration`/`ChunkDownloader` 默认 H2；`FusionDownloader` 固定 H2；`H2Bench` 只保留 H2 阶段；`OpenSslTls` 保留给 API/登录（UC 等），只删除分片流式 `OpenChunk/OpenChunkStream/DownloadTo/StreamResult/ParseStatusAndRange`。`PanClientProfile.UseOpenSsl` 仍用于 API 客户端，不得误删。以后不得重新引入 h1/OpenSSL/HttpClient 下载回退或 H2 开关；改 H2 只需看 `H2ChunkTransport`。
+位置：Transport、DownloadConfiguration、ChunkDownloader、FusionDownloader、DownloadService.Chunking、DownloadScheduler、DownloadJob、Settings、MainWindow、H2Bench、OpenSslTls。

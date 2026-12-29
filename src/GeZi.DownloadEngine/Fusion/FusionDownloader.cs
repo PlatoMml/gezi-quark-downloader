@@ -294,7 +294,7 @@ namespace GeZi.DownloadEngine
                     service.AddLogger(new ActionLogger(log));
 
                     // h2 在途上限升降同报，否则 4MB/s 不回升
-                    if (job.UseH2) H2ChunkTransport.Log = log;
+                    H2ChunkTransport.Log = log;
                 }
 
                 service.DownloadFileCompleted += (sender, e) =>
@@ -958,13 +958,9 @@ namespace GeZi.DownloadEngine
             // 2026-12-28：全局限速由宿主/调度器统一设置，任务不再各自 SetRate 覆盖。
             // H2 目标流数/AIMD 按任务隔离，任务间不互相覆盖。
             string h2TaskId = job.Dest ?? job.Name ?? "";
-            H2ChunkTransport.EnableAimd(job.UseH2 && job.MaxTotalSpeedBytes > 0,
+            H2ChunkTransport.EnableAimd(job.MaxTotalSpeedBytes > 0,
                 job.MaxTotalSpeedBytes, h2TaskId);
-
-            if (job.UseH2)
-            {
-                H2ChunkTransport.SetTargetStreams(eff, h2TaskId);
-            }
+            H2ChunkTransport.SetTargetStreams(eff, h2TaskId);
 
             var request = new RequestConfiguration();
             if (!string.IsNullOrEmpty(job.UserAgent))
@@ -1054,12 +1050,7 @@ namespace GeZi.DownloadEngine
                 Timeout = 15000,
                 RequestConfiguration = request,
                 Planner = AdaptiveChunkPlanner.Instance,
-                // UC 按 ClientHello 拦 SChannel⇒OpenSSL 桥；余者原生 HttpWebRequest
-                Transport = job.UseH2
-                    ? (IChunkTransport)H2ChunkTransport.Instance
-                    : job.UseOpenSsl
-                        ? (IChunkTransport)OpenSslChunkTransport.Instance
-                        : HttpChunkTransport.Instance,
+                Transport = H2ChunkTransport.Instance,
                 StorageMode = storageMode,
                 SequentialWindowBytes = effWindow,
                 // 必须预分配（2026-10-24 真 bug）：不预分配则长度=已写最大偏移，读不到末尾 moov 索引，
@@ -1074,7 +1065,7 @@ namespace GeZi.DownloadEngine
                 LowestSpeedLimit = 0,
                 LowestSpeedLimitSeconds = 10,
                 // 2026-12-21：h2（夸克/UC）三条直链同主机，换连接只是重新握手，额度降到 2。
-                MaxSpeedReconnects = job.UseH2 ? 2 : 3,
+                MaxSpeedReconnects = 2,
                 // 2026-12-28：零退避会形成重连风暴；至少 50ms 让出 CPU/握手，仍远快于 1.5 秒。
                 SlowReconnectDelayMs = 50,
                 // 整体限速：多数同低⇒IP 配额低，抢占无用；判定用本任务实测基线/方差。

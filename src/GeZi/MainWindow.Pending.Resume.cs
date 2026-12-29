@@ -764,7 +764,6 @@ namespace GeZi
                 // 降速自愈跟随「链接池换链加速下载」：关掉后只有直链失效才换链。
                 EnableSpeedHeal = _settings.AltLinks > 1,
                 // 🚨 续传也必须按「这条任务来自哪家网盘」带全套下载头。
-                // + UC 还必须走 OpenSSL 桥（否则 TLS 指纹被拒）。
                 Cookie = !string.IsNullOrEmpty(guestCookie) ? guestCookie : (cachedCookie ?? PendingDownloadCookie(kind, client)),
                 // 🚨 2026-11-22：续传任务同样要能跟着会话续期换 Cookie，
                 // 否则长任务续传上去之后一样会卡在 401。
@@ -772,8 +771,6 @@ namespace GeZi
                 Referer = cachedRef ?? DownloadRefererFor(kind),
                 UserAgent = cachedUa ?? DownloadUserAgentFor(kind),
                 Origin = cachedOrigin ?? DownloadOriginFor(kind),
-                UseOpenSsl = DownloadUseOpenSslFor(kind),
-                UseH2 = GeZi.DownloadEngine.Models.H2Switch.Enabled,
                 MaxParallelCount = ThreadsFor((PanKind)p.PanKindValue),
                 SlowFloorBps = SlowFloorFor((PanKind)p.PanKindValue),
                 // 全场总速上限（0 = 不限）：续传也要跟随设置，否则「限速」只对新任务生效。

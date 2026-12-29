@@ -105,7 +105,7 @@ public partial class DownloadService : AbstractDownloadService
         return AdaptiveTuning.InitialStreamTarget(Options.Transport is H2ChunkTransport, max);
     }
 
-    /// <summary>把当前活跃流上限同步给 h1 连接池与 H2 目标流数。</summary>
+    /// <summary>把当前活跃流上限同步给 H2 目标流数。</summary>
     private void ApplyActiveStreamLimit(int cap)
     {
         if (cap < 1) cap = 1;
@@ -114,8 +114,6 @@ public partial class DownloadService : AbstractDownloadService
         {
             if (Options.Transport is H2ChunkTransport)
                 H2ChunkTransport.SetTargetStreams(cap, Options.TaskId);
-            else if (Options.Transport is HttpChunkTransport)
-                HttpChunkTransport.SetTaskConnectionLimitAllHosts(Options.TaskId, cap);
         }
         catch
         {

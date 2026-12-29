@@ -1194,7 +1194,7 @@ namespace GeZi.DownloadEngine.Transport
             {
                 // 代理策略设置失败时保持默认，不影响下载
             }
-            // 不解压：量的是原始载荷，与 h1 通道行为一致。
+            // 不解压：量的是原始载荷。
             handler.AutomaticDecompression = DecompressionMethods.None;
             handler.SendTimeout = TimeSpan.FromSeconds(30);
             handler.ReceiveHeadersTimeout = TimeSpan.FromSeconds(30);
@@ -1391,7 +1391,7 @@ namespace GeZi.DownloadEngine.Transport
                 if (!string.IsNullOrEmpty(request.IfRange))
                     req.Headers.TryAddWithoutValidation("If-Range", request.IfRange);
 
-                // h1 通道由 HttpWebRequest 补这个头，h2 这边要自己写。
+                // H2 请求自己补这个头。
                 req.Headers.TryAddWithoutValidation("Accept", "*/*");
 
                 if (request.ExtraHeaders != null)

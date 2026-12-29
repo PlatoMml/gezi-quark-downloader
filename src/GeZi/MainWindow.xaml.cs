@@ -240,18 +240,6 @@ namespace GeZi
         }
 
 
-        /// <summary>下载数据面是否走 OpenSSL 桥。</summary>
-        /// <remarks>
-        /// 2026-12-20：改成永远 false。实测（直连、完整头、POST 分享解析）SChannel 对
-        /// pan.quark.cn / pc-api.uc.cn 都能完成握手并拿到业务 JSON，原来「只有 UC 需要」
-        /// 的依据已经失效。保留方法是为了出问题时一行改回 true。
-        /// </remarks>
-        internal static bool DownloadUseOpenSslFor(PanKind kind)
-        {
-            return false;
-        }
-
-
         /// <summary>2026-11-04：拼「源文件指纹」，写进 .geziresume，用于识别 「同一目标路径换成了另一个源文件」。</summary>
         /// <param name="size">源文件字节数（网盘接口给的，0 表示未知）。</param>
         /// <param name="panKind">源文件所在网盘（PanKind 的整数值）。</param>
@@ -278,13 +266,6 @@ namespace GeZi
         private string OwnDownloadOrigin
         {
             get { return DownloadOriginFor(DownloadPanKind); }
-        }
-
-
-        /// <summary>下载数据面是否走 OpenSSL 桥。</summary>
-        private bool OwnDownloadUseOpenSsl
-        {
-            get { return DownloadUseOpenSslFor(DownloadPanKind); }
         }
 
 
@@ -624,9 +605,6 @@ namespace GeZi
             QuarkClient.Diag = msg => LogDetail(msg);
 
             _cleanupService = new StoredCleanupService(this);
-
-            // 2026-11-21：h2 默认值改配置。
-            GeZi.DownloadEngine.Models.H2Switch.ConfiguredDefault = _settings.UseH2;
 
             // 不依赖 UI，回调传日志。
             HistoryStore.LogSink = msg =>
