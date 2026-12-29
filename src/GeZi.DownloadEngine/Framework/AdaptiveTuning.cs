@@ -153,6 +153,45 @@ namespace GeZi.DownloadEngine.Framework
             return (int)total;
         }
 
+        /// <summary>H1 连接失败压力阈值：按当前 TCP 目标推导，目标越大允许的瞬时失败越多，不写死固定次数。</summary>
+        public static int H1FailurePressureThreshold(int desiredConnections)
+        {
+            if (desiredConnections < 1) desiredConnections = 1;
+            int n = (int)Math.Ceiling(Math.Sqrt(desiredConnections));
+            return n < 2 ? 2 : n;
+        }
+
+        /// <summary>H1 空闲收缩/失败观察窗口：按已建立基线样本数推导，样本越多观察越久，不写死固定秒数。</summary>
+        public static long H1ObservationWindowTicks(long baselineSamples)
+        {
+            if (baselineSamples < 2) baselineSamples = 2;
+            int seconds = (int)Math.Ceiling(Math.Log(baselineSamples, 2));
+            if (seconds < 2) seconds = 2;
+            return TimeSpan.TicksPerSecond * seconds;
+        }
+
+        /// <summary>H1 空闲收缩判据：活跃流不足当前目标一半才收缩，留出滞回避免收缩/扩容来回握手。</summary>
+        public static bool H1ShouldShrinkIdle(int activeStreams, int currentConnections)
+        {
+            if (currentConnections < 2) return false;
+            if (activeStreams < 0) activeStreams = 0;
+            return (long)activeStreams * 2 < currentConnections;
+        }
+
+        /// <summary>H1 空闲收缩目标：保留活跃流的 1.5 倍余量，且一次最多减半，避免从 512 直接掉到 1 再重建。</summary>
+        public static int H1IdleShrinkTarget(int activeStreams, int currentConnections, int minConnections)
+        {
+            if (currentConnections < 1) currentConnections = 1;
+            if (minConnections < 1) minConnections = 1;
+            if (activeStreams < 0) activeStreams = 0;
+            int keep = activeStreams + activeStreams / 2;
+            int half = currentConnections / 2;
+            int next = Math.Max(keep, half);
+            if (next < minConnections) next = minConnections;
+            if (next > currentConnections) next = currentConnections;
+            return next;
+        }
+
         /// <summary>H2 连接零吞吐退役采样数：按本任务已建立的基线样本数推导，不写死固定秒数。</summary>
         public static int ZeroThroughputRetireSamples(int baselineSamples)
         {

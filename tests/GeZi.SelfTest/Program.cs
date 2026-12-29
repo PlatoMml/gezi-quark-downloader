@@ -146,6 +146,7 @@ namespace GeZi.SelfTest
         Run("xunlei_link_priority", TestXunleiLinkPriority);
         Run("chunk_external_reconnect", TestChunkExternalReconnect);
         Run("chunk_stall_cooldown", TestChunkStallCooldown);
+        Run("chunk_retry_defer", TestChunkRetryDefer);
         Run("progress_percent_guard", TestProgressPercentGuard);
         Run("pan_heal_policy", TestPanHealPolicy);
         Run("link_quality", TestLinkQuality);
@@ -3076,6 +3077,15 @@ namespace GeZi.SelfTest
             Check("chunk.cool_remaining_range", left > 0 && left <= 30000,
                 "剩余毫秒应在 (0, 30000]，实际 " + left);
 
+            c.ClearCooldown();
+            c.MarkCooldownMs(150);
+            long msLeft = c.CooldownRemainingMs;
+            Check("chunk.cool_ms", c.IsCoolingDown && msLeft > 0 && msLeft <= 150,
+                "MarkCooldownMs(150) 应支持毫秒级退避回队，实际 " + msLeft);
+            c.MarkCooldownMs(0);
+            Check("chunk.cool_ms_zero_ignored", c.IsCoolingDown,
+                "MarkCooldownMs(0) 不应清掉已有冷却");
+
             c.MarkCooldown(0);
             Check("chunk.cool_zero_ignored", c.IsCoolingDown,
                 "MarkCooldown(0) 不应清掉已有的冷却");
@@ -3102,6 +3112,53 @@ namespace GeZi.SelfTest
                 "Clear() 必须重置无进展计数");
             Check("chunk.clear_resets_cool", !c.IsCoolingDown,
                 "Clear() 必须清掉冷却标记");
+        }
+
+        private static void TestChunkRetryDefer()
+        {
+            var req = new Request("http://127.0.0.1/retry-test");
+            var headersField = typeof(Request).GetField("_responseHeaders",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            var headers = headersField != null
+                ? headersField.GetValue(req) as Dictionary<string, string>
+                : null;
+            if (headers != null)
+            {
+                headers["Accept-Ranges"] = "bytes";
+                headers["Content-Range"] = "bytes 0-0/1024";
+            }
+            Check("chunk.retry_headers", headers != null,
+                "自检需要预置 Request 响应头，避免重试前探测走真实网络");
+
+            var cfg = new DownloadConfiguration
+            {
+                TaskId = "selftest-retry",
+                RetryBaseDelayMs = 150,
+                RetryMaxDelayMs = 5000,
+                StalledChunkRounds = 30,
+                MaxTryAgainOnFailover = 3,
+            };
+            var storage = new FakeStorage("shared", 1024);
+
+            var chunk = new Chunk(0, 1023) { Id = "retry-test", MaxTryAgainOnFailover = 3, Timeout = 1000 };
+            var transport = new ThrowingTransport { Error = new System.Net.Http.HttpRequestException("fake") };
+            var downloader = new ChunkDownloader(chunk, cfg, storage, null, transport, null, "", () => false);
+            var result = downloader.Download(req, default(GeZi.DownloadEngine.Framework.PauseToken), CancellationToken.None).GetAwaiter().GetResult();
+            Check("chunk.retry_defer_cool",
+                ReferenceEquals(result, chunk) && chunk.IsCoolingDown && chunk.CooldownRemainingMs > 0,
+                "队列路径失败后应回队冷却而不是占着 worker 睡眠");
+            Check("chunk.retry_defer_failover", chunk.FailoverCount == 1,
+                "失败重试应累计 FailoverCount，实际 " + chunk.FailoverCount);
+            Check("chunk.retry_defer_timeout", chunk.Timeout == 1010,
+                "重试应放大读超时，实际 " + chunk.Timeout);
+
+            var chunk2 = new Chunk(0, 1023) { Id = "retry-oce", MaxTryAgainOnFailover = 3, Timeout = 1000 };
+            var transport2 = new ThrowingTransport { Error = new OperationCanceledException("timeout") };
+            var downloader2 = new ChunkDownloader(chunk2, cfg, storage, null, transport2, null, "", () => false);
+            var result2 = downloader2.Download(req, default(GeZi.DownloadEngine.Framework.PauseToken), CancellationToken.None).GetAwaiter().GetResult();
+            Check("chunk.retry_oce_defer",
+                ReferenceEquals(result2, chunk2) && chunk2.IsCoolingDown,
+                "读流 inner token 超时抛 OperationCanceledException 时应走重试冷却，不能记致命错误");
         }
 
 
@@ -4542,6 +4599,14 @@ namespace GeZi.SelfTest
                 "任何任务数下软上限都不得超过盘配额（否则聚合就白做了）");
         }
 
+        private sealed class ThrowingTransport : IChunkTransport
+        {
+            public string Name => "fake";
+            public Exception Error;
+            public Task<ChunkResponse> OpenAsync(ChunkRequest request, CancellationToken cancel)
+                => Task.FromException<ChunkResponse>(Error ?? new System.Net.Http.HttpRequestException("fake"));
+        }
+
         /// <summary>最小落盘替身：只用来验证 EffectiveReceivedBytes 的分流判据。</summary>
         private sealed class FakeStorage : IChunkStorage
         {
@@ -5205,6 +5270,23 @@ namespace GeZi.SelfTest
                 && AdaptiveTuning.RetireFailureThreshold(8) == 3
                 && AdaptiveTuning.RetireFailureThreshold(48) == 6,
                 "连接失败退役阈值应按每连接流数推导，不写死 3 次");
+            Check("adaptive.h1_failure_threshold",
+                AdaptiveTuning.H1FailurePressureThreshold(512) == 23
+                && AdaptiveTuning.H1FailurePressureThreshold(44) == 7
+                && AdaptiveTuning.H1FailurePressureThreshold(1) == 2,
+                "H1 连接失败压力阈值应按当前 TCP 目标推导，不写死固定次数");
+            Check("adaptive.h1_window",
+                AdaptiveTuning.H1ObservationWindowTicks(2) == TimeSpan.TicksPerSecond * 2
+                && AdaptiveTuning.H1ObservationWindowTicks(16) == TimeSpan.TicksPerSecond * 4
+                && AdaptiveTuning.H1ObservationWindowTicks(512) == TimeSpan.TicksPerSecond * 9,
+                "H1 空闲收缩/失败观察窗口应按基线样本推导，不写死固定秒数");
+            Check("adaptive.h1_shrink",
+                AdaptiveTuning.H1ShouldShrinkIdle(100, 512)
+                && !AdaptiveTuning.H1ShouldShrinkIdle(300, 512)
+                && AdaptiveTuning.H1IdleShrinkTarget(100, 512, 1) == 256
+                && AdaptiveTuning.H1IdleShrinkTarget(0, 512, 1) == 256
+                && AdaptiveTuning.H1IdleShrinkTarget(100, 256, 1) == 150,
+                "H1 空闲收缩应有滞回、保留活跃流余量且一次最多减半");
         }
 
         private static void TestAdaptiveThrottleDetector()
@@ -5277,6 +5359,9 @@ namespace GeZi.SelfTest
         {
             string id = "selftest-h1-" + Guid.NewGuid().ToString("N");
             string mixed = "selftest-mixed-" + Guid.NewGuid().ToString("N");
+            string h1fail = "selftest-h1-fail-" + Guid.NewGuid().ToString("N");
+            string h1idle = "selftest-h1-idle-" + Guid.NewGuid().ToString("N");
+            string h1trial = "selftest-h1-trial-" + Guid.NewGuid().ToString("N");
             try
             {
                 H2ChunkTransport.ResetHostProtocolsForTest();
@@ -5345,11 +5430,72 @@ namespace GeZi.SelfTest
                     + H2ChunkTransport.GetH1DesiredConnections(mixed));
                 Check("mixed.h2_desired", H2ChunkTransport.GetDesiredConnections(mixed) > 0,
                     "混合 H2/H1 时 H2 目标仍应保留");
+
+                H2ChunkTransport.ForgetTask(h1fail);
+                H2ChunkTransport.SetPoolCount(1, h1fail);
+                H2ChunkTransport.SetTargetStreams(512, h1fail);
+                H2ChunkTransport.RegisterPoolForTest(h1fail, "h1fail.test", (int)H2ChunkTransport.HostProtocol.H1);
+                int failInitial = H2ChunkTransport.GetH1DesiredConnections(h1fail);
+                H2ChunkTransport.SimulateH1ConnectionFailureForTest(
+                    h1fail, AdaptiveTuning.H1FailurePressureThreshold(failInitial));
+                Check("h1.failure_pressure_down",
+                    H2ChunkTransport.GetH1DesiredConnections(h1fail) == AdaptiveTuning.HalveDown(failInitial),
+                    "H1 连接失败达到阈值应降 TCP 目标，实际 " + H2ChunkTransport.GetH1DesiredConnections(h1fail));
+                H2ChunkTransport.SimulateH1ConnectionFailureForTest(
+                    h1fail, AdaptiveTuning.H1FailurePressureThreshold(failInitial));
+                Check("h1.failure_pressure_cooldown",
+                    H2ChunkTransport.GetH1DesiredConnections(h1fail) == AdaptiveTuning.HalveDown(failInitial),
+                    "H1 失败压力退避窗口内不应连续降目标，实际 " + H2ChunkTransport.GetH1DesiredConnections(h1fail));
+                H2ChunkTransport.ResetH1CooldownForTest(h1fail);
+                int failCur = H2ChunkTransport.GetH1DesiredConnections(h1fail);
+                H2ChunkTransport.SimulateH1ConnectionFailureForTest(
+                    h1fail, AdaptiveTuning.H1FailurePressureThreshold(failCur));
+                Check("h1.failure_pressure_again",
+                    H2ChunkTransport.GetH1DesiredConnections(h1fail) == AdaptiveTuning.HalveDown(failCur),
+                    "H1 退避结束后再次达到失败阈值应继续降目标，实际 " + H2ChunkTransport.GetH1DesiredConnections(h1fail));
+
+                H2ChunkTransport.ForgetTask(h1trial);
+                H2ChunkTransport.SetPoolCount(1, h1trial);
+                H2ChunkTransport.SetTargetStreams(512, h1trial);
+                H2ChunkTransport.RegisterPoolForTest(h1trial, "h1trial.test", (int)H2ChunkTransport.HostProtocol.H1);
+                H2ChunkTransport.BeginH1TrialForTest(h1trial, 44, 88);
+                H2ChunkTransport.SimulateH1ConnectionFailureForTest(
+                    h1trial, AdaptiveTuning.H1FailurePressureThreshold(88));
+                Check("h1.trial_failure_rollback",
+                    H2ChunkTransport.GetH1DesiredConnections(h1trial) == 44,
+                    "H1 试探期间连接失败达到阈值应回退到试探前 TCP，实际 "
+                    + H2ChunkTransport.GetH1DesiredConnections(h1trial));
+
+                H2ChunkTransport.ForgetTask(h1idle);
+                H2ChunkTransport.SetPoolCount(1, h1idle);
+                H2ChunkTransport.SetTargetStreams(512, h1idle);
+                H2ChunkTransport.RegisterPoolForTest(h1idle, "h1idle.test", (int)H2ChunkTransport.HostProtocol.H1);
+                H2ChunkTransport.SetH1DesiredForTest(h1idle, 512);
+                H2ChunkTransport.SetH1BaselineForTest(h1idle, 16, 10 * 1024 * 1024, 0);
+                H2ChunkTransport.SetH1ActiveStreamsForTest(h1idle, 100);
+                H2ChunkTransport.SetH1IdleSinceForTest(h1idle, TimeSpan.TicksPerSecond * 10);
+                H2ChunkTransport.ForceH1TuneForTest(h1idle);
+                Check("h1.idle_shrink",
+                    H2ChunkTransport.GetH1DesiredConnections(h1idle) == 256,
+                    "H1 活跃流不足目标一半且持续空闲时应收缩 TCP，实际 "
+                    + H2ChunkTransport.GetH1DesiredConnections(h1idle));
+                H2ChunkTransport.SetH1DesiredForTest(h1idle, 512);
+                H2ChunkTransport.SetH1ActiveStreamsForTest(h1idle, 300);
+                H2ChunkTransport.SetH1IdleSinceForTest(h1idle, TimeSpan.TicksPerSecond * 10);
+                H2ChunkTransport.ResetH1CooldownForTest(h1idle);
+                H2ChunkTransport.ForceH1TuneForTest(h1idle);
+                Check("h1.idle_no_shrink",
+                    H2ChunkTransport.GetH1DesiredConnections(h1idle) == 512,
+                    "H1 活跃流超过目标一半时不应收缩，实际 "
+                    + H2ChunkTransport.GetH1DesiredConnections(h1idle));
             }
             finally
             {
                 H2ChunkTransport.ForgetTask(id);
                 H2ChunkTransport.ForgetTask(mixed);
+                H2ChunkTransport.ForgetTask(h1fail);
+                H2ChunkTransport.ForgetTask(h1idle);
+                H2ChunkTransport.ForgetTask(h1trial);
                 H2ChunkTransport.ResetHostProtocolsForTest();
             }
         }
@@ -5450,6 +5596,8 @@ namespace GeZi.SelfTest
                 {
                     Check("h1_loop.status", resp.StatusCode == 206,
                         "本地 H1 服务器应返回 206，实际 " + resp.StatusCode);
+                    Check("h1_loop.protocol_label", resp.Protocol == "HTTP/1.1",
+                        "H1 响应应标记实际协议 HTTP/1.1，实际 " + resp.Protocol);
                     byte[] buf = new byte[4];
                     int read = 0;
                     while (read < 4)
@@ -5511,6 +5659,8 @@ namespace GeZi.SelfTest
                     "H1 服务器应收到至少 5 次请求，实际 " + Volatile.Read(ref requestCount[0]));
                 Check("h1_loop.conns_used", Volatile.Read(ref accepted) >= 2,
                     "H1 并发应使用多条 TCP，实际 " + Volatile.Read(ref accepted));
+                Check("h1_loop.active_zero", H2ChunkTransport.GetH1ActiveStreamsForTest(id) == 0,
+                    "H1 响应释放后活跃流应归零，实际 " + H2ChunkTransport.GetH1ActiveStreamsForTest(id));
             }
             finally
             {

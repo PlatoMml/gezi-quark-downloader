@@ -161,8 +161,15 @@ public class Chunk
     public void MarkCooldown(int seconds)
     {
         if (seconds <= 0) return;
+        MarkCooldownMs(seconds * 1000L);
+    }
+
+    /// <summary>让这一片歇指定毫秒再重试；用于把重试退避从 worker 内睡眠改成回队冷却。</summary>
+    public void MarkCooldownMs(long milliseconds)
+    {
+        if (milliseconds <= 0) return;
         Interlocked.Exchange(ref _cooldownUntilTicks,
-            DateTime.UtcNow.AddSeconds(seconds).Ticks);
+            DateTime.UtcNow.AddMilliseconds(milliseconds).Ticks);
     }
 
     /// <summary>这一片此刻是否还在让路冷却中。</summary>

@@ -80,6 +80,9 @@ namespace GeZi.DownloadEngine.Transport
         /// <summary>HTTP 状态码。</summary>
         public int StatusCode;
 
+        /// <summary>实际协商出的协议（HTTP/2 / HTTP/1.1）；仅用于日志与诊断，不参与下载判断。</summary>
+        public string Protocol;
+
         /// <summary>Content-Range 起点（没有则 -1）。</summary>
         public long ContentRangeStart = -1;
 

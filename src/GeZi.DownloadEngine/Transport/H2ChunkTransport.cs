@@ -119,6 +119,7 @@ namespace GeZi.DownloadEngine.Transport
             public double H1TrialStartBps;
             public long H1TrialStartTicks;
             public int H1TrialSamples;
+            public int H1TrialFailures;
             public long H1GrowthCooldownUntilTicks;
             public int H1GrowthFailureStreak;
             public double H1BaselineBps;
@@ -126,6 +127,11 @@ namespace GeZi.DownloadEngine.Transport
             public long H1BaselineSamples;
             public long H1LastTuneTicks;
             public long H1WireBytes;
+            public int H1ActiveStreams;
+            public int H1FailureCount;
+            public long H1FailureWindowStartTicks;
+            public long H1IdleSinceTicks;
+            public long H1ShrinkCooldownUntilTicks;
             public int PreThrottleH1DesiredConnections;
             public int PreThrottleH1TargetStreams;
         }
@@ -226,6 +232,12 @@ namespace GeZi.DownloadEngine.Transport
                                 st.H1TrialActive = false;
                                 st.H1TrialBytes = 0;
                                 st.H1TrialSamples = 0;
+                                st.H1TrialFailures = 0;
+                                st.H1ActiveStreams = 0;
+                                st.H1FailureCount = 0;
+                                st.H1FailureWindowStartTicks = 0;
+                                st.H1IdleSinceTicks = 0;
+                                st.H1ShrinkCooldownUntilTicks = 0;
                             }
                         }
                         else if (oldProtocol == (int)HostProtocol.H2)
@@ -234,6 +246,10 @@ namespace GeZi.DownloadEngine.Transport
                         if (protocol == (int)HostProtocol.H1)
                         {
                             st.H1PoolCount++;
+                            st.H1IdleSinceTicks = 0;
+                            st.H1FailureCount = 0;
+                            st.H1FailureWindowStartTicks = 0;
+                            st.H1TrialFailures = 0;
                             EnsureH1InitializedLocked(st);
                         }
                         else if (protocol == (int)HostProtocol.H2)
@@ -326,6 +342,11 @@ namespace GeZi.DownloadEngine.Transport
                 {
                     EnsureH1InitializedLocked(st);
                     int h1Target = H1TargetStreamsLocked(st);
+                    st.H1IdleSinceTicks = 0;
+                    st.H1FailureCount = 0;
+                    st.H1FailureWindowStartTicks = 0;
+                    st.H1TrialFailures = 0;
+                    st.H1ShrinkCooldownUntilTicks = 0;
                     if (st.H1TrialActive)
                     {
                         st.H1DesiredConnections = st.H1TrialFromConnections;
@@ -371,9 +392,14 @@ namespace GeZi.DownloadEngine.Transport
                         st.H1TrialActive = false;
                         st.H1TrialBytes = 0;
                         st.H1TrialSamples = 0;
+                        st.H1TrialFailures = 0;
                     }
                     st.PreThrottleH1DesiredConnections = H1DesiredConnectionsLocked(st);
                     st.PreThrottleH1TargetStreams = H1TargetStreamsLocked(st);
+                    st.H1FailureCount = 0;
+                    st.H1FailureWindowStartTicks = 0;
+                    st.H1IdleSinceTicks = 0;
+                    st.H1ShrinkCooldownUntilTicks = 0;
                     Interlocked.Exchange(ref st.H1WireBytes, 0);
                     st.H1LastTuneTicks = 0;
                 }
@@ -434,6 +460,11 @@ namespace GeZi.DownloadEngine.Transport
                     st.H1TrialActive = false;
                     st.H1TrialBytes = 0;
                     st.H1TrialSamples = 0;
+                    st.H1TrialFailures = 0;
+                    st.H1FailureCount = 0;
+                    st.H1FailureWindowStartTicks = 0;
+                    st.H1IdleSinceTicks = 0;
+                    st.H1ShrinkCooldownUntilTicks = 0;
                 }
             }
             EnforceTarget(taskId);
@@ -476,6 +507,11 @@ namespace GeZi.DownloadEngine.Transport
                     st.H1TrialActive = false;
                     st.H1TrialBytes = 0;
                     st.H1TrialSamples = 0;
+                    st.H1TrialFailures = 0;
+                    st.H1FailureCount = 0;
+                    st.H1FailureWindowStartTicks = 0;
+                    st.H1IdleSinceTicks = 0;
+                    st.H1ShrinkCooldownUntilTicks = 0;
                     st.H1GrowthCooldownUntilTicks = 0;
                     st.H1GrowthFailureStreak = 0;
                     st.H1LastTuneTicks = 0;
@@ -625,6 +661,90 @@ namespace GeZi.DownloadEngine.Transport
             }
         }
 
+        internal static int GetH1ActiveStreamsForTest(string taskId)
+        {
+            TaskState st = StateOf(taskId);
+            return Volatile.Read(ref st.H1ActiveStreams);
+        }
+
+        internal static void SetH1ActiveStreamsForTest(string taskId, int active)
+        {
+            TaskState st = StateOf(taskId);
+            Interlocked.Exchange(ref st.H1ActiveStreams, active < 0 ? 0 : active);
+        }
+
+        internal static void SetH1DesiredForTest(string taskId, int desired)
+        {
+            TaskState st = StateOf(taskId);
+            lock (st.Sync)
+            {
+                st.H1DesiredConnections = desired < 1 ? 1 : desired;
+                st.H1Initialized = true;
+                st.H1InitializedPoolCount = st.H1PoolCount;
+            }
+        }
+
+        internal static void SetH1BaselineForTest(string taskId, long samples, double bps, double variance)
+        {
+            TaskState st = StateOf(taskId);
+            lock (st.Sync)
+            {
+                st.H1BaselineSamples = samples < 0 ? 0 : samples;
+                st.H1BaselineBps = bps < 0 ? 0 : bps;
+                st.H1BaselineVariance = variance < 0 ? 0 : variance;
+            }
+        }
+
+        internal static void SetH1IdleSinceForTest(string taskId, long ticksAgo)
+        {
+            TaskState st = StateOf(taskId);
+            lock (st.Sync)
+            {
+                st.H1IdleSinceTicks = ticksAgo <= 0 ? 0 : DateTime.UtcNow.Ticks - ticksAgo;
+            }
+        }
+
+        internal static void ResetH1CooldownForTest(string taskId)
+        {
+            TaskState st = StateOf(taskId);
+            lock (st.Sync)
+            {
+                st.H1GrowthCooldownUntilTicks = 0;
+                st.H1ShrinkCooldownUntilTicks = 0;
+            }
+        }
+
+        internal static void ForceH1TuneForTest(string taskId)
+        {
+            TaskState st = StateOf(taskId);
+            lock (st.Sync)
+            {
+                st.H1LastTuneTicks = DateTime.UtcNow.Ticks - TimeSpan.TicksPerSecond * 2;
+            }
+            TuneH1Connections(taskId);
+        }
+
+        internal static void SimulateH1ConnectionFailureForTest(string taskId, int count)
+        {
+            for (int i = 0; i < count; i++) NoteH1ConnectionFailure(taskId);
+        }
+
+        internal static void BeginH1TrialForTest(string taskId, int from, int to)
+        {
+            TaskState st = StateOf(taskId);
+            lock (st.Sync)
+            {
+                st.H1TrialActive = true;
+                st.H1TrialFromConnections = from;
+                st.H1DesiredConnections = to;
+                st.H1TrialBytes = 0;
+                st.H1TrialSamples = 0;
+                st.H1TrialFailures = 0;
+                st.H1TrialStartBps = 0;
+                st.H1TrialStartTicks = DateTime.UtcNow.Ticks;
+            }
+        }
+
         /// <summary>固定连接数（0 = 用自适应公式）。</summary>
         public static int ForcedConnections = 0;
 
@@ -688,7 +808,14 @@ namespace GeZi.DownloadEngine.Transport
         /// <summary>诊断日志出口（由 FusionDownloader 注入）。</summary>
         public static Action<string> Log;
 
-        /// <summary>每 20 秒打一次「在途分布」。</summary>
+        private static string ProtocolTag(int protocol)
+        {
+            if (protocol == (int)HostProtocol.H1) return "[h1] ";
+            if (protocol == (int)HostProtocol.H2) return "[h2] ";
+            return "[?] ";
+        }
+
+        /// <summary>每 20 秒打一次连接池摘要；不再按连接数打印整条在途分布，避免 512/2048 档日志线性膨胀。</summary>
         private static void MaybeReportPool(PoolState pool, string taskId, bool force = false)
         {
             TaskState st = StateOf(taskId);
@@ -700,17 +827,22 @@ namespace GeZi.DownloadEngine.Transport
                 st.LastPoolReportTicks = now;
             }
 
+            int active = 0;
+            int idle = 0;
             int retired = 0;
             int draining = 0;
             List<Conn> snapshot;
             try { lock (Instance._gate) snapshot = new List<Conn>(pool.Conns); }
             catch { return; }
-            var parts = new List<string>(snapshot.Count);
+            int sampleLimit = Math.Max(4, (int)Math.Sqrt(Math.Max(1, snapshot.Count)));
+            var sample = new List<string>(Math.Min(sampleLimit, snapshot.Count));
             foreach (var c in snapshot)
             {
-                if (c.Retired) { retired++; parts.Add("退"); continue; }
-                if (c.Draining) { draining++; parts.Add("收"); continue; }
-                parts.Add(Volatile.Read(ref c.InFlight).ToString());
+                if (c.Retired) { retired++; continue; }
+                if (c.Draining) { draining++; continue; }
+                int inflight = Volatile.Read(ref c.InFlight);
+                if (inflight > 0) active++; else idle++;
+                if (sample.Count < sampleLimit) sample.Add(inflight.ToString());
             }
             int desired;
             int targetStreams;
@@ -723,12 +855,14 @@ namespace GeZi.DownloadEngine.Transport
                 targetStreams = TargetStreamsPerPoolLocked(st);
                 limitPerConn = protocol == (int)HostProtocol.H1 ? 1 : st.LimitPerConn;
             }
-            string tag = protocol == (int)HostProtocol.H1 ? "[h1] " : "[h2] ";
+            string tag = ProtocolTag(protocol);
             WriteLog(tag + (string.IsNullOrEmpty(taskId) ? "" : "[" + taskId + "] ") + pool.Host
                 + " 连接数=" + snapshot.Count + " 目标连接=" + desired
                 + " 目标流=" + targetStreams
-                + " 在途分布 " + string.Join("/", parts)
-                + " 上限=" + limitPerConn + " 退役=" + retired);
+                + " 活跃=" + active + " 空闲=" + idle
+                + " 退役=" + retired + " 收缩=" + draining
+                + " 上限=" + limitPerConn
+                + (sample.Count > 0 ? " 样本=" + string.Join("/", sample) : ""));
         }
 
         private static void WriteLog(string msg)
@@ -788,6 +922,10 @@ namespace GeZi.DownloadEngine.Transport
                         st.H1TrialBytes = 0;
                         st.H1TrialSamples = 0;
                     }
+                    st.H1TrialFailures = 0;
+                    st.H1FailureCount = 0;
+                    st.H1FailureWindowStartTicks = now;
+                    st.H1IdleSinceTicks = 0;
                     int cur = H1DesiredConnectionsLocked(st);
                     int min = st.H1PoolCount > 0 ? st.H1PoolCount : 1;
                     int next = AdaptiveTuning.HalveDown(cur);
@@ -812,6 +950,83 @@ namespace GeZi.DownloadEngine.Transport
             }
             if (log != null) WriteLog(log);
             if (protocol == (int)HostProtocol.H1) EnforceTarget(conn.TaskId);
+        }
+
+        /// <summary>H1 连接级失败压力：按窗口累计失败，达到按目标推导的阈值才降 TCP 并退避，避免单次抖动误降或失败风暴反复重建。</summary>
+        private static void NoteH1ConnectionFailure(Conn conn)
+        {
+            if (conn == null || conn.Pool == null) return;
+            if (conn.Pool.ProtocolState.Protocol != (int)HostProtocol.H1) return;
+            NoteH1ConnectionFailure(conn.TaskId);
+        }
+
+        private static void NoteH1ConnectionFailure(string taskId)
+        {
+            TaskState st;
+            if (!_taskStates.TryGetValue(taskId ?? "", out st)) return;
+            string log = null;
+            bool enforce = false;
+            long now = DateTime.UtcNow.Ticks;
+            lock (st.Sync)
+            {
+                if (st.H1PoolCount <= 0) return;
+                long window = AdaptiveTuning.H1ObservationWindowTicks(st.H1BaselineSamples);
+                if (st.H1FailureWindowStartTicks == 0 || now - st.H1FailureWindowStartTicks >= window)
+                {
+                    st.H1FailureWindowStartTicks = now;
+                    st.H1FailureCount = 0;
+                }
+                st.H1FailureCount++;
+                if (st.H1TrialActive) st.H1TrialFailures++;
+                int cur = H1DesiredConnectionsLocked(st);
+                int threshold = AdaptiveTuning.H1FailurePressureThreshold(cur);
+                if (st.H1TrialActive && st.H1TrialFailures >= threshold)
+                {
+                    int back = st.H1TrialFromConnections;
+                    st.H1TrialActive = false;
+                    st.H1TrialBytes = 0;
+                    st.H1TrialSamples = 0;
+                    st.H1TrialFailures = 0;
+                    st.H1DesiredConnections = back;
+                    st.H1GrowthFailureStreak++;
+                    st.H1GrowthCooldownUntilTicks = now
+                        + AdaptiveTuning.BackoffTicks(st.H1GrowthFailureStreak, window);
+                    st.H1FailureCount = 0;
+                    st.H1FailureWindowStartTicks = now;
+                    st.H1IdleSinceTicks = 0;
+                    enforce = true;
+                    log = "[h1] 连接自适应：试探期间连接失败 " + threshold + " 条，回退到 " + back;
+                }
+                else if (st.H1FailureCount >= threshold && now >= st.H1GrowthCooldownUntilTicks)
+                {
+                    if (st.H1TrialActive)
+                    {
+                        st.H1DesiredConnections = st.H1TrialFromConnections;
+                        st.H1TrialActive = false;
+                        st.H1TrialBytes = 0;
+                        st.H1TrialSamples = 0;
+                        st.H1TrialFailures = 0;
+                    }
+                    int next = AdaptiveTuning.HalveDown(cur);
+                    int min = st.H1PoolCount > 0 ? st.H1PoolCount : 1;
+                    if (next < min) next = min;
+                    if (next < cur)
+                    {
+                        st.H1DesiredConnections = next;
+                        log = "[h1] 连接失败压力（" + st.H1FailureCount + " 条/窗口）：TCP 目标 "
+                            + cur + "→" + next;
+                    }
+                    st.H1FailureCount = 0;
+                    st.H1FailureWindowStartTicks = now;
+                    st.H1GrowthFailureStreak++;
+                    st.H1GrowthCooldownUntilTicks = now
+                        + AdaptiveTuning.BackoffTicks(st.H1GrowthFailureStreak, window);
+                    st.H1IdleSinceTicks = 0;
+                    enforce = true;
+                }
+            }
+            if (log != null) WriteLog(log);
+            if (enforce) EnforceTarget(taskId);
         }
 
         private static long _lastReviveTicks;
@@ -850,6 +1065,11 @@ namespace GeZi.DownloadEngine.Transport
                         st.H1TrialBytes = 0;
                         st.H1TrialSamples = 0;
                     }
+                    st.H1TrialFailures = 0;
+                    st.H1FailureCount = 0;
+                    st.H1FailureWindowStartTicks = 0;
+                    st.H1IdleSinceTicks = 0;
+                    st.H1ShrinkCooldownUntilTicks = 0;
                 }
                 int maxConn = MaxConnectionsForTaskLocked(st);
                 st.MaxConnectionsForTask = maxConn;
@@ -939,11 +1159,16 @@ namespace GeZi.DownloadEngine.Transport
                 st.H1DesiredConnections = initial;
                 st.H1Initialized = true;
                 st.H1InitializedPoolCount = st.H1PoolCount;
+                st.H1IdleSinceTicks = 0;
+                st.H1FailureCount = 0;
+                st.H1FailureWindowStartTicks = 0;
+                st.H1TrialFailures = 0;
             }
             else if (st.H1PoolCount > st.H1InitializedPoolCount)
             {
                 if (st.H1DesiredConnections < initial) st.H1DesiredConnections = initial;
                 st.H1InitializedPoolCount = st.H1PoolCount;
+                st.H1IdleSinceTicks = 0;
             }
             if (st.ThrottleActive)
             {
@@ -1420,6 +1645,7 @@ namespace GeZi.DownloadEngine.Transport
                         st.H1TrialActive = false;
                         st.H1TrialBytes = 0;
                         st.H1TrialSamples = 0;
+                        st.H1TrialFailures = 0;
                         enforce = true;
                     }
                     return;
@@ -1438,6 +1664,8 @@ namespace GeZi.DownloadEngine.Transport
                 st.H1LastTuneTicks = now;
                 double bps = bytes * (double)TimeSpan.TicksPerSecond / Math.Max(1, elapsed);
                 int target = H1TargetStreamsLocked(st);
+                int active = Volatile.Read(ref st.H1ActiveStreams);
+                if (active < 0) active = 0;
 
                 if (st.H1TrialActive)
                 {
@@ -1447,14 +1675,19 @@ namespace GeZi.DownloadEngine.Transport
                     long trialElapsed = now - st.H1TrialStartTicks;
                     double trialBps = st.H1TrialBytes * (double)TimeSpan.TicksPerSecond / Math.Max(1, trialElapsed);
                     double std = Math.Sqrt(Math.Max(0, st.H1BaselineVariance));
-                    bool improved = AdaptiveTuning.Improved(trialBps, st.H1BaselineBps, std);
+                    int trialThreshold = AdaptiveTuning.H1FailurePressureThreshold(H1DesiredConnectionsLocked(st));
+                    bool improved = AdaptiveTuning.Improved(trialBps, st.H1BaselineBps, std)
+                        && st.H1TrialFailures < trialThreshold;
                     if (improved)
                     {
                         st.H1TrialActive = false;
                         st.H1TrialBytes = 0;
                         st.H1TrialSamples = 0;
+                        st.H1TrialFailures = 0;
                         st.H1GrowthFailureStreak = 0;
                         st.H1GrowthCooldownUntilTicks = 0;
+                        st.H1IdleSinceTicks = 0;
+                        st.H1ShrinkCooldownUntilTicks = 0;
                         UpdateH1BaselineLocked(st, trialBps);
                         log = "[h1] 连接自适应：TCP " + st.H1TrialFromConnections + "→"
                             + H1DesiredConnectionsLocked(st) + " 有效（吞吐 "
@@ -1468,11 +1701,13 @@ namespace GeZi.DownloadEngine.Transport
                         st.H1TrialActive = false;
                         st.H1TrialBytes = 0;
                         st.H1TrialSamples = 0;
+                        st.H1TrialFailures = 0;
                         st.H1DesiredConnections = back;
                         st.H1GrowthFailureStreak++;
                         long baseTicks = Math.Max(TimeSpan.TicksPerSecond, trialElapsed);
                         st.H1GrowthCooldownUntilTicks = now
                             + AdaptiveTuning.BackoffTicks(st.H1GrowthFailureStreak, baseTicks);
+                        st.H1IdleSinceTicks = 0;
                         enforce = true;
                         log = "[h1] 连接自适应：TCP " + back + "→" + trialTo
                             + " 无提升，回退到 " + back + "（吞吐 "
@@ -1481,22 +1716,61 @@ namespace GeZi.DownloadEngine.Transport
                 }
                 else
                 {
-                    if (bps <= 0) return;
-                    UpdateH1BaselineLocked(st, bps);
                     int cur = H1DesiredConnectionsLocked(st);
-                    if (cur >= target) return;
-                    if (now < st.H1GrowthCooldownUntilTicks) return;
-                    int next = AdaptiveTuning.DoubleUp(cur, target);
-                    if (next <= cur) return;
-                    st.H1TrialActive = true;
-                    st.H1TrialFromConnections = cur;
-                    st.H1TrialBytes = 0;
-                    st.H1TrialSamples = 0;
-                    st.H1TrialStartBps = bps;
-                    st.H1TrialStartTicks = now;
-                    st.H1DesiredConnections = next;
-                    log = "[h1] 连接自适应：试探 TCP " + cur + "→" + next + "（流 " + target
-                        + "，当前 " + (bps / 1048576.0).ToString("0.0") + " MB/s）";
+                    if (st.H1BaselineSamples >= 2
+                        && AdaptiveTuning.H1ShouldShrinkIdle(active, cur))
+                    {
+                        long window = AdaptiveTuning.H1ObservationWindowTicks(st.H1BaselineSamples);
+                        if (st.H1IdleSinceTicks == 0)
+                        {
+                            st.H1IdleSinceTicks = now;
+                        }
+                        else if (now - st.H1IdleSinceTicks >= window
+                            && now >= st.H1ShrinkCooldownUntilTicks)
+                        {
+                            int next = AdaptiveTuning.H1IdleShrinkTarget(active, cur, st.H1PoolCount);
+                            if (next < cur)
+                            {
+                                st.H1DesiredConnections = next;
+                                st.H1IdleSinceTicks = 0;
+                                st.H1ShrinkCooldownUntilTicks = now + window;
+                                st.H1FailureCount = 0;
+                                st.H1FailureWindowStartTicks = now;
+                                enforce = true;
+                                log = "[h1] 连接收缩：活跃 " + active + " / 目标 " + cur + "→" + next;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        st.H1IdleSinceTicks = 0;
+                    }
+
+                    if (bps > 0)
+                    {
+                        UpdateH1BaselineLocked(st, bps);
+                        cur = H1DesiredConnectionsLocked(st);
+                        if (active >= cur && cur < target && now >= st.H1GrowthCooldownUntilTicks)
+                        {
+                            int next = AdaptiveTuning.DoubleUp(cur, target);
+                            if (next > cur)
+                            {
+                                st.H1TrialActive = true;
+                                st.H1TrialFromConnections = cur;
+                                st.H1TrialBytes = 0;
+                                st.H1TrialSamples = 0;
+                                st.H1TrialFailures = 0;
+                                st.H1FailureCount = 0;
+                                st.H1FailureWindowStartTicks = now;
+                                st.H1IdleSinceTicks = 0;
+                                st.H1TrialStartBps = bps;
+                                st.H1TrialStartTicks = now;
+                                st.H1DesiredConnections = next;
+                                log = "[h1] 连接自适应：试探 TCP " + cur + "→" + next + "（流 " + target
+                                    + "，当前 " + (bps / 1048576.0).ToString("0.0") + " MB/s）";
+                            }
+                        }
+                    }
                 }
             }
             if (log != null) WriteLog(log);
@@ -1629,6 +1903,7 @@ namespace GeZi.DownloadEngine.Transport
                 GeZi.DownloadEngine.Planning.ChunkSplitter.MaxRealConcurrency,
                 GeZi.DownloadEngine.Planning.ChunkSplitter.MaxRealConcurrency);
             public int InFlight;
+            public bool H1Active;
             public int Failures;
             public volatile bool Retired;
             public volatile bool Draining;
@@ -1952,10 +2227,16 @@ namespace GeZi.DownloadEngine.Transport
                         if (!c.Retired && !c.Draining && c.InFlight < limit)
                         {
                             c.InFlight++;
+                            if (pool.ProtocolState.Protocol == (int)HostProtocol.H1)
+                                c.H1Active = true;
                             taken = true;
                         }
                     }
-                    if (taken) return c;
+                    if (taken)
+                    {
+                        if (c.H1Active) Interlocked.Increment(ref st.H1ActiveStreams);
+                        return c;
+                    }
                     try { c.Slots.Release(); } catch (ObjectDisposedException) { /* 槽位归还失败不影响下一次重试。 */ }
                 }
 
@@ -2028,13 +2309,64 @@ namespace GeZi.DownloadEngine.Transport
             }
         }
 
+        private static void MarkH1Active(Conn conn)
+        {
+            if (conn == null) return;
+            bool added = false;
+            lock (conn.Sync)
+            {
+                if (!conn.H1Active)
+                {
+                    conn.H1Active = true;
+                    added = true;
+                }
+            }
+            if (added)
+            {
+                TaskState st;
+                if (_taskStates.TryGetValue(conn.TaskId ?? "", out st))
+                    Interlocked.Increment(ref st.H1ActiveStreams);
+            }
+        }
+
+        private static void MarkH1Inactive(Conn conn)
+        {
+            if (conn == null) return;
+            bool removed = false;
+            lock (conn.Sync)
+            {
+                if (conn.H1Active)
+                {
+                    conn.H1Active = false;
+                    removed = true;
+                }
+            }
+            if (removed)
+            {
+                TaskState st;
+                if (_taskStates.TryGetValue(conn.TaskId ?? "", out st))
+                {
+                    int active = Interlocked.Decrement(ref st.H1ActiveStreams);
+                    if (active < 0) Interlocked.Exchange(ref st.H1ActiveStreams, 0);
+                }
+            }
+        }
+
         private static void Release(Conn conn)
         {
             if (conn == null) return;
             bool retire = false;
+            bool released = false;
+            bool wasH1 = false;
             lock (conn.Sync)
             {
-                if (conn.InFlight > 0) conn.InFlight--;
+                if (conn.InFlight > 0)
+                {
+                    conn.InFlight--;
+                    released = true;
+                    wasH1 = conn.H1Active;
+                    conn.H1Active = false;
+                }
                 try { conn.Slots.Release(); } catch (ObjectDisposedException) { /* Slots 按设计从不 Dispose；这里只防将来加 Dispose 后 Release 抛。 */ }
                 if (conn.InFlight == 0 && !conn.Retired
                     && Volatile.Read(ref conn.Failures) >= RetireFailureThreshold(conn))
@@ -2043,7 +2375,22 @@ namespace GeZi.DownloadEngine.Transport
                     retire = true;
                 }
             }
-            if (retire) StepDown(conn);
+            if (released && wasH1)
+            {
+                TaskState st;
+                if (_taskStates.TryGetValue(conn.TaskId ?? "", out st))
+                {
+                    int active = Interlocked.Decrement(ref st.H1ActiveStreams);
+                    if (active < 0) Interlocked.Exchange(ref st.H1ActiveStreams, 0);
+                }
+            }
+            if (retire)
+            {
+                if (conn.Pool != null && conn.Pool.ProtocolState.Protocol == (int)HostProtocol.H1)
+                    NoteH1ConnectionFailure(conn);
+                else
+                    StepDown(conn);
+            }
         }
 
         /// <summary>请求成功：清掉失败计数，让这条连接继续服役。</summary>
@@ -2075,7 +2422,10 @@ namespace GeZi.DownloadEngine.Transport
             else
             {
                 if (connectionLevel || failures >= threshold)
+                {
                     conn.Retired = true;
+                    NoteH1ConnectionFailure(conn);
+                }
             }
         }
 
@@ -2155,6 +2505,8 @@ namespace GeZi.DownloadEngine.Transport
                         ? (int)HostProtocol.H2 : (int)HostProtocol.H1;
                     if (proto.Protocol != actual && !(forceH1 && proto.Protocol == (int)HostProtocol.H2))
                         MarkHostProtocol(proto, actual, uri != null ? uri.Authority : request.Host);
+                    if (actual == (int)HostProtocol.H1) MarkH1Active(conn);
+                    else if (conn.H1Active) MarkH1Inactive(conn);
 
                     Stream body = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false);
 
@@ -2166,6 +2518,7 @@ namespace GeZi.DownloadEngine.Transport
                     var result = new ChunkResponse();
                     int statusCode = (int)resp.StatusCode;
                     result.StatusCode = statusCode;
+                    result.Protocol = actual == (int)HostProtocol.H2 ? "HTTP/2" : "HTTP/1.1";
                     result.Stream = new H2BodyStream(resp, body, conn);
                     // 交出去了，下面的 catch 不要再动 resp
                     resp = null;

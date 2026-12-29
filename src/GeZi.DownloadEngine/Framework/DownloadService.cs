@@ -954,6 +954,12 @@ public partial class DownloadService : AbstractDownloadService
                         await DownloadChunkNoSemaphore(chunk, request, pauseToken, _globalCancellationTokenSource, workerIndex)
                             .ConfigureAwait(false);
                     }
+                    catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+                    {
+                        // 单片读超时/内部取消不应让 worker 永久退出；分片已由 finally 回队，继续领下一片。
+                        chunk.MarkCooldownMs(Math.Max(50, Options.RetryBaseDelayMs));
+                        continue;
+                    }
                     catch (OperationCanceledException)
                     {
                         break;

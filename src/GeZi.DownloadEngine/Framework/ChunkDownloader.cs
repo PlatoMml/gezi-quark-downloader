@@ -166,9 +166,10 @@ internal class ChunkDownloader
         {
             throw;
         }
-        catch (TaskCanceledException error) // when stream reader timeout occurred 
+        catch (OperationCanceledException error) // when stream reader timeout occurred
         {
-            // 取消与读超时同异常，须分开：
+            // 取消与读超时同异常，须分开：cancelToken 已取消由上面的 filter 重抛；
+            // 这里只处理读流 inner token 超时，不能落到通用 catch 记致命错误让 worker 退出。
             if (cancelToken.IsCancellationRequested) throw;
             _logger?.LogError(error, $"分片 {Chunk.Id} 读取超时，准备重试");
             return await ContinueWithDelay(downloadRequest, pause, cancelToken).ConfigureAwait(false);
@@ -261,12 +262,19 @@ internal class ChunkDownloader
             if (spread > 0) jitter = (int)((uint)hash % (uint)(spread + 1));
         }
 
-        // 退避期间响应取消，免卡在等待
-        await Task.Delay((int)delay + jitter, cancelToken).ConfigureAwait(false);
-
         // 读超时放大，免「正常但慢」误判超时
         Chunk.Timeout += _timeoutIncrement;
-        // re-request and continue downloading
+
+        // 队列 worker 路径：把退避交给分片冷却 + 回队，worker 立刻去领别的片；
+        // 不再让失败分片占着 worker 在 Task.Delay 里睡觉（178 条错误同时退避会把活跃流打空）。
+        if (_shouldPause != null)
+        {
+            Chunk.MarkCooldownMs(delay + jitter);
+            return Chunk;
+        }
+
+        // 串行路径没有回队 worker，保持原地等待后重试。
+        await Task.Delay((int)delay + jitter, cancelToken).ConfigureAwait(false);
         return await Download(request, pause, cancelToken).ConfigureAwait(false);
     }
 
@@ -365,7 +373,7 @@ internal class ChunkDownloader
                             1);
                     }
 
-                    _logger?.LogDebug($"分片 {Chunk.Id} 已连接：HTTP {response.StatusCode}，通道 {_transport.Name}");
+                    _logger?.LogDebug($"分片 {Chunk.Id} 已连接：HTTP {response.StatusCode}，通道 {response.Protocol ?? _transport.Name}");
                     if (response.Stream != null)
                     {
                         // 走全局限速：分片共享令牌桶，非每片均分额度。
