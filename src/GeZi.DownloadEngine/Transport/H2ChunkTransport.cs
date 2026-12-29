@@ -41,7 +41,6 @@ namespace GeZi.DownloadEngine.Transport
             public int MaxConnectionsForTask;
             public int DesiredConnections = 1;
             public bool TrialActive;
-            public bool TrialForCapacity;
             public bool StreamTrialActive;
             public int TrialFromConnections;
             public long TrialBytes;
@@ -58,7 +57,7 @@ namespace GeZi.DownloadEngine.Transport
             public long WireBytes;
             public bool AimdOn;
             public long AimdTargetBps;
-            public int LimitPerConn = 1;
+            public int LimitPerConn = MaxStreamsPerConnection;
             public int PerConnCeiling;
             public long AimdBytes;
             public long AimdLastTicks;
@@ -170,7 +169,6 @@ namespace GeZi.DownloadEngine.Transport
                 {
                     st.DesiredConnections = st.TrialFromConnections;
                     st.TrialActive = false;
-                    st.TrialForCapacity = false;
                     st.TrialBytes = 0;
                     st.TrialSamples = 0;
                 }
@@ -198,7 +196,6 @@ namespace GeZi.DownloadEngine.Transport
                 st.DesiredConnections = AdaptiveTuning.ScaledTcpTarget(
                     st.PreThrottleDesiredConnections, st.PreThrottleStreams, cap, maxConn);
                 st.TrialActive = false;
-                st.TrialForCapacity = false;
                 st.TrialBytes = 0;
                 st.TrialSamples = 0;
             }
@@ -223,11 +220,11 @@ namespace GeZi.DownloadEngine.Transport
                     ? st.PreThrottleDesiredConnections : 1;
                 st.DesiredConnections = AdaptiveTuning.Clamp(restoreTcp, 1, maxConn);
                 int restoreLimit = st.PreThrottleLimitPerConn > 0 ? st.PreThrottleLimitPerConn : 1;
+                if (restoreLimit > MaxStreamsPerConnection) restoreLimit = MaxStreamsPerConnection;
                 if (st.PerConnCeiling > 0 && restoreLimit > st.PerConnCeiling)
                     restoreLimit = st.PerConnCeiling;
                 st.LimitPerConn = AdaptiveTuning.Clamp(restoreLimit, 1, cap);
                 st.TrialActive = false;
-                st.TrialForCapacity = false;
                 st.TrialBytes = 0;
                 st.TrialSamples = 0;
                 st.LastTuneTicks = 0;
@@ -342,6 +339,7 @@ namespace GeZi.DownloadEngine.Transport
             if (perConn < 1) perConn = 1;
             int brake = Volatile.Read(ref st.LimitPerConn);
             if (brake < 1) brake = 1;
+            if (brake > MaxStreamsPerConnection) brake = MaxStreamsPerConnection;
             return perConn < brake ? perConn : brake;
         }
 
@@ -463,7 +461,6 @@ namespace GeZi.DownloadEngine.Transport
                 {
                     st.TargetStreams = streams;
                     st.TrialActive = false;
-                    st.TrialForCapacity = false;
                     st.TrialBytes = 0;
                     st.TrialSamples = 0;
                 }
@@ -482,7 +479,7 @@ namespace GeZi.DownloadEngine.Transport
                     if (decreased)
                     {
                         int capByPerConn = AdaptiveTuning.TcpTargetForStreams(
-                            streams, Math.Max(1, st.LimitPerConn), maxConn);
+                            streams, Math.Min(MaxStreamsPerConnection, Math.Max(1, st.LimitPerConn)), maxConn);
                         if (st.DesiredConnections > capByPerConn)
                             st.DesiredConnections = capByPerConn;
                     }
@@ -655,7 +652,6 @@ namespace GeZi.DownloadEngine.Transport
                     {
                         st.DesiredConnections = st.TrialFromConnections;
                         st.TrialActive = false;
-                        st.TrialForCapacity = false;
                         st.TrialBytes = 0;
                         st.TrialSamples = 0;
                         enforce = true;
@@ -687,14 +683,9 @@ namespace GeZi.DownloadEngine.Transport
                     double trialBps = st.TrialBytes * (double)TimeSpan.TicksPerSecond / Math.Max(1, trialElapsed);
                     double std = Math.Sqrt(Math.Max(0, st.BaselineVariance));
                     bool improved = AdaptiveTuning.Improved(trialBps, st.BaselineBps, std);
-                    bool acceptable = st.TrialForCapacity
-                        ? trialBps >= st.BaselineBps - std
-                        : improved;
-                    if (acceptable)
+                    if (improved)
                     {
-                        bool capacityTrial = st.TrialForCapacity;
                         st.TrialActive = false;
-                        st.TrialForCapacity = false;
                         st.TrialBytes = 0;
                         st.TrialSamples = 0;
                         if (st.PerConnCeiling <= 0)
@@ -709,7 +700,7 @@ namespace GeZi.DownloadEngine.Transport
                         }
                         UpdateBaselineLocked(st, trialBps);
                         log = "[h2] 连接自适应：TCP " + st.TrialFromConnections + "→" + cur
-                            + (capacityTrial ? " 容量保留" : " 有效") + "（吞吐 "
+                            + " 有效（吞吐 "
                             + (st.TrialStartBps / 1048576.0).ToString("0.0") + "→"
                             + (trialBps / 1048576.0).ToString("0.0") + " MB/s）";
                     }
@@ -717,7 +708,6 @@ namespace GeZi.DownloadEngine.Transport
                     {
                         int back = st.TrialFromConnections;
                         st.TrialActive = false;
-                        st.TrialForCapacity = false;
                         st.TrialBytes = 0;
                         st.TrialSamples = 0;
                         st.DesiredConnections = back;
@@ -745,32 +735,43 @@ namespace GeZi.DownloadEngine.Transport
                     }
                     if (target > 0 && bps >= target) return;
 
-                    int perConn = Math.Max(1, st.LimitPerConn);
+                    int perConn = Math.Max(1, Math.Min(st.LimitPerConn, MaxStreamsPerConnection));
                     long capacity = (long)cur * perConn;
                     bool capacityFull = st.TargetStreams > capacity;
-                    bool belowPeak = st.PeakBps > 0 && bps < st.PeakBps;
-                    bool targetDemand = target > 0 && bps < target;
-                    bool perConnSaturated = st.TargetStreams > cur
-                        && st.LimitPerConn >= TargetStreamsPerPoolLocked(st);
-                    if (!capacityFull && !belowPeak && !targetDemand && !perConnSaturated) return;
-
-                    int next = AdaptiveTuning.DoubleUp(cur, maxConn);
                     if (capacityFull)
                     {
                         int need = AdaptiveTuning.TcpTargetForStreams(st.TargetStreams, perConn, maxConn);
+                        int next = AdaptiveTuning.DoubleUp(cur, maxConn);
                         if (need > cur && need < next) next = need;
+                        if (next <= cur) return;
+                        st.DesiredConnections = next;
+                        st.TrialActive = false;
+                        st.TrialBytes = 0;
+                        st.TrialSamples = 0;
+                        enforce = true;
+                        log = "[h2] 连接自适应：容量需要 TCP " + cur + "→" + next + "（流 " + st.TargetStreams
+                            + "，每连接上限 " + perConn + "）";
                     }
-                    if (next <= cur) return;
-                    st.TrialActive = true;
-                    st.TrialForCapacity = capacityFull;
-                    st.TrialFromConnections = cur;
-                    st.TrialBytes = 0;
-                    st.TrialSamples = 0;
-                    st.TrialStartBps = bps;
-                    st.TrialStartTicks = now;
-                    st.DesiredConnections = next;
-                    log = "[h2] 连接自适应：试探 TCP " + cur + "→" + next + "（流 " + st.TargetStreams
-                        + "，当前 " + (bps / 1048576.0).ToString("0.0") + " MB/s）";
+                    else
+                    {
+                        bool belowPeak = st.PeakBps > 0 && bps < st.PeakBps;
+                        bool targetDemand = target > 0 && bps < target;
+                        bool perConnSaturated = st.TargetStreams > cur
+                            && st.LimitPerConn >= TargetStreamsPerPoolLocked(st);
+                        if (!belowPeak && !targetDemand && !perConnSaturated) return;
+
+                        int next = AdaptiveTuning.DoubleUp(cur, maxConn);
+                        if (next <= cur) return;
+                        st.TrialActive = true;
+                        st.TrialFromConnections = cur;
+                        st.TrialBytes = 0;
+                        st.TrialSamples = 0;
+                        st.TrialStartBps = bps;
+                        st.TrialStartTicks = now;
+                        st.DesiredConnections = next;
+                        log = "[h2] 连接自适应：试探 TCP " + cur + "→" + next + "（流 " + st.TargetStreams
+                            + "，当前 " + (bps / 1048576.0).ToString("0.0") + " MB/s）";
+                    }
                 }
             }
             if (log != null) WriteLog(log);
@@ -838,7 +839,7 @@ namespace GeZi.DownloadEngine.Transport
                 if (st.ThrottleActive || st.SuppressRetire > 0) return;
                 long now = DateTime.UtcNow.Ticks;
                 if (now < st.GrowthCooldownUntilTicks) return;
-                int target = st.TargetStreams;
+                int target = Math.Min(st.TargetStreams, MaxStreamsPerConnection);
                 int cur = st.LimitPerConn;
                 int ceiling = st.PerConnCeiling;
                 if (ceiling > 0 && ceiling < target)
@@ -888,7 +889,7 @@ namespace GeZi.DownloadEngine.Transport
                 if (st.SuccessSinceRetire < threshold) return;
                 st.SuccessSinceRetire = 0;
                 int cur = st.LimitPerConn;
-                int cap = st.TargetStreams;
+                int cap = Math.Min(st.TargetStreams, MaxStreamsPerConnection);
                 if (st.PerConnCeiling > 0 && cap > st.PerConnCeiling) cap = st.PerConnCeiling;
                 int next = AdaptiveTuning.NextPerConnLimit(cur, cap);
                 if (next > cur) st.LimitPerConn = next;

@@ -405,3 +405,7 @@ H2ChunkTransport 的 HeaderOrNull 必须同时查 resp.Headers 与 resp.Content.
 **65. 禁止高并发轮询/重试风暴（2026-12-29 用户要求）。**
 H2 `AcquireAsync` 的周期控制（TuneConnections/MaybeProbeUp/MaybeReviveAll/AimdTick/MaybeReportPool）每 200ms 最多跑一次，不得每个 worker 每次取槽都跑；满载等待必须指数退避（50→100→200→400→500ms），不得 2048 worker 每 50ms 轮询；`StreamsPerConnectionNow` 无锁读，`NoteSuccess` 成功计数快路径，`StepDown`/`NotePressure` 先无锁检查退避；重试退避必须按分片号加确定性抖动，避免同批失败分片同一毫秒重试。
 位置：H2ChunkTransport.AcquireAsync/StreamsPerConnectionNow/NoteSuccess/StepDown/NotePressure、ChunkDownloader.ContinueWithDelay。
+
+**66. 每连接流上限必须有协议安全硬上限；容量不足直接按需扩 TCP（2026-12-29 三档位补）。**
+H2 每连接流上限受 `MaxStreamsPerConnection=96` 硬约束（协议安全边界，不是速度阈值），`LimitPerConn` 从 96 起步；`NoteSuccess`/`MaybeProbeUp`/`StreamsPerConnectionNow`/`EndThrottle`/`SetTargetStreams` 都必须夹到 96；压力学习可降到 48/24…，恢复按退避试探回 96。`TuneConnections` 容量不足（`TargetStreams > cur * perConn`）时直接按 `TcpTargetForStreams` 扩容，每次最多翻倍，不再等 3 秒试探；按 96 推导 512→6 TCP、1024→11、2048→22。禁止让 2048 档单连接塞 1024/2048 路。
+位置：H2ChunkTransport.TaskState.LimitPerConn、StreamsPerConnectionNow、NoteSuccess、MaybeProbeUp、EndThrottle、SetTargetStreams、TuneConnections。
