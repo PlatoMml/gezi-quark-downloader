@@ -397,3 +397,7 @@ H2ChunkTransport 的 HeaderOrNull 必须同时查 resp.Headers 与 resp.Content.
 **63. 限速时流与 TCP 同步降、恢复可升回、去掉固定阈值（2026-12-29 用户拍板）。**
 限速不能只降流不降 TCP；降 TCP 必须先降 0 路在途流的空闲 TCP，仍有在途的标记收缩中停止分派新流、归零释放；条件恢复后流、TCP、每连接上限都要升回并继续试探。整体限速判定用本任务实测吞吐基线/方差，不按网盘写死 KB/s、固定 30 秒/60 秒/5 分钟/25% 降幅/6 秒试探/60 秒冷却；H2 由传输层按每连接实测容量控制流/连接，h1 从 1 路起步按实测加倍/二分/指数退避。多任务保持每任务独立并发，不共享总流预算；全局 TCP/主机拥塞协调尚未实现。
 位置：AdaptiveTuning、AdaptiveThrottleDetector、H2ChunkTransport、DownloadService.Chunking、FusionDownloader、DownloadPolicy、DownloadConfiguration、HttpChunkTransport、HttpClientChunkTransport。
+
+**64. 限速判定先建基线、连续两轮才升降；每连接流上限要学习安全上限（2026-12-29 实测后补）。**
+启动期基线未建立时不得判整体限速；中位数为 0 时不得把 0 B/s 全算慢；连续 2 轮系统性偏慢才进入限速，连续 2 轮回到基线均值才退出；限速至少观察 3 轮再恢复或继续降，失败计数跨轮保留并指数退避。H2 每连接流上限必须受学习到的 PerConnCeiling 约束，压力信号（429/408/5xx、连续请求错误、连接退役）限频减半并退避；繁忙连接不因少量错误立即退役；取消不记错误；TCP 容量试探按流目标/每连接上限推导，允许“容量保留”，不得用瞬时峰值当基线。
+位置：AdaptiveThrottleDetector、AdaptiveTuning.IsSystemicSlow、DownloadService.Chunking.PreemptRound/EnterThrottleMode/ExitThrottleMode、H2ChunkTransport.ApplyPressureLocked/NoteSuccess/MaybeProbeUp/TuneConnections/MarkBad/Release/OpenAsync。

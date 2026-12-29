@@ -380,7 +380,6 @@ public partial class DownloadService : AbstractDownloadService
         _throttleStartTicks = now;
         _throttleBaselineBps = baselineBps;
         _throttleSamples = 0;
-        _throttleFailureStreak = 0;
         Options.SuppressRetire = true;
 
         CancelAdaptiveTrial();
@@ -417,8 +416,10 @@ public partial class DownloadService : AbstractDownloadService
         if (!_throttleMode) return;
         long now = DateTime.UtcNow.Ticks;
         _throttleMode = false;
+        _throttleSamples = 0;
         long baseTicks = Math.Max(TimeSpan.TicksPerSecond, now - _throttleStartTicks);
-        _throttleCooldownUntilTicks = now + AdaptiveTuning.BackoffTicks(1, baseTicks);
+        _throttleCooldownUntilTicks = now
+            + AdaptiveTuning.BackoffTicks(Math.Max(1, _throttleFailureStreak), baseTicks);
         Options.SuppressRetire = false;
 
         int user = Options.UserParallelCount > 0 ? Options.UserParallelCount : Options.ParallelCount;
@@ -536,11 +537,17 @@ public partial class DownloadService : AbstractDownloadService
         double totalBpsNow = 0;
         foreach (var s0 in speeds) totalBpsNow += s0.Value;
         int slowCount = 0;
-        foreach (var s in speeds)
+        if (totalBpsNow <= 0)
         {
-            if (s.Value <= 0 || s.Value < threshold) slowCount++;
+            slowCount = speeds.Count;
         }
-        if (totalBpsNow <= 0) slowCount = speeds.Count;
+        else if (threshold > 0)
+        {
+            foreach (var s in speeds)
+            {
+                if (s.Value < threshold) slowCount++;
+            }
+        }
 
         if (!_throttleMode && !_throttleDetector.Active && !_adaptiveTrialActive && totalBpsNow > 0)
             UpdateAdaptiveBaseline(totalBpsNow);
@@ -552,11 +559,13 @@ public partial class DownloadService : AbstractDownloadService
         if (_throttleMode)
         {
             _throttleSamples++;
-            double noise = Math.Sqrt(Math.Max(0, _adaptiveBaselineVariance));
-            bool improved = _throttleSamples >= 2 && totalBpsNow > _throttleBaselineBps + noise;
-            bool worse = _throttleSamples >= 2 && totalBpsNow < _throttleBaselineBps - noise;
+            double noise = _adaptiveBaselineSamples >= 2
+                ? Math.Sqrt(Math.Max(0, _adaptiveBaselineVariance)) : 0;
+            bool improved = _throttleSamples >= 3 && totalBpsNow > _throttleBaselineBps + noise;
+            bool worse = _throttleSamples >= 3 && totalBpsNow < _throttleBaselineBps - noise;
             if (improved)
             {
+                _throttleFailureStreak = 0;
                 ExitThrottleMode();
             }
             else if (worse)
@@ -569,7 +578,7 @@ public partial class DownloadService : AbstractDownloadService
                 ExitThrottleMode();
                 Notify("限速：降并发无效，已恢复；稍后会再试");
             }
-            else if (_throttleSamples >= 3)
+            else if (_throttleSamples >= 4)
             {
                 if (_climbCap > 1)
                 {
@@ -614,7 +623,7 @@ public partial class DownloadService : AbstractDownloadService
         }
 
         bool newlyLogged;
-        int holdMs = Math.Max(1000, Options.PreemptIntervalMs * 2);
+        int holdMs = Math.Max(1000, Options.PreemptIntervalMs * 3);
         bool skip = _throttleDetector.Evaluate(
             totalBpsNow, speeds.Count, slowCount, active.Count,
             DateTime.UtcNow.Ticks / TimeSpan.TicksPerMillisecond,

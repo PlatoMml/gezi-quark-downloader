@@ -5175,27 +5175,39 @@ namespace GeZi.SelfTest
                 && AdaptiveTuning.NextPerConnLimit(600, 1024) == 1024,
                 "每连接流上限应按成功样本倍增且不超过流目标");
             Check("adaptive.systemic", AdaptiveTuning.IsSystemicSlow(50, 100, 10, 4, 3)
-                && !AdaptiveTuning.IsSystemicSlow(95, 100, 10, 4, 3),
-                "整体限速应看相对基线噪声带，不按固定 KB/s");
+                && !AdaptiveTuning.IsSystemicSlow(95, 100, 10, 4, 3)
+                && !AdaptiveTuning.IsSystemicSlow(50, 0, 0, 4, 3),
+                "整体限速应看相对基线噪声带，基线未建立时不误判");
         }
 
         private static void TestAdaptiveThrottleDetector()
         {
-            var d = new AdaptiveThrottleDetector();
+            var warm = new AdaptiveThrottleDetector();
             bool newly;
-            bool skip = d.Evaluate(100, 4, 0, 4, 1000, 2000, out newly);
+            bool skip = warm.Evaluate(40, 4, 3, 4, 1000, 2000, out newly);
+            Check("throttle_detector.no_baseline", !skip && !warm.Active && !newly,
+                "基线未建立时不能把启动期零样本判成整体限速");
+
+            var d = new AdaptiveThrottleDetector();
+            skip = d.Evaluate(100, 4, 0, 4, 1000, 2000, out newly);
             Check("throttle_detector.normal", !skip && !d.Active && !newly,
                 "正常吞吐不应进入限速");
             d.Evaluate(100, 4, 0, 4, 2000, 2000, out newly);
             skip = d.Evaluate(40, 4, 3, 4, 3000, 2000, out newly);
-            Check("throttle_detector.enter", skip && d.Active && newly,
-                "过半慢且低于基线噪声带应进入限速");
+            Check("throttle_detector.first_slow", !skip && !d.Active && !newly,
+                "单轮偏慢先观察，不立刻降并发");
             skip = d.Evaluate(40, 4, 3, 4, 4000, 2000, out newly);
+            Check("throttle_detector.enter", skip && d.Active && newly,
+                "连续两轮过半慢且低于基线噪声带才进入限速");
+            skip = d.Evaluate(40, 4, 3, 4, 5000, 2000, out newly);
             Check("throttle_detector.hold", skip && d.Active && !newly,
                 "限速粘滞窗口内应保持且不重复提示");
             skip = d.Evaluate(100, 4, 0, 4, 7000, 2000, out newly);
+            Check("throttle_detector.first_recover", skip && d.Active && !newly,
+                "单轮恢复先观察，不立刻升回");
+            skip = d.Evaluate(100, 4, 0, 4, 8000, 2000, out newly);
             Check("throttle_detector.exit", !skip && !d.Active && d.ClearLogged(),
-                "恢复后应退出限速并清掉已提示标记");
+                "连续两轮恢复后才退出限速并清掉已提示标记");
         }
 
         private static void TestH2AdaptiveTarget()

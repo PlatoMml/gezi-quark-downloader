@@ -101,14 +101,14 @@ namespace GeZi.DownloadEngine.Framework
             return (int)next;
         }
 
-        /// <summary>整体限速判据：过半样本慢，且总吞吐低于基线噪声带（基线未建立时只看过半）。</summary>
+        /// <summary>整体限速判据：基线已建立、过半样本慢，且总吞吐低于基线噪声带；基线未建立时不误判。</summary>
         public static bool IsSystemicSlow(double totalBps, double baselineMean, double baselineStdDev,
             int sampled, int slowCount)
         {
             if (sampled < 2) return false;
+            if (baselineMean <= 0) return false;
             if (slowCount * 2 < sampled) return false;
             if (totalBps <= 0) return true;
-            if (baselineMean <= 0) return true;
             double noise = baselineStdDev > 0 ? baselineStdDev : 0;
             return totalBps < baselineMean - noise;
         }
