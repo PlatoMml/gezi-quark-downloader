@@ -1214,11 +1214,19 @@ namespace GeZi
             RunOnUi(() =>
             {
                 // 2026-12-22（PR #25 第 3 项）：同 Dest 已有活跃任务/本批重复 → 跳过，避免点一次继续任务翻倍。
+                // 2026-12-29：WaitingLink 占位行不是活跃下载，续传时原地接回，不能当成「已有任务在跑」。
                 var liveDests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var placeholderByDest = new Dictionary<string, TaskItem>(StringComparer.OrdinalIgnoreCase);
                 foreach (var t in _tasks)
                 {
                     if (t == null || t.Job == null || string.IsNullOrEmpty(t.Job.Dest)) continue;
-                    if (t.State == JobState.Completed || t.State == JobState.Failed || t.State == JobState.Cancelled) continue;
+                    if (t.State == JobState.WaitingLink)
+                    {
+                        placeholderByDest[t.Job.Dest] = t;
+                        continue;
+                    }
+                    if (t.State == JobState.Completed || t.State == JobState.Failed
+                        || t.State == JobState.Cancelled || t.State == JobState.Skipped) continue;
                     liveDests.Add(t.Job.Dest);
                 }
 
@@ -1233,6 +1241,16 @@ namespace GeZi
                         continue;
                     }
                     accepted.Add(job);
+                    TaskItem placeholder;
+                    if (!string.IsNullOrEmpty(job.Dest)
+                        && placeholderByDest.TryGetValue(job.Dest, out placeholder) && placeholder != null)
+                    {
+                        placeholderByDest.Remove(job.Dest);
+                        if (placeholder.Job != null) _taskByJob.Remove(placeholder.Job);
+                        placeholder.AttachJob(job);
+                        _taskByJob[job] = placeholder;
+                        continue;
+                    }
                     var taskGroup = NewTaskGroupRef();
                     resumedRows.Add(new TaskItem(job, job.Name, taskGroup.Id, taskGroup.Name));
                 }
@@ -1242,7 +1260,8 @@ namespace GeZi
                     return;
                 }
 
-                AddTaskRows(resumedRows);
+                if (resumedRows.Count > 0) AddTaskRows(resumedRows);
+                else SyncTaskSideEffects();
                 Log("已续传 " + accepted.Count + " 个任务。");
                 if (chain != null)
                 {

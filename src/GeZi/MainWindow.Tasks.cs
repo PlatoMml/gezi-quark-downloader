@@ -775,7 +775,7 @@ namespace GeZi
             // 待取链占位行没有落盘路径：定位/删除本地都不显示。
             _tasksPage.TaskLocateItem.Visibility = list.Any(x => x.CanLocate)
                 ? Visibility.Visible : Visibility.Collapsed;
-            _tasksPage.TaskDeleteLocalItem.Visibility = list.Any(x => x.State != JobState.WaitingLink
+            _tasksPage.TaskDeleteLocalItem.Visibility = list.Any(x => !x.IsPlaceholder
                 && x.Job != null && !string.IsNullOrEmpty(x.Job.Dest))
                 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -840,7 +840,7 @@ namespace GeZi
         internal void OnTaskDeleteLocal(object sender, RoutedEventArgs e)
         {
             var list = TasksFromMenu(sender)
-                .Where(x => x?.Job != null && !string.IsNullOrEmpty(x.Job.Dest))
+                .Where(x => x != null && !x.IsPlaceholder && x.Job != null && !string.IsNullOrEmpty(x.Job.Dest))
                 .ToList();
             if (list.Count == 0) return;
 

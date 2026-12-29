@@ -1344,7 +1344,7 @@ namespace GeZi
 
 
         /// <summary>上次 看到的「任务状态分布」轻量指纹。</summary>
-        private int _pendingLightSig = -1;
+        private long _pendingLightSig = -1;
 
 
         /// <summary>「取链抑制」深度：&gt;0 表示正在顺次取链入队，此时抑制 pending 落盘。</summary>

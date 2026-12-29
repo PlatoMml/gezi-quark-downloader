@@ -729,7 +729,8 @@ namespace GeZi
             {
                 var item = (sender as System.Windows.Controls.Button)?.Tag as TaskItem
                            ?? TaskFromMenu(sender);
-                dest = item?.Job?.Dest;
+                if (item == null || item.IsPlaceholder) return;
+                dest = item.Job?.Dest;
                 if (string.IsNullOrEmpty(dest)) return;
 
                 // 走Shell API，勿Process.Start。

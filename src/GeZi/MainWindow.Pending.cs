@@ -116,12 +116,20 @@ namespace GeZi
             DiagProbe.Measure("SyncPending", SyncPendingCore);
         }
 
+        /// <summary>批量入队/流式铺占位行期间强制落盘一次，让「未完成」入口立刻出现且可续传。</summary>
+        private void FlushPendingNow()
+        {
+            _pendingSkipped = _pendingSkipLimit;
+            _pendingLightSig = -1;
+            SyncPending();
+        }
+
         private void SyncPendingCore()
         {
             try
             {
                 // 🚨 先算「状态分布」轻量指纹，没变就直接返回。
-                int nQueued = 0, nDown = 0, nPaused = 0, nCancel = 0, nPersist = 0;
+                int nQueued = 0, nDown = 0, nPaused = 0, nCancel = 0, nWaiting = 0, nPersist = 0;
                 foreach (var t in _tasks)
                 {
                     if (t == null || t.Job == null || t.Job.SkipPersist) continue;
@@ -129,13 +137,15 @@ namespace GeZi
                     switch (t.State)
                     {
                         case JobState.Queued: nQueued++; break;
+                        case JobState.WaitingLink: nWaiting++; break;
                         case JobState.Downloading: nDown++; break;
                         case JobState.Paused: nPaused++; break;
                         case JobState.Cancelling: nCancel++; break;
                     }
                 }
                 // 🚨 Queued 与 Downloading 合并计数：pending 记录里两者的**内容完全相同**
-                int light = nPersist * 100000 + (nQueued + nDown) * 1000 + nPaused * 10 + nCancel;
+                long light = ((long)nPersist << 48) | ((long)(nQueued + nDown) << 32)
+                    | ((long)nWaiting << 16) | ((long)nPaused << 8) | (long)nCancel;
                 if (light == _pendingLightSig)
                     return;
                 _pendingLightSig = light;
@@ -179,7 +189,8 @@ namespace GeZi
                         continue;
                     // 🚨🚨 2026-11-14 改：把 Failed 也纳入持久化。
                     // 原来只存 Queued/Downloading/Paused/Cancelling，失败任务**完全不入库**，
-                    if (t.State == JobState.Queued || t.State == JobState.Downloading
+                    if (t.State == JobState.Queued || t.State == JobState.WaitingLink
+                        || t.State == JobState.Downloading
                         || t.State == JobState.Paused || t.State == JobState.Cancelling
                         || t.State == JobState.Failed)
                     {
@@ -245,7 +256,8 @@ namespace GeZi
                 foreach (var t in _tasks)
                 {
                     if (t?.Job == null || string.IsNullOrEmpty(t.Job.Dest)) continue;
-                    if (t.State == JobState.Completed || t.State == JobState.Cancelled)
+                    if (t.State == JobState.Completed || t.State == JobState.Cancelled
+                        || t.State == JobState.Skipped)
                         terminalDests.Add(t.Job.Dest);
                 }
 

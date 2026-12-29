@@ -4242,3 +4242,15 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 a745a1f14138b160ab4472ebc451a552；部署版 FileVersion 2.5.1.0、ProductVersion 2.5.1+1932d249db402b397380a3001b2efa7c4d455374（构建时 HEAD 仍为 1932d24）；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
 **什么没验证**：真机界面并发 3 选 7 个文件时任务页是否显示 7 行（3 个下载中 + 4 个等待取链/正在取链）、分组头与底部「正在下载 3 个任务 · 4 个等待取链」；上千文件流式加载的实际流畅度、可滚动与分批出现；占位行原地接上真实任务是否不重复/不丢行；待取链行暂停/取消/定位/删除菜单隐藏与右键菜单是否出现空菜单；「进行中」筛选/「全部」计数、关闭保护/托盘/切换账号对等待取链行的行为；关于页 `v2.5.1` 与 `GeZi.log` 启动版本；打包 `python tools/package_release.py --from-build --out artifacts` 未运行，`RELEASE-2.5.1.md` 与 `package_release.py` 的 DOC_FILES 尚未实际打包验证；八家网盘 × 三档 × 多直链/多任务 × 限速/不限速矩阵、H1/H2 真机复测仍未做。
 **下一步**：真机先验证 7 任务并发 3 的待取链显示与上千文件流式加载，再验证占位行菜单/筛选/关闭保护/关于页；提交后如需 ProductVersion 带新提交哈希，重新 Rebuild + 部署一次；补跑打包与八家矩阵。
+
+---
+
+## 2026-12-29 第六十三轮：只移除下载/取链灵动岛 + 待取链任务全部进入未完成并可续传
+
+**用户反馈**：不需要截图里「下载中 3 · 直链准备 3/9」这个灵动岛（只删这个，不是删除所有灵动岛）；多任务下载时右上角没有「未完成」，无法续传；即使续传也只能续传正在下载的 3 个文件。
+**根因**：截图灵动岛来自下载/取链/统计阶段的 `ShowIsland`、`SetIslandChainProgress`、`SetIslandStage`；占位行 `SkipPersist=true`、`Dest=""`，`SyncPendingCore` 不持久化 WaitingLink，`ResumePolicy` 因缺 Dest 判不可续传；`_pendingSuppress` 让 9 个任务期间未及时落盘；`CommitResumedJobs` 把 WaitingLink 占位行当活跃任务跳过。
+**改法**：只移除下载/取链/统计阶段的灵动岛调用（`ShowIsland`、`SetIslandChainProgress`、`ClearIslandChainProgress`、`SetIslandStage`），保留 `ShowIslandNotice`、更新包、续期等灵动岛；占位行创建时用 `ResolveEnqueueDest` 预留真实 `Dest` 并写入 `Pending.Dest`，去掉 `SkipPersist=true`；`SyncPendingCore` 纳入 WaitingLink、轻量指纹增加 WaitingLink 并改 long 位域、Skipped 纳入终态清理；新增 `FlushPendingNow` 在流式铺完占位行后强制落盘；`BuildJobs`/`StartDownloadFromItems` 复用占位行 Dest；`CommitResumedJobs` 识别 WaitingLink 占位行并原地 `AttachJob`，不把占位行当活跃任务；`TaskItem.IsPlaceholder` 限制定位/播放/删除本地。
+**备份**：tag `backup-before-pending-resume-fix-20261229`；bundle `backup/backup-before-pending-resume-fix-20261229.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 7865c858cfcca7e6c61ef6ff3ec91af7；部署版 FileVersion 2.5.1.0、ProductVersion 2.5.1+bb34a46ac3023d627f6b11e733eb7698e8208f82；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+**什么没验证**：真机 9 任务并发 3 时右上角「未完成」是否显示 9、重启后是否 9 条都可续传、续传时 6 个等待取链是否原地接回且不重复、3 个正在下载是否不被重复启动；截图里的下载/取链灵动岛是否消失、登录/更新/续期等其他灵动岛提示是否仍正常；占位行定位/播放/删除本地隐藏与右键菜单；上千文件流式加载；八家网盘 × 三档 × 多直链/多任务 × 限速/不限速矩阵；打包未运行。
+**下一步**：真机用 9 个文件并发 3 验证「未完成」入口、重启续传全部 9 条、续传中占位行原地接回；确认其他灵动岛提示未受影响；再跑八家矩阵与打包。

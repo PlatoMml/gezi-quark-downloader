@@ -57,39 +57,29 @@ namespace GeZi
             var all = new List<DownloadItem>();
             int done = 0;
 
-            try
+            for (int i = 0; i < files.Count; i += ChunkSize)
             {
-                for (int i = 0; i < files.Count; i += ChunkSize)
+                ct.ThrowIfCancellationRequested();
+                var chunk = files.Skip(i).Take(ChunkSize).ToList();
+
+                List<DownloadItem> part;
+                try
                 {
-                    ct.ThrowIfCancellationRequested();
-                    var chunk = files.Skip(i).Take(ChunkSize).ToList();
-
-                    List<DownloadItem> part;
-                    try
-                    {
-                        part = await GetDownloadItemsAsync(chunk, ct, forceNoSave);
-                    }
-                    catch (CapacityDowngradeException) when (!forceNoSave)
-                    {
-                        Log("网盘空间不足，后续文件改为免转存直接下载。");
-                        forceNoSave = true;
-                        part = await GetDownloadItemsAsync(chunk, ct, true);
-                    }
-
-                    if (part != null && part.Count > 0) all.AddRange(part);
-                    done += chunk.Count;
-
-                    // 分批才报进度。
-                    if (files.Count > ChunkSize)
-                    {
-                        LogDetail("正在取直链 " + done + "/" + files.Count + "…");
-                        SetIslandChainProgress(done, files.Count, "正在准备直链");
-                    }
+                    part = await GetDownloadItemsAsync(chunk, ct, forceNoSave);
                 }
-            }
-            finally
-            {
-                ClearIslandChainProgress();
+                catch (CapacityDowngradeException) when (!forceNoSave)
+                {
+                    Log("网盘空间不足，后续文件改为免转存直接下载。");
+                    forceNoSave = true;
+                    part = await GetDownloadItemsAsync(chunk, ct, true);
+                }
+
+                if (part != null && part.Count > 0) all.AddRange(part);
+                done += chunk.Count;
+
+                // 分批才报进度。
+                if (files.Count > ChunkSize)
+                    LogDetail("正在取直链 " + done + "/" + files.Count + "…");
             }
             return all;
         }
@@ -119,36 +109,48 @@ namespace GeZi
         }
 
         private TaskItem CreatePendingTaskItem(string name, string fid, string relDir, long size,
-            string token, PanKind srcKind, TaskGroupRef taskGroup)
+            string token, PanKind srcKind, TaskGroupRef taskGroup, string dest, DownloadItem source = null)
         {
+            bool fromShare = source != null ? source.FromShare : ShareMode;
+            string pwdId = source != null && !string.IsNullOrEmpty(source.PwdId) ? source.PwdId : _share.PwdId;
+            string stoken = source != null && !string.IsNullOrEmpty(source.Stoken) ? source.Stoken : _share.Stoken;
+            string passcode = source != null && !string.IsNullOrEmpty(source.Passcode) ? source.Passcode : _share.Passcode;
+            string startFid = source != null && !string.IsNullOrEmpty(source.StartFid) ? source.StartFid : _share.StartFid;
+            string shareRelDir = source != null && !string.IsNullOrEmpty(source.ShareRelDir) ? source.ShareRelDir : CurrentShareRelDir();
+            string shareUrl = source != null && !string.IsNullOrEmpty(source.ShareUrl) ? source.ShareUrl : _share.ShareUrl;
             var job = new DownloadJob
             {
                 Name = name ?? "",
                 Url = "",
-                Dest = "",
+                Dest = dest ?? "",
                 ExpectedSize = size,
                 PanKind = (int)srcKind,
-                SkipPersist = true,
                 Pending = new PendingInfo
                 {
                     Fid = fid,
                     Token = token,
-                    FromShare = ShareMode,
+                    FromShare = fromShare,
                     RelDir = relDir ?? "",
+                    Dest = dest ?? "",
                     Size = size,
                     PanKind = (int)srcKind,
-                    StartFid = _share.StartFid,
-                    ShareRelDir = CurrentShareRelDir(),
-                    ShareUrl = _share.ShareUrl,
-                    PwdId = _share.PwdId,
-                    Stoken = _share.Stoken,
-                    Passcode = _share.Passcode,
+                    StartFid = startFid,
+                    ShareRelDir = shareRelDir,
+                    ShareUrl = shareUrl,
+                    PwdId = pwdId,
+                    Stoken = stoken,
+                    Passcode = passcode,
                     AccountTag = ComputeAccountTag((int)srcKind),
+                    Md5 = source != null ? source.Md5 : null,
+                    Sha1 = source != null ? source.Sha1 : null,
+                    Sha256 = source != null ? source.Sha256 : null,
+                    SavedFid = source != null ? source.SavedFid : null,
                 },
             };
             var item = new TaskItem(job, job.Name,
                 taskGroup != null ? taskGroup.Id : null,
                 taskGroup != null ? taskGroup.Name : null);
+            item.IsPlaceholder = true;
             item.State = JobState.WaitingLink;
             item.Total = size;
             item.Done = 0;
@@ -157,7 +159,8 @@ namespace GeZi
         }
 
         private async Task<Dictionary<string, TaskItem>> AddPendingRowsStreamingAsync(
-            IList<ShareFileItem> files, PanKind srcKind, TaskGroupRef taskGroup, CancellationToken ct)
+            IList<ShareFileItem> files, PanKind srcKind, TaskGroupRef taskGroup,
+            ISet<string> takenDests, CancellationToken ct)
         {
             var map = new Dictionary<string, TaskItem>(StringComparer.Ordinal);
             var batch = new List<TaskItem>(PendingRowBatchSize);
@@ -168,8 +171,12 @@ namespace GeZi
                     ct.ThrowIfCancellationRequested();
                     var f = files[i];
                     if (f == null) continue;
-                    var item = CreatePendingTaskItem(f.Name, f.Fid, f.RelDir, f.Size, f.Token, srcKind, taskGroup);
-                    map[PendingRowKey(f)] = item;
+                    string key = PendingRowKey(f);
+                    if (map.ContainsKey(key)) continue;
+                    string destDir = Path.Combine(EffectiveOutDir(), f.RelDir ?? "");
+                    string dest = ResolveEnqueueDest(destDir, f.Name, f.Size, takenDests);
+                    var item = CreatePendingTaskItem(f.Name, f.Fid, f.RelDir, f.Size, f.Token, srcKind, taskGroup, dest);
+                    map[key] = item;
                     batch.Add(item);
                     if (batch.Count >= PendingRowBatchSize)
                     {
@@ -193,7 +200,8 @@ namespace GeZi
         }
 
         private async Task<Dictionary<string, TaskItem>> AddPendingRowsStreamingAsync(
-            IList<DownloadItem> items, PanKind srcKind, TaskGroupRef taskGroup, CancellationToken ct)
+            IList<DownloadItem> items, PanKind srcKind, TaskGroupRef taskGroup,
+            ISet<string> takenDests, CancellationToken ct)
         {
             var map = new Dictionary<string, TaskItem>(StringComparer.Ordinal);
             var batch = new List<TaskItem>(PendingRowBatchSize);
@@ -204,8 +212,12 @@ namespace GeZi
                     ct.ThrowIfCancellationRequested();
                     var it = items[i];
                     if (it == null) continue;
-                    var item = CreatePendingTaskItem(it.Name, it.Fid, it.RelDir, it.Size, it.Token, srcKind, taskGroup);
-                    map[PendingRowKey(it)] = item;
+                    string key = PendingRowKey(it);
+                    if (map.ContainsKey(key)) continue;
+                    string destDir = Path.Combine(EffectiveOutDir(), it.RelDir ?? "");
+                    string dest = ResolveEnqueueDest(destDir, it.Name, it.Size, takenDests);
+                    var item = CreatePendingTaskItem(it.Name, it.Fid, it.RelDir, it.Size, it.Token, srcKind, taskGroup, dest, it);
+                    map[key] = item;
                     batch.Add(item);
                     if (batch.Count >= PendingRowBatchSize)
                     {
@@ -293,7 +305,7 @@ namespace GeZi
 
         /// <summary>把取到直链的文件组装成下载任务 （唯一目标路径、连接数分配、续传上下文）。</summary>
         private async Task<List<DownloadJob>> BuildJobs(List<DownloadItem> items, PanKind srcKind,
-            CancellationToken ct, HashSet<string> takenDests)
+            CancellationToken ct, HashSet<string> takenDests, Dictionary<string, TaskItem> pendingRows)
         {
             // 批入口取一次策略。
             DownloadPolicy policy = UiPolicy;
@@ -307,6 +319,7 @@ namespace GeZi
             LogAllocation(alloc);
 
             int skippedExisting = 0;
+            var claimedPendingKeys = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < items.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
@@ -315,7 +328,21 @@ namespace GeZi
                 try { Directory.CreateDirectory(destDir); }
                 catch (Exception ex) { Log("创建下载目录失败: " + destDir + " — " + ex.Message); continue; }
                 // 2026-12-22（issue #59）：已完整存在→跳过；断点还在→复用原路径；否则唯一命名。
-                string dest = ResolveEnqueueDest(destDir, it.Name, it.Size, takenDests);
+                // 2026-12-29：占位行已预留目标路径，取链成功后直接复用，避免生成 (1) 副本。
+                TaskItem pendingRow;
+                string pendingKey = PendingRowKey(it);
+                string dest;
+                if (pendingRows != null && claimedPendingKeys.Add(pendingKey)
+                    && pendingRows.TryGetValue(pendingKey, out pendingRow)
+                    && pendingRow != null && pendingRow.Job != null && !string.IsNullOrEmpty(pendingRow.Job.Dest))
+                {
+                    dest = pendingRow.Job.Dest;
+                    takenDests.Add(dest);
+                }
+                else
+                {
+                    dest = ResolveEnqueueDest(destDir, it.Name, it.Size, takenDests);
+                }
                 if (dest == null) { skippedExisting++; continue; }
                 var item = it;   // 闭包捕获：每次循环一个新变量，避免所有回调指向同一个
                 jobs.Add(new DownloadJob
@@ -1096,20 +1123,10 @@ namespace GeZi
             SetBusy(true);
             try
             {
-                // 🚨点下载立亮灵动岛（2026-10-29）：
-                SetIslandStage("正在统计文件…（已找到 0 个）");
                 // 🚨归属须在await前快照。
                 PanKind srcKind = DownloadPanKind;
                 ct.ThrowIfCancellationRequested();
-                // 🚨展开报「已找到几个」（2026-10-30）：
-                int foundCount = 0;
-                var files = await CollectFilesAsync(selected, "", 0, ct, () =>
-                {
-                    foundCount++;
-                    // 每5个刷一次（原20），免像卡住。
-                    if (foundCount % 5 == 1)
-                        SetIslandStage("正在统计文件…（已找到 " + foundCount + " 个）");
-                });
+                var files = await CollectFilesAsync(selected, "", 0, ct);
                 if (files.Count == 0)
                 {
                     Log("没有要下载的文件");
@@ -1148,12 +1165,6 @@ namespace GeZi
             finally
             {
                 SetBusy(false);
-                // 2026-12-27：统计阶段是持续文案——取消/无文件/异常返回时必须撤掉，否则灵动岛永远不淡出。
-                if (_islandStage != null && !_islandStageTransient)
-                {
-                    if (_islandJobs <= 0) HideIsland();
-                    else SetIslandStage(null);
-                }
             }
         }
 
@@ -1177,9 +1188,11 @@ namespace GeZi
             LogDetail("直链下载批次上限 = 同时下载任务数 " + concurrent + "（下到哪取到哪）。");
             _pendingSuppress++;
             Dictionary<string, TaskItem> pendingRows = null;
+            var claimedPendingKeys = new HashSet<string>(StringComparer.Ordinal);
             try
             {
-                pendingRows = await AddPendingRowsStreamingAsync(items, srcKind, taskGroup, CancellationToken.None);
+                pendingRows = await AddPendingRowsStreamingAsync(items, srcKind, taskGroup, takenDests, CancellationToken.None);
+                FlushPendingNow();
                 int pos = 0;
                 while (pos < items.Count)
                 {
@@ -1211,7 +1224,20 @@ namespace GeZi
                         catch (Exception ex) { Log("创建下载目录失败: " + destDir + " — " + ex.Message); continue; }
 
                         // 2026-12-22（issue #59）：已完整存在→跳过；断点还在→复用原路径；否则唯一命名。
-                        string dest = ResolveEnqueueDest(destDir, it.Name, it.Size, takenDests);
+                        TaskItem pendingRow;
+                        string pendingKey = PendingRowKey(it);
+                        string dest;
+                        if (pendingRows != null && claimedPendingKeys.Add(pendingKey)
+                            && pendingRows.TryGetValue(pendingKey, out pendingRow)
+                            && pendingRow != null && pendingRow.Job != null && !string.IsNullOrEmpty(pendingRow.Job.Dest))
+                        {
+                            dest = pendingRow.Job.Dest;
+                            takenDests.Add(dest);
+                        }
+                        else
+                        {
+                            dest = ResolveEnqueueDest(destDir, it.Name, it.Size, takenDests);
+                        }
                         if (dest == null) { skippedExisting++; continue; }
                         var item = it;
                         batchJobs.Add(new DownloadJob
@@ -1284,6 +1310,7 @@ namespace GeZi
                     if (batchJobs.Count == 0)
                     {
                         MarkPendingRowsSkipped(pendingRows, items, batchStart, take);
+                        SyncTaskSideEffects();
                         chain.SkipChunk();
                         continue;
                     }
@@ -1314,7 +1341,6 @@ namespace GeZi
                         Log("已加入下载队列: " + batchJobs.Count + " 个文件（复用已取链接，累计 " + queued + "/" + items.Count + "）");
                     else
                         Log("已加入下载队列: " + batchJobs.Count + " 个文件（复用已取链接）");
-                    ShowIsland(batchJobs.Count, SumJobBytes(batchJobs));
                     chain.ChunkStarted();
                     _ = RunJobsCoreAsync(batchJobs, chain);
                 }
@@ -1359,8 +1385,6 @@ namespace GeZi
             // 🚨取链走完否；仅取消/异常才finally补收。
             bool loopCompleted = false;
 
-            // 🚨立亮灵动岛。
-            SetIslandChainProgress(0, files.Count);
             LogDetail("取链批次上限 = 同时下载任务数 " + concurrent + "（下到哪取到哪，不提前多取）。");
 
             // 🚨抑制pending落盘（每块改_tasks.Count）。
@@ -1372,7 +1396,8 @@ namespace GeZi
                 ResetQueueWatermark();
 
                 // 先把全部待取链文件流式铺进任务页（每 40 条让一次 UI），再按并发槽位逐批取链。
-                pendingRows = await AddPendingRowsStreamingAsync(files, srcKind, taskGroup, ct);
+                pendingRows = await AddPendingRowsStreamingAsync(files, srcKind, taskGroup, takenDests, ct);
+                FlushPendingNow();
 
                 int pos = 0;
                 while (pos < files.Count)
@@ -1414,10 +1439,11 @@ namespace GeZi
                         items = await GetDownloadItemsAsync(chunk, ct, true);
                     }
 
-                    var jobs = await BuildJobs(items, srcKind, ct, takenDests).ConfigureAwait(true);
+                    var jobs = await BuildJobs(items, srcKind, ct, takenDests, pendingRows).ConfigureAwait(true);
                     if (jobs.Count == 0)
                     {
                         MarkPendingRowsSkipped(pendingRows, chunk);
+                        SyncTaskSideEffects();
                         chain.SkipChunk();
                         continue;
                     }
@@ -1450,10 +1476,6 @@ namespace GeZi
                     else
                         Log("已加入下载队列: " + jobs.Count + " 个文件");
 
-                    // 累加入队数并刷进度
-                    ShowIsland(jobs.Count, SumJobBytes(jobs));
-                    SetIslandChainProgress(queued, files.Count);
-
                     chain.ChunkStarted();
                     _ = RunJobsCoreAsync(jobs, chain);
                 }
@@ -1477,8 +1499,6 @@ namespace GeZi
                     _pendingLightSig = -1;   // 让指纹失效，保证下面这次一定真落盘
                     SyncPending();
                 }
-                // 取链毕→撤灵动岛进度。
-                ClearIslandChainProgress();
                 // 仅取消/异常作废余块；无块在跑则收尾。
                 if (!loopCompleted && chain.AbortRemaining())
                     await FinishBatchAsync(chain.AllJobs).ConfigureAwait(true);
