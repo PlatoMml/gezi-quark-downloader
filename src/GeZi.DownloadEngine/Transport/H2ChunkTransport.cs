@@ -409,13 +409,10 @@ namespace GeZi.DownloadEngine.Transport
             st.SuccessSinceRetire = 0;
             st.LastStepDownTicks = now;
             int cur = st.LimitPerConn;
-            if (cur > 1)
-            {
-                int next = AdaptiveTuning.HalveDown(cur);
-                st.LimitPerConn = next;
-                if (st.PerConnCeiling <= 0 || next < st.PerConnCeiling)
-                    st.PerConnCeiling = next;
-            }
+            int next = AdaptiveTuning.HalveDown(cur);
+            if (next < cur) st.LimitPerConn = next;
+            if (st.PerConnCeiling <= 0 || next < st.PerConnCeiling)
+                st.PerConnCeiling = next;
             st.GrowthFailureStreak++;
             long baseTicks = Math.Max(TimeSpan.TicksPerSecond, st.TrialStartTicks > 0
                 ? now - st.TrialStartTicks : TimeSpan.TicksPerSecond);
@@ -477,6 +474,9 @@ namespace GeZi.DownloadEngine.Transport
                 {
                     st.LimitPerConn = AdaptiveTuning.InitialPerConnLimit(streams, maxConn);
                     st.PerConnInitialized = true;
+                    int initialTcp = AdaptiveTuning.InitialTcpCount(maxConn);
+                    if (initialTcp > streams) initialTcp = streams;
+                    if (st.DesiredConnections < initialTcp) st.DesiredConnections = initialTcp;
                 }
                 if (st.ThrottleActive)
                 {
@@ -760,7 +760,6 @@ namespace GeZi.DownloadEngine.Transport
                     UpdateBaselineLocked(st, bps);
                     if (st.StreamTrialActive) return;
                     if (cur >= maxConn) return;
-                    if (now < st.GrowthCooldownUntilTicks) return;
 
                     long target = st.AimdTargetBps;
                     if (target <= 0)
@@ -789,6 +788,7 @@ namespace GeZi.DownloadEngine.Transport
                     }
                     else
                     {
+                        if (now < st.GrowthCooldownUntilTicks) return;
                         bool belowPeak = st.PeakBps > 0 && bps < st.PeakBps;
                         bool targetDemand = target > 0 && bps < target;
                         bool perConnSaturated = st.TargetStreams > cur
@@ -864,7 +864,9 @@ namespace GeZi.DownloadEngine.Transport
                 if (speed < target)
                 {
                     int cur = st.LimitPerConn;
-                    int next = AdaptiveTuning.NextPerConnLimit(cur, st.TargetStreams);
+                    int cap = st.TargetStreams;
+                    if (st.PerConnCeiling > 0 && cap > st.PerConnCeiling) cap = st.PerConnCeiling;
+                    int next = AdaptiveTuning.NextPerConnLimit(cur, cap);
                     if (next > cur)
                     {
                         st.LimitPerConn = next;
@@ -887,7 +889,7 @@ namespace GeZi.DownloadEngine.Transport
             if (log != null) WriteLog(log);
         }
 
-        /// <summary>探测式回升：压力后按退避先试探学习到的每连接上限；未学习上限时才直接升每连接流数。</summary>
+        /// <summary>探测式回升：压力后按退避逐步抬高学习到的每连接上限；未学习上限时不盲目升。</summary>
         private static void MaybeProbeUp(string taskId)
         {
             TaskState st = StateOf(taskId);
@@ -901,30 +903,15 @@ namespace GeZi.DownloadEngine.Transport
                 int target = st.TargetStreams;
                 int cur = st.LimitPerConn;
                 int ceiling = st.PerConnCeiling;
-                if (ceiling > 0 && ceiling < target)
+                if (ceiling <= 0 || ceiling >= target) return;
+                if (cur < ceiling) return;
+                int nextCeiling = AdaptiveTuning.NextPerConnLimit(ceiling, target);
+                if (nextCeiling > ceiling)
                 {
-                    if (cur < ceiling) return;
-                    int nextCeiling = AdaptiveTuning.NextPerConnLimit(ceiling, target);
-                    if (nextCeiling > ceiling)
-                    {
-                        st.PerConnCeiling = nextCeiling;
-                        st.GrowthCooldownUntilTicks = now + AdaptiveTuning.BackoffTicks(
-                            Math.Max(1, st.GrowthFailureStreak), TimeSpan.TicksPerSecond);
-                        log = "[h2] 每连接上限试探升到 " + nextCeiling + " 流/连接";
-                    }
-                    return;
-                }
-                if (cur >= target) return;
-                long last = st.LastStepDownTicks;
-                if (last == 0) return;
-                long baseTicks = TimeSpan.TicksPerSecond;
-                if (now - last < AdaptiveTuning.BackoffTicks(1, baseTicks)) return;
-                st.LastStepDownTicks = now;
-                int next = AdaptiveTuning.NextPerConnLimit(cur, target);
-                if (next > cur)
-                {
-                    st.LimitPerConn = next;
-                    log = "[h2] 探测回升，在途上限升到 " + next + " 流/连接";
+                    st.PerConnCeiling = nextCeiling;
+                    st.GrowthCooldownUntilTicks = now + AdaptiveTuning.BackoffTicks(
+                        Math.Max(1, st.GrowthFailureStreak), TimeSpan.TicksPerSecond);
+                    log = "[h2] 每连接上限试探升到 " + nextCeiling + " 流/连接";
                 }
             }
             if (log != null) WriteLog(log);
@@ -936,6 +923,9 @@ namespace GeZi.DownloadEngine.Transport
             TaskState st = StateOf(taskId);
             if (st.ThrottleActive || st.SuppressRetire > 0) return;
             if (st.TrialActive) return;
+            // 未学习到安全上限时不盲目倍增每连接流数：初始上限已按目标流数与初始 TCP 数分摊，
+            // 容量不足由 TuneConnections 扩 TCP 承担；否则 171→342→684 会在数秒内把单连接打爆。
+            if (Volatile.Read(ref st.PerConnCeiling) <= 0) return;
             long now = DateTime.UtcNow.Ticks;
             if (now < Interlocked.Read(ref st.GrowthCooldownUntilTicks)) return;
             int success = Interlocked.Increment(ref st.SuccessSinceRetire);
@@ -1346,17 +1336,16 @@ namespace GeZi.DownloadEngine.Transport
             Interlocked.Exchange(ref conn.Failures, 0);
         }
 
-        /// <summary>请求失败：累计到阈值就把这条连接退役。</summary>
-        private static void MarkBad(Conn conn)
+        /// <summary>请求失败：达到阈值或连接级错误立即软退役，不再等繁忙连接在途归零。</summary>
+        private static void MarkBad(Conn conn, bool connectionLevel = false)
         {
             if (conn == null || conn.Retired) return;
             // 只做「软退役」：标记之后不再分派新分片，在途的继续跑完。
             // 真正 Dispose 交给 ReviveOne —— 那里确认在途为 0 才动手。
             int failures = Interlocked.Increment(ref conn.Failures);
-            if (failures >= 2)
+            if (failures >= 2 || connectionLevel)
                 NotePressure(conn.TaskId);
-            if (failures >= FailuresBeforeRetire
-                && Volatile.Read(ref conn.InFlight) <= 1)
+            if (connectionLevel || failures >= FailuresBeforeRetire)
             {
                 conn.Retired = true;
                 StepDown(conn.TaskId);
@@ -1471,7 +1460,7 @@ namespace GeZi.DownloadEngine.Transport
                 result.Counted = true;
                 return result;
             }
-            catch
+            catch (Exception ex)
             {
                 if (cancel.IsCancellationRequested)
                 {
@@ -1479,9 +1468,9 @@ namespace GeZi.DownloadEngine.Transport
                     Release(conn);
                     throw;
                 }
-                // 交给 H2BodyStream 之前失败，属于「这条连接自己出了问题」，
-                // 累计到阈值就退役，下次换一条新的。
-                MarkBad(conn);
+                // 交给 H2BodyStream 之前失败，属于「这条连接自己出了问题」；
+                // HttpRequestException 是连接级错误，立即软退役，避免繁忙连接继续接新流反复报错。
+                MarkBad(conn, ex is HttpRequestException);
                 if (resp != null) { try { resp.Dispose(); } catch { /* 响应还没交给调用方就失败：先释放再原样抛出，释放失败不能盖住真正的错误。 */ } }
                 Release(conn);
                 throw;
@@ -1513,6 +1502,13 @@ namespace GeZi.DownloadEngine.Transport
                 AddSample(c.TaskId, bytes);
                 Interlocked.Add(ref c.BytesIn, bytes);
             }
+        }
+
+        /// <summary>响应体读取失败时上报，让连接累计失败并触发压力/退役，避免坏连接继续接新流。</summary>
+        internal static void NoteReadFailure(object conn)
+        {
+            var c = conn as Conn;
+            if (c != null) MarkBad(c);
         }
 
         /// <summary>给 归还流槽用（响应体释放时调用）。</summary>
@@ -1555,16 +1551,34 @@ namespace GeZi.DownloadEngine.Transport
 
         public override int Read(byte[] buffer, int offset, int count)
         {
-            int n = _inner.Read(buffer, offset, count);
-            if (n > 0) H2ChunkTransport.NoteRead(_conn, n);
-            return n;
+            try
+            {
+                int n = _inner.Read(buffer, offset, count);
+                if (n > 0) H2ChunkTransport.NoteRead(_conn, n);
+                return n;
+            }
+            catch (Exception ex)
+            {
+                if (!(ex is OperationCanceledException) && !(ex is ObjectDisposedException))
+                    H2ChunkTransport.NoteReadFailure(_conn);
+                throw;
+            }
         }
 
         public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct)
         {
-            int n = await _inner.ReadAsync(buffer, offset, count, ct).ConfigureAwait(false);
-            if (n > 0) H2ChunkTransport.NoteRead(_conn, n);
-            return n;
+            try
+            {
+                int n = await _inner.ReadAsync(buffer, offset, count, ct).ConfigureAwait(false);
+                if (n > 0) H2ChunkTransport.NoteRead(_conn, n);
+                return n;
+            }
+            catch (Exception ex)
+            {
+                if (!(ex is OperationCanceledException) && !(ex is ObjectDisposedException))
+                    H2ChunkTransport.NoteReadFailure(_conn);
+                throw;
+            }
         }
 
         public override void Flush() { }

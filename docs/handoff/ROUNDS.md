@@ -4149,3 +4149,19 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 9eab3fee9300c0d28c8935d4204e9c64；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
 **什么没验证**：真机 512/1024/2048 三档同文件复测（每 TCP 限速网盘 TCP 是否按 8→12→18… 增长、每 IP 限速是否失败回退并记住上限、每流限速是否无效回退、实际耗时/出错/退役）；初始每连接上限 64/128/256 是否适合夸克/八家；试探窗口/噪声/退避是否稳定；八家网盘 × 三档 × H2/h1/OpenSSL/HttpClient × 多直链/多任务 × 限速/不限速 × 大小文件/未知大小/续传/边下边看；多任务全局 TCP/主机拥塞协调仍未做。
 **下一步**：真机同文件跑标准/输出/超载三档，重点看 GeZi.log 的「试探 TCP（每连接带宽）」「带宽有效」「无提升，回退」「容量需要 TCP」「每连接上限试探」「连接自适应」「下载出错」「在途分布」与任务管理器 TCP/CPU/线程；再按八家矩阵跑全模式。
+
+---
+## 2026-12-29 第五十五轮：修分片错误（连接级立即退役 + 读失败标记 + 初始 TCP/每连接上限收敛）
+
+**现象**：1024 档夸克下载仍出现分片 `An error occurred while sending the request.` / `The read operation failed, see inner exception.`；日志显示初始 1 TCP 塞 171 路，随后 `NoteSuccess` 把上限倍增到 342，单连接在途 301 路，出错后繁忙连接仍继续接新流；压力冷却又把 `容量需要 TCP 6→12` 挡了约 29 秒。
+**根因**：初始 TCP 只按 `sqrt(MaxConnections)` 取 6 条，初始每连接 171 流过高；`NoteSuccess` 未学习安全上限也倍增；`MarkBad` 要等 `InFlight<=1` 才退役；`H2BodyStream` 读失败不标记连接；`TuneConnections` 容量扩容被压力冷却挡住。
+**改法**：
+- `AdaptiveTuning.InitialTcpCount(maxConnections)=sqrt(maxConnections)*2`，`InitialPerConnLimit` 按目标流数/初始 TCP 数反推；`SetTargetStreams` 首次初始化同时设 `DesiredConnections`（1024@48→12 TCP/86 流，512@48→12/43，2048@48→12/171；@64→16/32/64/128；@128→22/24/47/94）。
+- `NoteSuccess` 未学习 `PerConnCeiling` 时不再倍增每连接流数；`MaybeProbeUp` 只按学习上限逐步试探；`AimdTick` 受学习上限约束；`ApplyPressureLocked` 在 `LimitPerConn=1` 时也记录上限。
+- `TuneConnections` 容量不足直接扩容移到压力冷却检查之前；带宽试探仍受冷却/退避/上限约束。
+- `MarkBad` 对 `HttpRequestException` 立即软退役，累计失败达阈值即退役（不再等 `InFlight<=1`）；`H2BodyStream.Read/ReadAsync` 非取消/非 `ObjectDisposedException` 异常调用 `NoteReadFailure` 计入失败；退役只停新分派，在途跑完、归零后 Dispose。
+- 自检更新 `adaptive.initial_per_conn` 与 `h2_adaptive.desired_min` 为公式推导期望。
+**备份**：tag `backup-before-h2-error-fix-20261229`；bundle `backup/backup-before-h2-error-fix-20261229.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 4f076288c208b179cb29812c2604ceee；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+**什么没验证**：真机 512/1024/2048 三档复测（分片错误数是否下降/消失、`连接连续 3 秒零吞吐`/退役数、TCP 是否按带宽试探增长、每连接上限是否稳定、实际耗时）；2048@48 初始 171 流/TCP 是否仍触发压力；八家网盘 × 三档 × H2/h1/OpenSSL/HttpClient × 多直链/多任务 × 限速/不限速 × 大小文件/未知大小/续传/边下边看。
+**下一步**：真机同文件跑标准/输出/超载三档，重点看 GeZi.log 的「下载出错」「连接连续 3 秒零吞吐」「容量需要 TCP」「试探 TCP（每连接带宽）」「每连接上限试探」「在途分布」与任务管理器 TCP/CPU/线程；再按八家矩阵跑全模式。

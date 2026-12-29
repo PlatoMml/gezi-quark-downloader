@@ -398,8 +398,8 @@ H2ChunkTransport 的 HeaderOrNull 必须同时查 resp.Headers 与 resp.Content.
 限速不能只降流不降 TCP；降 TCP 必须先降 0 路在途流的空闲 TCP，仍有在途的标记收缩中停止分派新流、归零释放；条件恢复后流、TCP、每连接上限都要升回并继续试探。整体限速判定用本任务实测吞吐基线/方差，不按网盘写死 KB/s、固定 30 秒/60 秒/5 分钟/25% 降幅/6 秒试探/60 秒冷却；H2 由传输层按每连接实测容量控制流/连接，h1 从 1 路起步按实测加倍/二分/指数退避。多任务保持每任务独立并发，不共享总流预算；全局 TCP/主机拥塞协调尚未实现。
 位置：AdaptiveTuning、AdaptiveThrottleDetector、H2ChunkTransport、DownloadService.Chunking、FusionDownloader、DownloadPolicy、DownloadConfiguration、HttpChunkTransport、HttpClientChunkTransport。
 
-**64. 限速判定先建基线、连续两轮才升降；每连接流上限要学习安全上限（2026-12-29 实测后补）。**
-启动期基线未建立时不得判整体限速；中位数为 0 时不得把 0 B/s 全算慢；连续 2 轮系统性偏慢才进入限速，连续 2 轮回到基线均值才退出；限速至少观察 3 轮再恢复或继续降，失败计数跨轮保留并指数退避。H2 每连接流上限必须受学习到的 PerConnCeiling 约束，压力信号（429/408/5xx、连续请求错误、连接退役）限频减半并退避；繁忙连接不因少量错误立即退役；取消不记错误；TCP 容量试探按流目标/每连接上限推导，允许“容量保留”，不得用瞬时峰值当基线。
+**64. 限速判定先建基线、连续两轮才升降；每连接流上限要学习安全上限（2026-12-29 实测后补，2026-12-29 分片错误修复更新）。**
+启动期基线未建立时不得判整体限速；中位数为 0 时不得把 0 B/s 全算慢；连续 2 轮系统性偏慢才进入限速，连续 2 轮回到基线均值才退出；限速至少观察 3 轮再恢复或继续降，失败计数跨轮保留并指数退避。H2 每连接流上限必须受学习到的 PerConnCeiling 约束，压力信号（429/408/5xx、连续请求错误、连接退役）限频减半并退避；连接级错误（HttpRequestException）立即软退役，累计失败达到阈值也立即软退役（不再等繁忙连接在途归零），响应体读失败计入失败；取消不记错误；TCP 容量试探按流目标/每连接上限推导，允许“容量保留”，不得用瞬时峰值当基线。
 位置：AdaptiveThrottleDetector、AdaptiveTuning.IsSystemicSlow、DownloadService.Chunking.PreemptRound/EnterThrottleMode/ExitThrottleMode、H2ChunkTransport.ApplyPressureLocked/NoteSuccess/MaybeProbeUp/TuneConnections/MarkBad/Release/OpenAsync。
 
 **65. 禁止高并发轮询/重试风暴（2026-12-29 用户要求）。**
@@ -410,6 +410,10 @@ H2 `AcquireAsync` 的周期控制（TuneConnections/MaybeProbeUp/MaybeReviveAll/
 H2 每连接流上限受 `MaxStreamsPerConnection=96` 硬约束（协议安全边界，不是速度阈值），`LimitPerConn` 从 96 起步；`NoteSuccess`/`MaybeProbeUp`/`StreamsPerConnectionNow`/`EndThrottle`/`SetTargetStreams` 都必须夹到 96；压力学习可降到 48/24…，恢复按退避试探回 96。`TuneConnections` 容量不足（`TargetStreams > cur * perConn`）时直接按 `TcpTargetForStreams` 扩容，每次最多翻倍，不再等 3 秒试探；按 96 推导 512→6 TCP、1024→11、2048→22。禁止让 2048 档单连接塞 1024/2048 路。
 位置：H2ChunkTransport.TaskState.LimitPerConn、StreamsPerConnectionNow、NoteSuccess、MaybeProbeUp、EndThrottle、SetTargetStreams、TuneConnections。
 
-**67. 禁止把 96/64 或固定 TCP 数写死；TCP 数按每连接带宽自适应试探（2026-12-29 用户纠正）。**
-运行时每连接流上限由 `AdaptiveTuning.InitialPerConnLimit(streams, maxConnections)` 按目标流数与 MaxConnections 平方根推导初始值，再由错误反馈学习 `PerConnCeiling`；96 常量只留旧自检兼容，不得再作为运行时硬上限。TCP 数必须与流容量解耦：容量不足直接按 `TcpTargetForStreams` 扩容；容量够但当前在峰值、还有流可发时，按 `cur + max(1, cur/2)` 做有界带宽试探，3 秒窗口，只有总吞吐 > 试探前 + 标准差才保留；失败回退并指数退避，连续 2 次失败记住 `TcpScaleCeiling` 不再加；试探期间冻结每连接流上限；限速期/其他试探/全局限速已达时不试探。禁止写死 6/11/22 TCP，禁止高频试探。
-位置：AdaptiveTuning.InitialPerConnLimit、H2ChunkTransport.SetTargetStreams、TuneConnections、TrialForBandwidth、TcpScaleCeiling、NoteSuccess、MaybeProbeUp、AimdTick。
+**67. 禁止把 96/64 或固定 TCP 数写死；TCP 数按每连接带宽自适应试探（2026-12-29 用户纠正，2026-12-29 分片错误修复更新）。**
+运行时每连接流上限由 `AdaptiveTuning.InitialPerConnLimit(streams, maxConnections)` 按目标流数与初始 TCP 数反推，初始 TCP 数由 `InitialTcpCount(maxConnections)=sqrt(maxConnections)*2` 推导；`SetTargetStreams` 首次初始化同时把 `DesiredConnections` 设为初始 TCP 数；96 常量只留旧自检兼容，不得再作为运行时硬上限。未学习到 `PerConnCeiling` 时 `NoteSuccess` 不倍增每连接流数，容量不足由 `TuneConnections` 扩 TCP 承担；`MaybeProbeUp` 只按学习上限逐步试探；`AimdTick` 受学习上限约束。TCP 数必须与流容量解耦：容量不足直接按 `TcpTargetForStreams` 扩容，不受压力冷却阻塞；容量够但当前在峰值、还有流可发时，按 `cur + max(1, cur/2)` 做有界带宽试探，3 秒窗口，只有总吞吐 > 试探前 + 标准差才保留；失败回退并指数退避，连续 2 次失败记住 `TcpScaleCeiling` 不再加；试探期间冻结每连接流上限；限速期/其他试探/全局限速已达时不试探。禁止写死 6/11/22 TCP，禁止高频试探。
+位置：AdaptiveTuning.InitialTcpCount/InitialPerConnLimit、H2ChunkTransport.SetTargetStreams、TuneConnections、TrialForBandwidth、TcpScaleCeiling、NoteSuccess、MaybeProbeUp、AimdTick。
+
+**68. 分片错误 `An error occurred while sending the request` / `The read operation failed` 必须让故障连接停止接新流（2026-12-29 用户反馈后补）。**
+H2 连接级 `HttpRequestException` 立即软退役；累计失败达到阈值即软退役，不再等 `InFlight<=1`；`H2BodyStream.Read/ReadAsync` 非取消/非 `ObjectDisposedException` 异常调用 `NoteReadFailure` 计入失败并触发压力/退役；连接退役只停止新分派，在途继续跑完，Dispose 仍由 `ReviveOne/ReviveAll` 在在途归零后执行；不得因单次错误重建所有连接或高频重试。
+位置：H2ChunkTransport.MarkBad/OpenAsync/NoteReadFailure/H2BodyStream.Read/ReadAsync、ChunkDownloader.ContinueWithDelay。
