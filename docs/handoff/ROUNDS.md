@@ -4254,3 +4254,14 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 7865c858cfcca7e6c61ef6ff3ec91af7；部署版 FileVersion 2.5.1.0、ProductVersion 2.5.1+bb34a46ac3023d627f6b11e733eb7698e8208f82；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
 **什么没验证**：真机 9 任务并发 3 时右上角「未完成」是否显示 9、重启后是否 9 条都可续传、续传时 6 个等待取链是否原地接回且不重复、3 个正在下载是否不被重复启动；截图里的下载/取链灵动岛是否消失、登录/更新/续期等其他灵动岛提示是否仍正常；占位行定位/播放/删除本地隐藏与右键菜单；上千文件流式加载；八家网盘 × 三档 × 多直链/多任务 × 限速/不限速矩阵；打包未运行。
 **下一步**：真机用 9 个文件并发 3 验证「未完成」入口、重启续传全部 9 条、续传中占位行原地接回；确认其他灵动岛提示未受影响；再跑八家矩阵与打包。
+
+---
+
+## 2026-12-29 第六十四轮：修正灵动岛范围（只删取链阶段）+ 续传铺全部占位行并统一任务组
+
+**用户反馈**：只让删取链阶段的灵动岛，结果把下载阶段和统计阶段也删了；续传后只显示正在下载的 3 个任务，没轮到取链的任务不显示；续传后这些任务应属于同一组，不应显示「下载任务1/2/3」。
+**改法**：恢复统计阶段 `SetIslandStage`（含 `StartDownloadAsync` finally 清理）和下载阶段 `ShowIsland`；`ShowIsland` 开始时清掉「正在统计文件…」阶段文案；仍不调用 `SetIslandChainProgress`/`ClearIslandChainProgress`（取链阶段保持移除）。续传新增 `ResolveResumeGroup`、`CreateResumePlaceholder`、`AddResumePlaceholdersAsync`、`MarkResumePlaceholdersSkipped`、`CleanupResumePlaceholders`：`ResumePendingBatchAsync` 开始先把全部待续传任务铺成 WaitingLink 占位行（每 40 条让 UI），统一一个 `resumeGroup`（当前会话已有同路径任务则沿用其组）；`CommitResumedJobs` 接收 `resumePlaceholders`/`resumeGroup`，原地接回占位行，新行用同一组；取链失败标 Skipped，finally 清理剩余占位行。
+**备份**：tag `backup-before-resume-placeholder-fix-20261229`；bundle `backup/backup-before-resume-placeholder-fix-20261229.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 d9301823e039cfba67bcb99dc39c4acb；部署版 FileVersion 2.5.1.0、ProductVersion 2.5.1+4389494507a7e38e9e66f0fe4fd7da5d968148f3；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+**什么没验证**：真机确认统计阶段「正在统计文件…」和下载阶段「已加入下载队列」灵动岛恢复、取链阶段「下载中 N · 直链准备 X/Y」不再出现；真机续传 10 条时是否全部显示为等待取链行、是否归入同一个「下载任务N」组、取链成功的 3 条是否原地接回、失败的是否标 Skipped；重启后续传全部任务；占位行定位/播放/删除隐藏；上千文件流式加载；八家网盘矩阵；打包未运行。
+**下一步**：真机用 10 条未完成任务续传，确认任务页显示 10 行且同一组、3 条下载中 + 7 条等待取链；确认统计/下载灵动岛恢复、取链进度不再出现；再跑八家矩阵与打包。

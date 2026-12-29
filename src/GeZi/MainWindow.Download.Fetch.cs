@@ -1123,10 +1123,20 @@ namespace GeZi
             SetBusy(true);
             try
             {
+                // 🚨点下载立亮灵动岛（2026-10-29）：
+                SetIslandStage("正在统计文件…（已找到 0 个）");
                 // 🚨归属须在await前快照。
                 PanKind srcKind = DownloadPanKind;
                 ct.ThrowIfCancellationRequested();
-                var files = await CollectFilesAsync(selected, "", 0, ct);
+                // 🚨展开报「已找到几个」（2026-10-30）：
+                int foundCount = 0;
+                var files = await CollectFilesAsync(selected, "", 0, ct, () =>
+                {
+                    foundCount++;
+                    // 每5个刷一次（原20），免像卡住。
+                    if (foundCount % 5 == 1)
+                        SetIslandStage("正在统计文件…（已找到 " + foundCount + " 个）");
+                });
                 if (files.Count == 0)
                 {
                     Log("没有要下载的文件");
@@ -1165,6 +1175,12 @@ namespace GeZi
             finally
             {
                 SetBusy(false);
+                // 2026-12-27：统计阶段是持续文案——取消/无文件/异常返回时必须撤掉，否则灵动岛永远不淡出。
+                if (_islandStage != null && !_islandStageTransient)
+                {
+                    if (_islandJobs <= 0) HideIsland();
+                    else SetIslandStage(null);
+                }
             }
         }
 
@@ -1341,6 +1357,7 @@ namespace GeZi
                         Log("已加入下载队列: " + batchJobs.Count + " 个文件（复用已取链接，累计 " + queued + "/" + items.Count + "）");
                     else
                         Log("已加入下载队列: " + batchJobs.Count + " 个文件（复用已取链接）");
+                    ShowIsland(batchJobs.Count, SumJobBytes(batchJobs));
                     chain.ChunkStarted();
                     _ = RunJobsCoreAsync(batchJobs, chain);
                 }
@@ -1476,6 +1493,8 @@ namespace GeZi
                     else
                         Log("已加入下载队列: " + jobs.Count + " 个文件");
 
+                    // 下载阶段灵动岛保留；取链阶段进度已移除。
+                    ShowIsland(jobs.Count, SumJobBytes(jobs));
                     chain.ChunkStarted();
                     _ = RunJobsCoreAsync(jobs, chain);
                 }

@@ -55,6 +55,13 @@ namespace GeZi
             if (Island == null) return;
             try
             {
+                // 下载阶段开始时撤掉「正在统计文件…」阶段文案；其他灵动岛通知保留。
+                if (!string.IsNullOrEmpty(_islandStage)
+                    && _islandStage.StartsWith("正在统计文件", StringComparison.Ordinal))
+                {
+                    _islandStage = null;
+                    _islandStageTransient = false;
+                }
                 // 已经在显示 → 累加，不重新弹（用户要求"合并成一条"）
                 if (_islandOpen)
                 {

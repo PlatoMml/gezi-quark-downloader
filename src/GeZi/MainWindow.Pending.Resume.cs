@@ -549,9 +549,19 @@ namespace GeZi
             var knownSizes = new System.Collections.Concurrent.ConcurrentDictionary<PendingTask, long>();
             var resultGate = new object();
             var chain = new ChainRun(tasks.Count, tasks.Count);
+            TaskGroupRef resumeGroup = ResolveResumeGroup(tasks);
+            Dictionary<string, TaskItem> resumePlaceholders = null;
             LogDetail("续传取链批次上限 = 同时下载任务数 " + Math.Max(1, CurrentConcurrentTasks()) + "（下到哪取到哪）。");
             try
             {
+                try
+                {
+                    resumePlaceholders = await AddResumePlaceholdersAsync(tasks, resumeGroup);
+                }
+                catch
+                {
+                    // 占位行只影响显示，失败不阻止续传。
+                }
                 int pos = 0;
                 while (pos < tasks.Count)
                 {
@@ -685,11 +695,13 @@ namespace GeZi
                     }
                     if (batchJobs.Count == 0)
                     {
+                        MarkResumePlaceholdersSkipped(resumePlaceholders, batch, jobsByIndex);
                         chain.SkipChunk();
                         continue;
                     }
                     ReallocateResumeThreads(batchJobs, knownSizes, batch.Count);
-                    CommitResumedJobs(batchJobs, alloc, chain);
+                    CommitResumedJobs(batchJobs, alloc, chain, resumePlaceholders, resumeGroup);
+                    MarkResumePlaceholdersSkipped(resumePlaceholders, batch, jobsByIndex);
                     if (busy)
                     {
                         busy = false;
@@ -713,6 +725,7 @@ namespace GeZi
             {
                 // 🚨🚨 2026-11-01 修复「续传后必须刷新界面才看到任务 / 等很久没速度 / 部分任务续传失败」。
                 // 根因（startup-error.log 实锤，21:10 / 21:25 / 22:00 三次）：
+                RunOnUi(() => CleanupResumePlaceholders(resumePlaceholders));
                 if (busy) RunOnUi(() => SetBusy(false));
             }
         }
@@ -1204,8 +1217,164 @@ namespace GeZi
             }
         }
 
+        /// <summary>续传批次统一用一个任务组；当前会话已有同路径任务时沿用它的组。</summary>
+        private TaskGroupRef ResolveResumeGroup(List<PendingTask> tasks)
+        {
+            var dests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (tasks != null)
+            {
+                foreach (var p in tasks)
+                {
+                    if (p != null && !string.IsNullOrEmpty(p.Dest)) dests.Add(p.Dest);
+                }
+            }
+            if (dests.Count > 0)
+            {
+                foreach (var t in _tasks)
+                {
+                    if (t == null || t.Job == null || string.IsNullOrEmpty(t.Job.Dest)) continue;
+                    if (t.State == JobState.Completed || t.State == JobState.Failed
+                        || t.State == JobState.Cancelled || t.State == JobState.Skipped) continue;
+                    if (!dests.Contains(t.Job.Dest)) continue;
+                    return new TaskGroupRef { Id = t.TaskGroupId, Name = t.TaskGroupName };
+                }
+            }
+            return NewTaskGroupRef();
+        }
+
+        private TaskItem CreateResumePlaceholder(PendingTask p, TaskGroupRef group)
+        {
+            string dest = p != null ? (p.Dest ?? "") : "";
+            var job = new DownloadJob
+            {
+                Name = p != null && !string.IsNullOrEmpty(p.Name) ? p.Name : Path.GetFileName(dest),
+                Url = "",
+                Dest = dest,
+                ExpectedSize = p != null ? p.Size : 0,
+                PanKind = p != null ? p.PanKindValue : 0,
+                Pending = new PendingInfo
+                {
+                    PwdId = p?.PwdId,
+                    Stoken = p?.Stoken,
+                    Passcode = p?.Passcode,
+                    Fid = p?.Fid,
+                    Token = p?.Token,
+                    FromShare = p != null && p.FromShare,
+                    RelDir = p?.RelDir ?? "",
+                    Dest = dest,
+                    Size = p != null ? p.Size : 0,
+                    Md5 = p?.Md5,
+                    Sha1 = p?.Sha1,
+                    Sha256 = p?.Sha256,
+                    StartFid = p?.StartFid,
+                    ShareRelDir = p?.ShareRelDir,
+                    PanKind = p != null ? p.PanKindValue : 0,
+                    AccountTag = p?.AccountTag,
+                    ShareUrl = p?.ShareUrl,
+                    SavedFid = p?.SavedFid,
+                },
+            };
+            var item = new TaskItem(job, job.Name,
+                group != null ? group.Id : null,
+                group != null ? group.Name : null);
+            item.IsPlaceholder = true;
+            item.State = JobState.WaitingLink;
+            item.Total = job.ExpectedSize;
+            item.Done = 0;
+            item.Percent = 0;
+            return item;
+        }
+
+        /// <summary>续传开始先把所有待续传任务铺成等待取链行，避免只看到正在下载的几条。</summary>
+        private async Task<Dictionary<string, TaskItem>> AddResumePlaceholdersAsync(
+            List<PendingTask> tasks, TaskGroupRef group)
+        {
+            var map = new Dictionary<string, TaskItem>(StringComparer.OrdinalIgnoreCase);
+            var batch = new List<TaskItem>(PendingRowBatchSize);
+            if (tasks == null) return map;
+
+            var existingByDest = new Dictionary<string, TaskItem>(StringComparer.OrdinalIgnoreCase);
+            foreach (var t in _tasks)
+            {
+                if (t?.Job == null || string.IsNullOrEmpty(t.Job.Dest)) continue;
+                existingByDest[t.Job.Dest] = t;
+            }
+
+            var seenDests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < tasks.Count; i++)
+            {
+                var p = tasks[i];
+                if (p == null || string.IsNullOrEmpty(p.Dest)) continue;
+                if (!seenDests.Add(p.Dest)) continue;
+
+                TaskItem existing;
+                if (existingByDest.TryGetValue(p.Dest, out existing) && existing != null)
+                {
+                    if (existing.State == JobState.WaitingLink)
+                    {
+                        map[p.Dest] = existing;
+                        continue;
+                    }
+                    if (existing.State != JobState.Completed && existing.State != JobState.Failed
+                        && existing.State != JobState.Cancelled && existing.State != JobState.Skipped)
+                        continue;
+                }
+
+                var item = CreateResumePlaceholder(p, group);
+                map[p.Dest] = item;
+                batch.Add(item);
+                if (batch.Count >= PendingRowBatchSize)
+                {
+                    AddTaskRows(batch);
+                    batch.Clear();
+                    await Dispatcher.Yield(DispatcherPriority.Background);
+                }
+            }
+            if (batch.Count > 0) AddTaskRows(batch);
+            return map;
+        }
+
+        private void MarkResumePlaceholdersSkipped(Dictionary<string, TaskItem> placeholders,
+            List<PendingTask> batch, DownloadJob[] jobsByIndex)
+        {
+            if (placeholders == null || batch == null) return;
+            bool changed = false;
+            for (int i = 0; i < batch.Count; i++)
+            {
+                if (jobsByIndex != null && i < jobsByIndex.Length && jobsByIndex[i] != null) continue;
+                var p = batch[i];
+                if (p == null || string.IsNullOrEmpty(p.Dest)) continue;
+                TaskItem row;
+                if (!placeholders.TryGetValue(p.Dest, out row) || row == null) continue;
+                placeholders.Remove(p.Dest);
+                if (row.State != JobState.WaitingLink) continue;
+                row.Phase = "";
+                row.Error = "未取得直链";
+                row.State = JobState.Skipped;
+                changed = true;
+            }
+            if (changed) SyncTaskSideEffects();
+        }
+
+        private void CleanupResumePlaceholders(Dictionary<string, TaskItem> placeholders)
+        {
+            if (placeholders == null || placeholders.Count == 0) return;
+            bool removed = false;
+            foreach (var row in placeholders.Values)
+            {
+                if (row != null && row.State == JobState.WaitingLink)
+                {
+                    RemoveTaskRow(row);
+                    removed = true;
+                }
+            }
+            placeholders.Clear();
+            if (removed) SyncTaskSideEffects();
+        }
+
         /// <summary>续传批次提交：打印预分配、建行、一次性切回 UI 线程把任务加进去并启动。</summary>
-        private void CommitResumedJobs(List<DownloadJob> jobs, int[] alloc, ChainRun chain = null)
+        private void CommitResumedJobs(List<DownloadJob> jobs, int[] alloc, ChainRun chain = null,
+            Dictionary<string, TaskItem> resumePlaceholders = null, TaskGroupRef resumeGroup = null)
         {
             LogAllocation(jobs.Select(j => j.Threads).ToArray());
 
@@ -1217,6 +1386,14 @@ namespace GeZi
                 // 2026-12-29：WaitingLink 占位行不是活跃下载，续传时原地接回，不能当成「已有任务在跑」。
                 var liveDests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var placeholderByDest = new Dictionary<string, TaskItem>(StringComparer.OrdinalIgnoreCase);
+                if (resumePlaceholders != null)
+                {
+                    foreach (var kv in resumePlaceholders)
+                    {
+                        if (kv.Value != null && kv.Value.State == JobState.WaitingLink)
+                            placeholderByDest[kv.Key] = kv.Value;
+                    }
+                }
                 foreach (var t in _tasks)
                 {
                     if (t == null || t.Job == null || string.IsNullOrEmpty(t.Job.Dest)) continue;
@@ -1233,6 +1410,7 @@ namespace GeZi
                 // 一次性加：续传可能一次恢复几十上百条，逐条加会让分组视图反复重排
                 var resumedRows = new List<TaskItem>(jobs.Count);
                 var accepted = new List<DownloadJob>(jobs.Count);
+                var group = resumeGroup ?? NewTaskGroupRef();
                 foreach (var job in jobs)
                 {
                     if (!string.IsNullOrEmpty(job.Dest) && !liveDests.Add(job.Dest))
@@ -1246,13 +1424,13 @@ namespace GeZi
                         && placeholderByDest.TryGetValue(job.Dest, out placeholder) && placeholder != null)
                     {
                         placeholderByDest.Remove(job.Dest);
+                        if (resumePlaceholders != null) resumePlaceholders.Remove(job.Dest);
                         if (placeholder.Job != null) _taskByJob.Remove(placeholder.Job);
                         placeholder.AttachJob(job);
                         _taskByJob[job] = placeholder;
                         continue;
                     }
-                    var taskGroup = NewTaskGroupRef();
-                    resumedRows.Add(new TaskItem(job, job.Name, taskGroup.Id, taskGroup.Name));
+                    resumedRows.Add(new TaskItem(job, job.Name, group.Id, group.Name));
                 }
                 if (accepted.Count == 0)
                 {
