@@ -1028,10 +1028,11 @@ namespace GeZi
             var chain = _fidStack.ToList();   // 栈顶在前
             chain.Reverse();                  // → 根在最前
 
-            // 2026-12-26：栈与路径层数必须严格对齐（根 + N 层 = N+1 个 fid）。
-            // 不同步时旧版把越界层统统回退成 _curFid，点面包屑会跳回当前目录而路径继续变长，
-            // 面包屑就越点越重叠（115 嵌套 GeZi/t_xxx 目录实测出现）。这里以栈为准截断多余层。
-            int maxDepth = chain.Count > 0 ? chain.Count - 1 : 0;
+            // 2026-12-29：_fidStack 只存祖先 fid（不含当前目录），_pathList 存对应目录名；
+            // 正常导航两者层数相等，当前 fid 单独由 _curFid 提供。
+            // 2026-12-26 的 maxDepth = chain.Count - 1 多截了一层，导致子目录面包屑退回根目录/父目录。
+            // 这里以栈为准截断多余路径层，但上限是 chain.Count；最后一层用 _curFid 兜底。
+            int maxDepth = chain.Count;
             while (_pathList.Count > maxDepth)
                 _pathList.RemoveAt(_pathList.Count - 1);
 
@@ -1047,7 +1048,7 @@ namespace GeZi
                 list.Add(new Crumb
                 {
                     Name = _pathList[i],
-                    Fid = chain[i + 1],
+                    Fid = (i + 1 < chain.Count) ? chain[i + 1] : _curFid,
                     IsCurrent = i == _pathList.Count - 1,
                 });
             }

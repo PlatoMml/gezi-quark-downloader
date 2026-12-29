@@ -4220,3 +4220,14 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（`log.h1_detail`/`log.h2_detail` PASS）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 3a060d7826ffa9c69165e3f281c6c0a9；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
 **什么没验证**：真机复测界面「详细」是否显示 `[h2] ... 协议识别`、`[h1] ... 协议识别`、首条 `[?]` 是否消失、连接中断是否变 `[信息]` 且带内层 HResult；八家网盘 × 三档矩阵；透明重试未做。
 **下一步**：真机跑一次夸克 H2 host 与 H1 host，确认详细日志协议标签和错误日志变化；透明重试另开一轮，先解决 WinHttpHandler 测试挂起再改。
+
+---
+## 2026-12-29 第六十一轮：修面包屑少一层（子目录显示根目录/父目录）
+
+**用户反馈**：明明在子目录，面包屑只显示「根目录」。
+**根因**：`BuildCrumbs` 的 `_fidStack` 只存祖先 fid（不含当前目录），`_pathList` 存对应目录名；2026-12-26 `e9b2c8c` 用 `maxDepth = chain.Count - 1` 截断多截一层，深度 1 把 `_pathList` 清空，深度 2 把父目录当当前目录；同时 `Fid = chain[i + 1]` 去掉了 `_curFid` 兜底。
+**改法**：`maxDepth` 改为 `chain.Count`；最后一层 `Fid` 恢复 `(i + 1 < chain.Count) ? chain[i + 1] : _curFid`；保留 2026-12-26 的 `sameDir` 防重复加载。
+**备份**：tag `backup-before-breadcrumb-fix-20261229`；bundle `backup/backup-before-breadcrumb-fix-20261229.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 87169d35f32e3219686062967900dc76；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+**什么没验证**：界面手工点进子目录/多层目录/点面包屑/上级/收藏钻取/115 嵌套目录；`CurrentShareRelDir` 在子目录下载/收藏时是否恢复完整相对路径；八家网盘矩阵。
+**下一步**：真机点进两层目录确认面包屑显示「根目录 / A / B」，再点面包屑/上级确认跳转正确；在子目录下载一个文件确认保存路径带子目录；回归 115 嵌套目录。

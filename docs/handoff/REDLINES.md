@@ -433,3 +433,7 @@ H1 连接级失败按窗口累计，阈值 `H1FailurePressureThreshold` 按当�
 **72. 协议识别日志必须可见，`[?]` 不得作为首条摘要打印；连接级自动重试日志不刷 `[错误]`（2026-12-29 用户反馈后补）。**
 `LogClassify.TracePrefixes` 不得包含 `[h2]`；`[h1]`/`[h2]` 协议识别与连接池摘要按专业级进「详细」视图；`[?]` 归诊断级；`MaybeReportPool` 在 `ProtocolState.Protocol == Unknown` 时直接返回，等 `MarkHostProtocol` 识别后再打摘要。`ChunkDownloader` 对 `HttpRequestException`/`SocketException` 的可重试连接中断记 `[信息] 分片 N 连接中断，准备重试，...` 并带内层异常类型/HResult/消息（截断 400 字）；其他 momentum 错误仍记 `[错误]`。不得把 `[h2]` 再放回诊断前缀，不得在协议未识别时打印 `[?]` 摘要。
 位置：LogClassify.TracePrefixes、H2ChunkTransport.MaybeReportPool、ChunkDownloader.Download/DescribeNetworkError。
+
+**73. 面包屑层数必须按「祖先栈 + 当前 fid」计算，不能把 `_fidStack` 当成含当前目录（2026-12-29 用户反馈后补）。**
+`_fidStack` 只存祖先 fid（不含当前目录），`_pathList` 存对应目录名，正常导航两者层数相等；`BuildCrumbs` 的截断上限是 `chain.Count`，不是 `chain.Count - 1`；最后一层 `Fid` 必须用 `_curFid` 兜底（`(i + 1 < chain.Count) ? chain[i + 1] : _curFid`）。禁止再出现 `maxDepth = chain.Count - 1` 或 `Fid = chain[i + 1]` 无兜底，否则子目录面包屑会退回根目录/父目录，并连带截断 `CurrentShareRelDir`。
+位置：MainWindow.Browse.Files.BuildCrumbs、OnBreadcrumbClick、EnterFolder、OnUp、MainWindow.Browse.CurrentShareRelDir。
