@@ -70,6 +70,7 @@ namespace GeZi.DownloadEngine.Transport
             public int PreThrottleDesiredConnections;
             public int PreThrottleLimitPerConn;
             public long LastPoolReportTicks;
+            public long LastAcquireTickTicks;
         }
 
         private static readonly ConcurrentDictionary<string, TaskState> _taskStates =
@@ -320,20 +321,28 @@ namespace GeZi.DownloadEngine.Transport
             return perConn;
         }
 
-        /// <summary>当前这次分派实际允许的「每连接在途流数」= 本 pool 均摊配额，再与实测刹车上限取小。</summary>
+        /// <summary>当前这次分派实际允许的「每连接在途流数」= 本 pool 均摊配额，再与实测刹车上限取小；无锁读避免高并发取槽时锁竞争。</summary>
         private static int StreamsPerConnectionNow(string taskId)
         {
             TaskState st = StateOf(taskId);
-            lock (st.Sync)
-            {
-                int streams = TargetStreamsPerPoolLocked(st);
-                int conns = DesiredConnectionsPerPoolLocked(st);
-                int perConn = (streams + conns - 1) / conns;
-                if (perConn < 1) perConn = 1;
-                int brake = st.LimitPerConn;
-                if (brake < 1) brake = 1;
-                return perConn < brake ? perConn : brake;
-            }
+            int pools = Volatile.Read(ref st.PoolCount);
+            if (pools < 1) pools = 1;
+            int streams = Volatile.Read(ref st.TargetStreams);
+            if (streams < 1) streams = 1;
+            int perPool = (streams + pools - 1) / pools;
+            if (perPool < 1) perPool = 1;
+            int desired = Volatile.Read(ref st.DesiredConnections);
+            int maxConn = Volatile.Read(ref st.MaxConnectionsForTask);
+            if (maxConn < 1) maxConn = MaxConnections;
+            if (desired < pools) desired = pools;
+            if (desired > maxConn) desired = maxConn;
+            int conns = (desired + pools - 1) / pools;
+            if (conns < 1) conns = 1;
+            int perConn = (perPool + conns - 1) / conns;
+            if (perConn < 1) perConn = 1;
+            int brake = Volatile.Read(ref st.LimitPerConn);
+            if (brake < 1) brake = 1;
+            return perConn < brake ? perConn : brake;
         }
 
         /// <summary>连续失败几次就判定这条连接坏了、换一条新建的。</summary>
@@ -414,14 +423,18 @@ namespace GeZi.DownloadEngine.Transport
         private static void StepDown(string taskId)
         {
             TaskState st = StateOf(taskId);
-            lock (st.Sync) ApplyPressureLocked(st, DateTime.UtcNow.Ticks);
+            long now = DateTime.UtcNow.Ticks;
+            if (now < Interlocked.Read(ref st.GrowthCooldownUntilTicks)) return;
+            lock (st.Sync) ApplyPressureLocked(st, now);
         }
 
         /// <summary>429/5xx/408 等服务端压力信号：降每连接流上限并退避，不把压力当成本地慢连接。</summary>
         private static void NotePressure(string taskId)
         {
             TaskState st = StateOf(taskId);
-            lock (st.Sync) ApplyPressureLocked(st, DateTime.UtcNow.Ticks);
+            long now = DateTime.UtcNow.Ticks;
+            if (now < Interlocked.Read(ref st.GrowthCooldownUntilTicks)) return;
+            lock (st.Sync) ApplyPressureLocked(st, now);
         }
 
         private static long _lastReviveTicks;
@@ -861,13 +874,17 @@ namespace GeZi.DownloadEngine.Transport
         private static void NoteSuccess(string taskId)
         {
             TaskState st = StateOf(taskId);
+            if (st.ThrottleActive || st.SuppressRetire > 0) return;
+            long now = DateTime.UtcNow.Ticks;
+            if (now < Interlocked.Read(ref st.GrowthCooldownUntilTicks)) return;
+            int success = Interlocked.Increment(ref st.SuccessSinceRetire);
+            int threshold = Math.Max(1, Volatile.Read(ref st.LimitPerConn));
+            if (success < threshold) return;
             lock (st.Sync)
             {
                 if (st.ThrottleActive || st.SuppressRetire > 0) return;
-                long now = DateTime.UtcNow.Ticks;
+                now = DateTime.UtcNow.Ticks;
                 if (now < st.GrowthCooldownUntilTicks) return;
-                st.SuccessSinceRetire++;
-                int threshold = Math.Max(1, st.LimitPerConn);
                 if (st.SuccessSinceRetire < threshold) return;
                 st.SuccessSinceRetire = 0;
                 int cur = st.LimitPerConn;
@@ -1134,18 +1151,26 @@ namespace GeZi.DownloadEngine.Transport
             return new Conn { Client = client, Host = host, TaskId = taskId ?? "" };
         }
 
-        /// <summary>取一条连接并占用一个流槽；不超目标扩容，不绕过每连接 limit。</summary>
+        /// <summary>取一条连接并占用一个流槽；周期控制每 200ms 最多跑一次，满载等待指数退避，避免 2048 worker 疯狂轮询。</summary>
         private async Task<Conn> AcquireAsync(string host, string taskId, CancellationToken cancel)
         {
             List<Conn> pool = PoolOf(host, taskId);
+            TaskState st = StateOf(taskId);
+            int waitMs = 50;
 
             while (true)
             {
-                TuneConnections(taskId);
-                MaybeProbeUp(taskId);
-                MaybeReviveAll();
-                AimdTick(taskId);
-                MaybeReportPool(host, pool, taskId);
+                long now = DateTime.UtcNow.Ticks;
+                long lastTick = Interlocked.Read(ref st.LastAcquireTickTicks);
+                if (now - lastTick >= TimeSpan.TicksPerMillisecond * 200
+                    && Interlocked.CompareExchange(ref st.LastAcquireTickTicks, now, lastTick) == lastTick)
+                {
+                    TuneConnections(taskId);
+                    MaybeProbeUp(taskId);
+                    MaybeReviveAll();
+                    AimdTick(taskId);
+                    MaybeReportPool(host, pool, taskId);
+                }
                 int limit = StreamsPerConnectionNow(taskId);
                 List<Conn> scan;
                 lock (_gate) scan = new List<Conn>(pool);
@@ -1168,15 +1193,16 @@ namespace GeZi.DownloadEngine.Transport
                     try { c.Slots.Release(); } catch (ObjectDisposedException) { /* 槽位归还失败不影响下一次重试。 */ }
                 }
 
-                if (Grow(pool, host, taskId)) continue;
+                if (Grow(pool, host, taskId)) { waitMs = 50; continue; }
 
                 Conn revived;
                 lock (_gate) revived = ReviveOne(pool, host, taskId);
-                if (revived != null) continue;
+                if (revived != null) { waitMs = 50; continue; }
 
                 // 所有目标连接都在 limit 上：等待流完成释放槽位，不扩 TCP、不绕过 limit。
                 // 每连接流上限由 NoteSuccess/AIMD/ProbeUp 按实测逐步放开，不在满载时兜底顶满。
-                await Task.Delay(50, cancel).ConfigureAwait(false);
+                await Task.Delay(waitMs, cancel).ConfigureAwait(false);
+                if (waitMs < 500) waitMs = Math.Min(500, waitMs * 2);
             }
         }
 

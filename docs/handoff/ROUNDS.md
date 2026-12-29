@@ -4121,3 +4121,12 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 1c12482f6ad3d7d94345fa1e02da7123；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
 **什么没验证**：真机同文件 1024/512 复测（限速次数是否下降、是否还出现阈值 0 B/s 误判、每连接上限学习是否稳定、TCP 容量试探是否过扩、下载出错/退役数是否下降、实际耗时）；八家网盘 × 16/32/64/128/256/512/1024/2048 × H2/h1/OpenSSL/HttpClient × 多直链/多任务 × 限速/不限速/高速 × 大小文件/未知大小/续传/边下边看；h1/OpenSSL/HttpClient 未受本轮 H2 改动影响但未复测。
 **下一步**：真机同文件再跑 1024/512，重点看 GeZi.log 的「整体限速中」「限速：」「连接自适应」「每连接上限试探」「下载出错」「在途分布」与任务管理器 TCP；再按八家矩阵跑全模式。
+
+---
+## 2026-12-29 第五十二轮：三档位覆盖与禁止高并发轮询/重试风暴
+
+**用户要求**：档位一共 3 个（标准 512 / 输出 1024 / 超载 2048），不能只测 512/1024；不要同一个操作一下子疯狂刷导致性能和网络消耗。
+**改法**：H2 `AcquireAsync` 的周期控制改为每 200ms 最多跑一次（TuneConnections/MaybeProbeUp/MaybeReviveAll/AimdTick/MaybeReportPool），满载等待从固定 50ms 改为 50→100→200→400→500ms 指数退避；`StreamsPerConnectionNow` 改无锁读；`NoteSuccess` 成功计数走快路径；`StepDown`/`NotePressure` 先无锁检查退避；`ChunkDownloader` 重试退避加按分片号确定性抖动（最多 +25%，封顶 5000ms），避免同批失败分片同一毫秒重试；自检补 2048 档起始流/TCP 目标断言。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 5559a9b61a2f1e59a5e0132034dea66a；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+**什么没验证**：真机 512/1024/2048 三档同文件复测（限速次数、每连接上限学习、TCP 容量试探、下载出错/退役、实际耗时）；2048 档实际 TCP/每连接流上限；轮询退避后的 CPU/唤醒/锁竞争；重试抖动是否打散同批失败；八家网盘 × 三档 × H2/h1/OpenSSL/HttpClient × 多直链/多任务 × 限速/不限速 × 大小文件/未知大小/续传/边下边看。
+**下一步**：真机同文件跑标准/输出/超载三档，重点看 GeZi.log 的「整体限速中」「限速：」「连接自适应」「每连接上限试探」「下载出错」「在途分布」与任务管理器 TCP/CPU/线程；再按八家矩阵跑全模式。

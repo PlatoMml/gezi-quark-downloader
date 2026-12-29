@@ -5155,6 +5155,8 @@ namespace GeZi.SelfTest
                 "多路复用通道起始应直接用用户上限，由传输层按每连接容量放开");
             Check("adaptive.initial_h1", AdaptiveTuning.InitialStreamTarget(false, 1024) == 1,
                 "单连接通道应从最小单元起步");
+            Check("adaptive.initial_h2_2048", AdaptiveTuning.InitialStreamTarget(true, 2048) == 2048,
+                "超载档 2048 起始流应直接用用户上限");
             Check("adaptive.double", AdaptiveTuning.DoubleUp(3, 10) == 6 && AdaptiveTuning.DoubleUp(8, 10) == 10,
                 "加倍试探应受上限夹取");
             Check("adaptive.halve", AdaptiveTuning.HalveDown(5) == 2 && AdaptiveTuning.HalveDown(1) == 1,
@@ -5166,8 +5168,9 @@ namespace GeZi.SelfTest
                 && !AdaptiveTuning.Improved(103, 100, 5),
                 "试探提升必须超过基线均值 + 标准差，不能写死 5%");
             Check("adaptive.tcp_target", AdaptiveTuning.TcpTargetForStreams(1024, 64, 48) == 16
-                && AdaptiveTuning.TcpTargetForStreams(1024, 1024, 48) == 1,
-                "TCP 目标应由流目标与实测每连接容量推导");
+                && AdaptiveTuning.TcpTargetForStreams(1024, 1024, 48) == 1
+                && AdaptiveTuning.TcpTargetForStreams(2048, 64, 48) == 32,
+                "TCP 目标应由流目标与实测每连接容量推导，2048 档同样成立");
             Check("adaptive.scaled_tcp", AdaptiveTuning.ScaledTcpTarget(8, 1024, 512, 48) == 4
                 && AdaptiveTuning.ScaledTcpTarget(1, 1024, 512, 48) == 1,
                 "限速时 TCP 目标应按流目标下降比例同步收缩");

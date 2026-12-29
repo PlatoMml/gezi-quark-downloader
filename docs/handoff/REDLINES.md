@@ -401,3 +401,7 @@ H2ChunkTransport 的 HeaderOrNull 必须同时查 resp.Headers 与 resp.Content.
 **64. 限速判定先建基线、连续两轮才升降；每连接流上限要学习安全上限（2026-12-29 实测后补）。**
 启动期基线未建立时不得判整体限速；中位数为 0 时不得把 0 B/s 全算慢；连续 2 轮系统性偏慢才进入限速，连续 2 轮回到基线均值才退出；限速至少观察 3 轮再恢复或继续降，失败计数跨轮保留并指数退避。H2 每连接流上限必须受学习到的 PerConnCeiling 约束，压力信号（429/408/5xx、连续请求错误、连接退役）限频减半并退避；繁忙连接不因少量错误立即退役；取消不记错误；TCP 容量试探按流目标/每连接上限推导，允许“容量保留”，不得用瞬时峰值当基线。
 位置：AdaptiveThrottleDetector、AdaptiveTuning.IsSystemicSlow、DownloadService.Chunking.PreemptRound/EnterThrottleMode/ExitThrottleMode、H2ChunkTransport.ApplyPressureLocked/NoteSuccess/MaybeProbeUp/TuneConnections/MarkBad/Release/OpenAsync。
+
+**65. 禁止高并发轮询/重试风暴（2026-12-29 用户要求）。**
+H2 `AcquireAsync` 的周期控制（TuneConnections/MaybeProbeUp/MaybeReviveAll/AimdTick/MaybeReportPool）每 200ms 最多跑一次，不得每个 worker 每次取槽都跑；满载等待必须指数退避（50→100→200→400→500ms），不得 2048 worker 每 50ms 轮询；`StreamsPerConnectionNow` 无锁读，`NoteSuccess` 成功计数快路径，`StepDown`/`NotePressure` 先无锁检查退避；重试退避必须按分片号加确定性抖动，避免同批失败分片同一毫秒重试。
+位置：H2ChunkTransport.AcquireAsync/StreamsPerConnectionNow/NoteSuccess/StepDown/NotePressure、ChunkDownloader.ContinueWithDelay。

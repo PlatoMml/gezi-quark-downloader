@@ -250,8 +250,19 @@ internal class ChunkDownloader
         if (delay > _configuration.RetryMaxDelayMs)
             delay = _configuration.RetryMaxDelayMs;
 
+        // 同一批失败分片不要同一毫秒一起重试：按分片号做确定性抖动，最多再加 25%。
+        int jitter = 0;
+        if (delay > 0)
+        {
+            string id = Chunk.Id ?? "";
+            int hash = 17;
+            for (int i = 0; i < id.Length; i++) hash = unchecked(hash * 31 + id[i]);
+            int spread = (int)Math.Min(delay / 4, 5000);
+            if (spread > 0) jitter = (int)((uint)hash % (uint)(spread + 1));
+        }
+
         // 退避期间响应取消，免卡在等待
-        await Task.Delay((int)delay, cancelToken).ConfigureAwait(false);
+        await Task.Delay((int)delay + jitter, cancelToken).ConfigureAwait(false);
 
         // 读超时放大，免「正常但慢」误判超时
         Chunk.Timeout += _timeoutIncrement;
