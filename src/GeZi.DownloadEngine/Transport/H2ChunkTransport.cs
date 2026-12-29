@@ -818,6 +818,8 @@ namespace GeZi.DownloadEngine.Transport
         /// <summary>每 20 秒打一次连接池摘要；不再按连接数打印整条在途分布，避免 512/2048 档日志线性膨胀。</summary>
         private static void MaybeReportPool(PoolState pool, string taskId, bool force = false)
         {
+            if (pool == null || pool.ProtocolState == null) return;
+            if (pool.ProtocolState.Protocol == (int)HostProtocol.Unknown) return;
             TaskState st = StateOf(taskId);
             long now = DateTime.UtcNow.Ticks;
             lock (st.Sync)

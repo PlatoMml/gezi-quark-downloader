@@ -184,7 +184,12 @@ internal class ChunkDownloader
         // 2026-12-04 T17：顺序勿反。
         catch (Exception error) when (error.IsMomentumError() && Chunk.CanTryAgainOnFailover())
         {
-            _logger?.LogError(error, $"分片 {Chunk.Id} 下载出错，准备重试");
+            bool connectionError = error is System.Net.Http.HttpRequestException
+                || error is System.Net.Sockets.SocketException;
+            if (connectionError)
+                _logger?.LogInfo($"分片 {Chunk.Id} 连接中断，准备重试，{DescribeNetworkError(error)}");
+            else
+                _logger?.LogError(error, $"分片 {Chunk.Id} 下载出错，准备重试");
 
             // 2026-11-14 熔断：连续数轮零字节则收手。
             // CDN 限 0 的连接会在失败→退避→重连→再失败里打转。
@@ -225,6 +230,21 @@ internal class ChunkDownloader
 
             await Task.Yield();
         }
+    }
+
+    private static string DescribeNetworkError(Exception error)
+    {
+        if (error == null) return "";
+        string text = error.Message ?? "";
+        Exception inner = error.InnerException;
+        for (int depth = 0; inner != null && depth < 2; depth++)
+        {
+            text += "；内层 " + inner.GetType().Name + " HResult=0x" + inner.HResult.ToString("X8");
+            if (!string.IsNullOrEmpty(inner.Message)) text += " " + inner.Message;
+            inner = inner.InnerException;
+        }
+        if (text.Length > 400) text = text.Substring(0, 400);
+        return text;
     }
 
     private async Task<Chunk> ContinueWithDelay(Request request, PauseToken pause, CancellationToken cancelToken)

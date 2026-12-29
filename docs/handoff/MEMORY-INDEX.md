@@ -87,3 +87,4 @@
 ## 索引的维护
 
 新增一轮记忆后，只需在 `ROUNDS.md` 追加该轮的 15 行摘要；本索引按"主题 + 时效性"更新，不逐份罗列。
+| D25 | 旧实现「`[h2]` 在诊断前缀里被界面隐藏；协议未识别时先打 `[?]` 摘要；连接级发送失败每条记 `[错误]`」 | 2026-12-29 起 `TracePrefixes` 移除 `[h2]`、加入 `[?]`；`MaybeReportPool` 协议 Unknown 直接返回；`[h1]/[h2]` 协议识别与摘要进详细视图；`ChunkDownloader` 对 `HttpRequestException`/`SocketException` 自动重试改记 `[信息]` 并带内层 HResult，其他 momentum 错误仍 `[错误]`；透明重试未做 | 🔴 照旧实现会看到 `[?]` 却看不到 h2、连接中断刷错误 |

@@ -4209,3 +4209,14 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（新增 H1 失败压力/冷却/再次降/试探回退/空闲收缩/不收缩/活跃归零、`chunk_retry_defer` 的 HttpRequestException 与 OCE 回队冷却、`chunk.cool_ms`、`h1_loop.protocol_label`）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 0347d13f80c63086abc6c5a9e7a6c779；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
 **什么没验证**：真机 H1 512/1024/2048 复测（178 条错误爆发是否下降、384 条空闲 TCP 是否收缩、速度/握手/线程/句柄/限速降恢复）；真机 H2 三档（共享 worker/重试/日志/OCE 修复生效，但 H2 空闲连接收缩未改）；八家网盘 × 三档 × 多直链/多任务 × 限速/不限速 × 大小文件/未知大小/续传/边下边看矩阵；H1 2048 档 1:1 到 2048 TCP；H1 回退路径；115 URL `c`、迅雷 8/16 的 503 边界、天翼下载 host 是否需 IPv4、PikPak 代理下 H2/H1、UC 下载 TLS 指纹、`--h2bench` 真机；本机 .NET TLS 沙盒不可用。
 **下一步**：真机先跑夸克 H1 host `dl-pc-zb.pds.quark.cn` 512/1024/2048，重点看 `[h1] 连接失败压力`、`[h1] 连接收缩`、`[h1] 连接自适应`、`[?]` 首行、`通道 HTTP/1.1`、`下载出错`/`同类`、`[严重]` 与任务管理器 TCP/句柄/线程；再跑 H2 三档和八家矩阵。
+
+---
+## 2026-12-29 第六十轮：修 `[?]` 首条摘要、`[h2]` 被界面隐藏、连接中断刷 `[错误]`
+
+**用户反馈**：日志首行出现 `[?]`；界面日志看不到 h1/h2；`分片 N 下载出错，准备重试，An error occurred while sending the request.` 刷错误。
+**改法**：`LogClassify.TracePrefixes` 移除 `[h2]`、加入 `[?]`，让 `[h1]/[h2]` 协议识别与连接池摘要进「详细」视图；`MaybeReportPool` 在协议 `Unknown` 时直接返回，不再打印首条 `[?]` 摘要；`ChunkDownloader` 对 `HttpRequestException`/`SocketException` 的可重试连接中断改记 `[信息] 分片 N 连接中断，准备重试，...` 并带内层异常类型/HResult/消息（截断 400 字），其他 momentum 错误仍记 `[错误]`；自检更新 `log.trace` 用例并新增 `log.h1_detail`/`log.h2_detail`。
+**未做**：`OpenAsync` 透明重试本轮试过但测试卡在 `WinHttpHandler` 对断连/非法响应不返回，已完整撤回，未保留代码；本轮只改日志，不改下载协议/重试逻辑。
+**备份**：tag `backup-before-log-retry-fix-20261229`；bundle `backup/backup-before-log-retry-fix-20261229.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（`log.h1_detail`/`log.h2_detail` PASS）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 3a060d7826ffa9c69165e3f281c6c0a9；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+**什么没验证**：真机复测界面「详细」是否显示 `[h2] ... 协议识别`、`[h1] ... 协议识别`、首条 `[?]` 是否消失、连接中断是否变 `[信息]` 且带内层 HResult；八家网盘 × 三档矩阵；透明重试未做。
+**下一步**：真机跑一次夸克 H2 host 与 H1 host，确认详细日志协议标签和错误日志变化；透明重试另开一轮，先解决 WinHttpHandler 测试挂起再改。

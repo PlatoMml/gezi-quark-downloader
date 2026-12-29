@@ -6135,7 +6135,7 @@ namespace GeZi.SelfTest
         {
             string[] trace =
             {
-                "[调试] 分片 3 连接租约续期", "[警告] 降速", "[h2] 档位 2",
+                "[调试] 分片 3 连接租约续期", "[警告] 降速", "[?] 协议待识别",
                 "[诊断] 切换网盘", "[信息] 续传命中扫描", "[信息] 收尾长度核对",
                 "[卡顿] UI 线程 800ms", "[慢操作] 目录加载 2.1s", "[资源] 句柄 1200",
                 "普通行里带连接租约",
@@ -6152,6 +6152,16 @@ namespace GeZi.SelfTest
                     "诊断前缀即使被当专业级上报，也要降到 Trace：" + t);
             }
 
+            Check("log.h1_detail",
+                !GeZi.Core.Support.LogClassify.IsDiagnosticOnly("[h1] host 协议识别：HTTP/1.1")
+                && GeZi.Core.Support.LogClassify.Of("[h1] host 协议识别：HTTP/1.1", detail: true)
+                    == GeZi.Core.Support.LogLevel.Detail,
+                "H1 协议识别行应进详细视图");
+            Check("log.h2_detail",
+                !GeZi.Core.Support.LogClassify.IsDiagnosticOnly("[h2] host 协议识别：HTTP/2")
+                && GeZi.Core.Support.LogClassify.Of("[h2] host 协议识别：HTTP/2", detail: true)
+                    == GeZi.Core.Support.LogLevel.Detail,
+                "H2 协议识别行应进详细视图");
             Check("log.daily_is_daily",
                 GeZi.Core.Support.LogClassify.Of("已加入队列：a.bin", detail: false)
                     == GeZi.Core.Support.LogLevel.Daily,

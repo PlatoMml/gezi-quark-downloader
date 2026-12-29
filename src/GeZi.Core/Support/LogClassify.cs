@@ -23,7 +23,7 @@ namespace GeZi.Core.Support
         /// <summary>这几类前缀只进诊断包，不上面向用户的「简单」「详细」两个视图。</summary>
         private static readonly string[] TracePrefixes =
         {
-            "[调试]", "[警告]", "[h2]", "[诊断]",
+            "[调试]", "[警告]", "[?]", "[诊断]",
             "[信息] 续传命中", "[信息] 收尾",
             "[卡顿]", "[慢操作]", "[资源]",
         };
