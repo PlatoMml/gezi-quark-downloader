@@ -11,7 +11,7 @@
       "gezi.application": {
         "type": "Project",
         "dependencies": {
-          "GeZi.Core": "[2.5.0, )"
+          "GeZi.Core": "[2.5.1, )"
         }
       },
       "gezi.core": {
@@ -20,13 +20,13 @@
       "gezi.downloadengine": {
         "type": "Project",
         "dependencies": {
-          "GeZi.Core": "[2.5.0, )"
+          "GeZi.Core": "[2.5.1, )"
         }
       },
       "gezi.providers": {
         "type": "Project",
         "dependencies": {
-          "GeZi.Core": "[2.5.0, )"
+          "GeZi.Core": "[2.5.1, )"
         }
       }
     },

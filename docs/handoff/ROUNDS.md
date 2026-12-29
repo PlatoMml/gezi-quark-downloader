@@ -4231,3 +4231,14 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 87169d35f32e3219686062967900dc76；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
 **什么没验证**：界面手工点进子目录/多层目录/点面包屑/上级/收藏钻取/115 嵌套目录；`CurrentShareRelDir` 在子目录下载/收藏时是否恢复完整相对路径；八家网盘矩阵。
 **下一步**：真机点进两层目录确认面包屑显示「根目录 / A / B」，再点面包屑/上级确认跳转正确；在子目录下载一个文件确认保存路径带子目录；回归 115 嵌套目录。
+
+---
+
+## 2026-12-29 第六十二轮：任务页显示待取链任务 + 流式加载 + 版本 2.5.1
+
+**用户要求**：任务界面也要显示还没轮到取链的任务（7 个任务并发 3 时全部可见，不能让用户以为出问题了）；做流式加载，避免一次加入上千个任务卡住任务页；版本号更新为 2.5.1。
+**改法**：新增 `JobState.WaitingLink`；`TaskItem` 支持待取链占位行（`AttachJob` 原地接真实任务、`CanLocate`/`CanPlay` 对占位行返回 false、`StatusText` 显示「等待取链」/「正在取链」/「正在准备」）；任务页暂停按钮在 WaitingLink 时隐藏，定位按钮按 `CanLocate` 隐藏，右键菜单 `TaskLocateItem`/`TaskDeleteLocalItem` 对占位行隐藏；「进行中」筛选与计数包含 WaitingLink；`OnTaskPauseResume` 跳过 WaitingLink；`HasLiveTaskRows` 包含 WaitingLink；底部状态栏显示「N 个等待取链」；`SyncPendingCore` 轻量指纹排除 `SkipPersist` 占位行。`MainWindow.Download.Fetch.cs` 新增 `PendingRowKey`、`CreatePendingTaskItem`、`AddPendingRowsStreamingAsync`（每 40 条 `AddTaskRows` 后 `await Dispatcher.Yield(DispatcherPriority.Background)`）、`AttachPendingRow`、`MarkPendingRowsSkipped`、`CleanupPendingRows`，接入 `QueueInChunksAsync` 与 `StartDownloadFromItems`：先流式铺全部待取链行，取链/准备时原地 `AttachJob` 接上真实任务，未取得直链/本地已存在标 `Skipped`，取消/异常清理剩余 WaitingLink 行。版本号更新 2.5.1：5 个 csproj `<Version>`、`AboutWindow.xaml.cs` 回退值、`src/GeZi/packages.lock.json` 与 `tests/GeZi.SelfTest/packages.lock.json` 项目引用、`tools/package_release.py` 的 `RELEASE-2.5.1.md`、`README.md`、`使用手册.md`，新建 `RELEASE-2.5.1.md`（保留 `RELEASE-2.5.0.md` 历史文件）。
+**备份**：tag `backup-before-pending-tasks-20261229`；bundle `backup/backup-before-pending-tasks-20261229.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 a745a1f14138b160ab4472ebc451a552；部署版 FileVersion 2.5.1.0、ProductVersion 2.5.1+1932d249db402b397380a3001b2efa7c4d455374（构建时 HEAD 仍为 1932d24）；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
+**什么没验证**：真机界面并发 3 选 7 个文件时任务页是否显示 7 行（3 个下载中 + 4 个等待取链/正在取链）、分组头与底部「正在下载 3 个任务 · 4 个等待取链」；上千文件流式加载的实际流畅度、可滚动与分批出现；占位行原地接上真实任务是否不重复/不丢行；待取链行暂停/取消/定位/删除菜单隐藏与右键菜单是否出现空菜单；「进行中」筛选/「全部」计数、关闭保护/托盘/切换账号对等待取链行的行为；关于页 `v2.5.1` 与 `GeZi.log` 启动版本；打包 `python tools/package_release.py --from-build --out artifacts` 未运行，`RELEASE-2.5.1.md` 与 `package_release.py` 的 DOC_FILES 尚未实际打包验证；八家网盘 × 三档 × 多直链/多任务 × 限速/不限速矩阵、H1/H2 真机复测仍未做。
+**下一步**：真机先验证 7 任务并发 3 的待取链显示与上千文件流式加载，再验证占位行菜单/筛选/关闭保护/关于页；提交后如需 ProductVersion 带新提交哈希，重新 Rebuild + 部署一次；补跑打包与八家矩阵。

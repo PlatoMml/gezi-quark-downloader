@@ -279,7 +279,8 @@ namespace GeZi
             {
                 return _tasks.Any(t => t != null && (
                     t.State == JobState.Downloading || t.State == JobState.Queued
-                    || t.State == JobState.Paused || t.State == JobState.Cancelling));
+                    || t.State == JobState.Paused || t.State == JobState.Cancelling
+                    || t.State == JobState.WaitingLink));
             }
             catch
             {

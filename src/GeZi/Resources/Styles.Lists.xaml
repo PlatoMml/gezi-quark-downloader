@@ -304,6 +304,9 @@
                         <DataTrigger Binding="{Binding State}" Value="Cancelled">
                             <Setter Property="Visibility" Value="Collapsed"/>
                         </DataTrigger>
+                        <DataTrigger Binding="{Binding State}" Value="WaitingLink">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                        </DataTrigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>

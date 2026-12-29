@@ -94,6 +94,203 @@ namespace GeZi
             return all;
         }
 
+        private const int PendingRowBatchSize = 40;
+
+        private static string PendingRowKey(string fid, string relDir, string name)
+        {
+            return (fid ?? "") + "|" + (relDir ?? "") + "|" + (name ?? "");
+        }
+
+        private static string PendingRowKey(ShareFileItem f)
+        {
+            return f == null ? "" : PendingRowKey(f.Fid, f.RelDir, f.Name);
+        }
+
+        private static string PendingRowKey(DownloadItem it)
+        {
+            return it == null ? "" : PendingRowKey(it.Fid, it.RelDir, it.Name);
+        }
+
+        private static string PendingRowKey(DownloadJob job)
+        {
+            if (job == null) return "";
+            var pi = job.Pending;
+            return PendingRowKey(pi != null ? pi.Fid : null, pi != null ? pi.RelDir : null, job.Name);
+        }
+
+        private TaskItem CreatePendingTaskItem(string name, string fid, string relDir, long size,
+            string token, PanKind srcKind, TaskGroupRef taskGroup)
+        {
+            var job = new DownloadJob
+            {
+                Name = name ?? "",
+                Url = "",
+                Dest = "",
+                ExpectedSize = size,
+                PanKind = (int)srcKind,
+                SkipPersist = true,
+                Pending = new PendingInfo
+                {
+                    Fid = fid,
+                    Token = token,
+                    FromShare = ShareMode,
+                    RelDir = relDir ?? "",
+                    Size = size,
+                    PanKind = (int)srcKind,
+                    StartFid = _share.StartFid,
+                    ShareRelDir = CurrentShareRelDir(),
+                    ShareUrl = _share.ShareUrl,
+                    PwdId = _share.PwdId,
+                    Stoken = _share.Stoken,
+                    Passcode = _share.Passcode,
+                    AccountTag = ComputeAccountTag((int)srcKind),
+                },
+            };
+            var item = new TaskItem(job, job.Name,
+                taskGroup != null ? taskGroup.Id : null,
+                taskGroup != null ? taskGroup.Name : null);
+            item.State = JobState.WaitingLink;
+            item.Total = size;
+            item.Done = 0;
+            item.Percent = 0;
+            return item;
+        }
+
+        private async Task<Dictionary<string, TaskItem>> AddPendingRowsStreamingAsync(
+            IList<ShareFileItem> files, PanKind srcKind, TaskGroupRef taskGroup, CancellationToken ct)
+        {
+            var map = new Dictionary<string, TaskItem>(StringComparer.Ordinal);
+            var batch = new List<TaskItem>(PendingRowBatchSize);
+            try
+            {
+                for (int i = 0; i < files.Count; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var f = files[i];
+                    if (f == null) continue;
+                    var item = CreatePendingTaskItem(f.Name, f.Fid, f.RelDir, f.Size, f.Token, srcKind, taskGroup);
+                    map[PendingRowKey(f)] = item;
+                    batch.Add(item);
+                    if (batch.Count >= PendingRowBatchSize)
+                    {
+                        AddTaskRows(batch);
+                        batch.Clear();
+                        await Dispatcher.Yield(DispatcherPriority.Background);
+                    }
+                }
+                if (batch.Count > 0) AddTaskRows(batch);
+                return map;
+            }
+            catch
+            {
+                foreach (var row in map.Values)
+                {
+                    if (row != null && row.State == JobState.WaitingLink) RemoveTaskRow(row);
+                }
+                SyncTaskSideEffects();
+                throw;
+            }
+        }
+
+        private async Task<Dictionary<string, TaskItem>> AddPendingRowsStreamingAsync(
+            IList<DownloadItem> items, PanKind srcKind, TaskGroupRef taskGroup, CancellationToken ct)
+        {
+            var map = new Dictionary<string, TaskItem>(StringComparer.Ordinal);
+            var batch = new List<TaskItem>(PendingRowBatchSize);
+            try
+            {
+                for (int i = 0; i < items.Count; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var it = items[i];
+                    if (it == null) continue;
+                    var item = CreatePendingTaskItem(it.Name, it.Fid, it.RelDir, it.Size, it.Token, srcKind, taskGroup);
+                    map[PendingRowKey(it)] = item;
+                    batch.Add(item);
+                    if (batch.Count >= PendingRowBatchSize)
+                    {
+                        AddTaskRows(batch);
+                        batch.Clear();
+                        await Dispatcher.Yield(DispatcherPriority.Background);
+                    }
+                }
+                if (batch.Count > 0) AddTaskRows(batch);
+                return map;
+            }
+            catch
+            {
+                foreach (var row in map.Values)
+                {
+                    if (row != null && row.State == JobState.WaitingLink) RemoveTaskRow(row);
+                }
+                SyncTaskSideEffects();
+                throw;
+            }
+        }
+
+        private void AttachPendingRow(Dictionary<string, TaskItem> pendingRows, DownloadJob job)
+        {
+            if (job == null || pendingRows == null) return;
+            string key = PendingRowKey(job);
+            TaskItem row;
+            if (!pendingRows.TryGetValue(key, out row) || row == null) return;
+            pendingRows.Remove(key);
+            if (row.Job != null) _taskByJob.Remove(row.Job);
+            row.AttachJob(job);
+            _taskByJob[job] = row;
+        }
+
+        private void MarkPendingRowsSkipped(Dictionary<string, TaskItem> pendingRows, IList<ShareFileItem> chunk)
+        {
+            if (pendingRows == null || chunk == null) return;
+            for (int i = 0; i < chunk.Count; i++)
+            {
+                var f = chunk[i];
+                if (f == null) continue;
+                string key = PendingRowKey(f);
+                TaskItem row;
+                if (!pendingRows.TryGetValue(key, out row) || row == null) continue;
+                pendingRows.Remove(key);
+                row.Phase = "";
+                row.Error = "未取得直链或本地已存在";
+                row.State = JobState.Skipped;
+            }
+        }
+
+        private void MarkPendingRowsSkipped(Dictionary<string, TaskItem> pendingRows, IList<DownloadItem> items, int start, int count)
+        {
+            if (pendingRows == null || items == null) return;
+            int end = Math.Min(items.Count, start + count);
+            for (int i = Math.Max(0, start); i < end; i++)
+            {
+                var it = items[i];
+                if (it == null) continue;
+                string key = PendingRowKey(it);
+                TaskItem row;
+                if (!pendingRows.TryGetValue(key, out row) || row == null) continue;
+                pendingRows.Remove(key);
+                row.Phase = "";
+                row.Error = "未取得直链或本地已存在";
+                row.State = JobState.Skipped;
+            }
+        }
+
+        private void CleanupPendingRows(Dictionary<string, TaskItem> pendingRows)
+        {
+            if (pendingRows == null || pendingRows.Count == 0) return;
+            bool removed = false;
+            foreach (var row in pendingRows.Values)
+            {
+                if (row != null && row.State == JobState.WaitingLink)
+                {
+                    RemoveTaskRow(row);
+                    removed = true;
+                }
+            }
+            pendingRows.Clear();
+            if (removed) SyncTaskSideEffects();
+        }
+
         /// <summary>把取到直链的文件组装成下载任务 （唯一目标路径、连接数分配、续传上下文）。</summary>
         private async Task<List<DownloadJob>> BuildJobs(List<DownloadItem> items, PanKind srcKind,
             CancellationToken ct, HashSet<string> takenDests)
@@ -979,8 +1176,10 @@ namespace GeZi
             bool loopCompleted = false;
             LogDetail("直链下载批次上限 = 同时下载任务数 " + concurrent + "（下到哪取到哪）。");
             _pendingSuppress++;
+            Dictionary<string, TaskItem> pendingRows = null;
             try
             {
+                pendingRows = await AddPendingRowsStreamingAsync(items, srcKind, taskGroup, CancellationToken.None);
                 int pos = 0;
                 while (pos < items.Count)
                 {
@@ -993,6 +1192,14 @@ namespace GeZi
                     int take = Math.Min(need, items.Count - pos);
                     int batchStart = pos;
                     pos += take;
+                    for (int j = 0; j < take; j++)
+                    {
+                        var it = items[batchStart + j];
+                        if (it == null) continue;
+                        TaskItem row;
+                        if (pendingRows.TryGetValue(PendingRowKey(it), out row) && row != null)
+                            row.Phase = "正在准备";
+                    }
                     var batchJobs = new List<DownloadJob>(take);
                     for (int j = 0; j < take; j++)
                     {
@@ -1076,6 +1283,7 @@ namespace GeZi
                     }
                     if (batchJobs.Count == 0)
                     {
+                        MarkPendingRowsSkipped(pendingRows, items, batchStart, take);
                         chain.SkipChunk();
                         continue;
                     }
@@ -1083,10 +1291,23 @@ namespace GeZi
                     LogAllocation(batchJobs.Select(j => j.Threads).ToArray());
                     var reuseRows = new List<TaskItem>(batchJobs.Count);
                     foreach (var job in batchJobs)
-                        reuseRows.Add(new TaskItem(job, job.Name,
-                            taskGroup != null ? taskGroup.Id : null,
-                            taskGroup != null ? taskGroup.Name : null));
-                    AddTaskRows(reuseRows);
+                    {
+                        string key = PendingRowKey(job);
+                        TaskItem row;
+                        if (pendingRows.TryGetValue(key, out row) && row != null && row.State == JobState.WaitingLink)
+                        {
+                            AttachPendingRow(pendingRows, job);
+                        }
+                        else
+                        {
+                            reuseRows.Add(new TaskItem(job, job.Name,
+                                taskGroup != null ? taskGroup.Id : null,
+                                taskGroup != null ? taskGroup.Name : null));
+                        }
+                    }
+                    MarkPendingRowsSkipped(pendingRows, items, batchStart, take);
+                    if (reuseRows.Count > 0) AddTaskRows(reuseRows);
+                    else SyncTaskSideEffects();
                     chain.AllJobs.AddRange(batchJobs);
                     queued += batchJobs.Count;
                     if (queued < items.Count)
@@ -1106,6 +1327,7 @@ namespace GeZi
             }
             finally
             {
+                CleanupPendingRows(pendingRows);
                 _pendingSuppress--;
                 if (_pendingSuppress <= 0)
                 {
@@ -1143,10 +1365,14 @@ namespace GeZi
 
             // 🚨抑制pending落盘（每块改_tasks.Count）。
             _pendingSuppress++;
+            Dictionary<string, TaskItem> pendingRows = null;
             try
             {
                 // 🚨水位驱动（2026-10-31）；首块不等。
                 ResetQueueWatermark();
+
+                // 先把全部待取链文件流式铺进任务页（每 40 条让一次 UI），再按并发槽位逐批取链。
+                pendingRows = await AddPendingRowsStreamingAsync(files, srcKind, taskGroup, ct);
 
                 int pos = 0;
                 while (pos < files.Count)
@@ -1166,6 +1392,15 @@ namespace GeZi
 
                     ct.ThrowIfCancellationRequested();
 
+                    for (int i = 0; i < chunk.Count; i++)
+                    {
+                        var f = chunk[i];
+                        if (f == null) continue;
+                        TaskItem row;
+                        if (pendingRows.TryGetValue(PendingRowKey(f), out row) && row != null)
+                            row.Phase = "正在取链";
+                    }
+
                     List<DownloadItem> items;
                     try
                     {
@@ -1182,17 +1417,31 @@ namespace GeZi
                     var jobs = await BuildJobs(items, srcKind, ct, takenDests).ConfigureAwait(true);
                     if (jobs.Count == 0)
                     {
+                        MarkPendingRowsSkipped(pendingRows, chunk);
                         chain.SkipChunk();
                         continue;
                     }
 
-                    // 整批一次加：并发数最多 3 条，仅 1 次刷新（AddTaskRows）。
+                    // 有占位行的原地接上真实任务；没有占位行的才新建行。
                     var newRows = new List<TaskItem>(jobs.Count);
                     foreach (var job in jobs)
-                        newRows.Add(new TaskItem(job, job.Name,
-                            taskGroup != null ? taskGroup.Id : null,
-                            taskGroup != null ? taskGroup.Name : null));
-                    AddTaskRows(newRows);
+                    {
+                        string key = PendingRowKey(job);
+                        TaskItem row;
+                        if (pendingRows.TryGetValue(key, out row) && row != null && row.State == JobState.WaitingLink)
+                        {
+                            AttachPendingRow(pendingRows, job);
+                        }
+                        else
+                        {
+                            newRows.Add(new TaskItem(job, job.Name,
+                                taskGroup != null ? taskGroup.Id : null,
+                                taskGroup != null ? taskGroup.Name : null));
+                        }
+                    }
+                    MarkPendingRowsSkipped(pendingRows, chunk);
+                    if (newRows.Count > 0) AddTaskRows(newRows);
+                    else SyncTaskSideEffects();
                     chain.AllJobs.AddRange(jobs);
                     queued += jobs.Count;
 
@@ -1217,6 +1466,8 @@ namespace GeZi
             }
             finally
             {
+                // 取消/异常时还没轮到取链的占位行一并撤掉，不留僵尸。
+                CleanupPendingRows(pendingRows);
                 // 解除抑制并强制落盘。
                 _pendingSuppress--;
                 if (_pendingSuppress <= 0)

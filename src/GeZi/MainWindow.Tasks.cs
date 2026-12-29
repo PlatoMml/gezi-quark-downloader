@@ -772,6 +772,12 @@ namespace GeZi
             // 播放：选中有一能播即显示。
             _tasksPage.TaskPlayItem.Visibility = list.Any(x => x.CanPlay)
                 ? Visibility.Visible : Visibility.Collapsed;
+            // 待取链占位行没有落盘路径：定位/删除本地都不显示。
+            _tasksPage.TaskLocateItem.Visibility = list.Any(x => x.CanLocate)
+                ? Visibility.Visible : Visibility.Collapsed;
+            _tasksPage.TaskDeleteLocalItem.Visibility = list.Any(x => x.State != JobState.WaitingLink
+                && x.Job != null && !string.IsNullOrEmpty(x.Job.Dest))
+                ? Visibility.Visible : Visibility.Collapsed;
 
             // 分隔条随可见性，免双横线/末尾横线。
             _tasksPage.TaskMenuSep1.Visibility = (_tasksPage.TaskPlayItem.Visibility == Visibility.Visible
@@ -803,7 +809,8 @@ namespace GeZi
             {
                 if (allPaused) ResumeTask(t);
                 else if (t.State != JobState.Completed && t.State != JobState.Failed
-                         && t.State != JobState.Cancelled && t.State != JobState.Skipped) PauseTask(t);
+                         && t.State != JobState.Cancelled && t.State != JobState.Skipped
+                         && t.State != JobState.WaitingLink) PauseTask(t);
             }
         }
 
@@ -1031,8 +1038,8 @@ namespace GeZi
             switch (_taskFilter)
             {
                 case "active":
-                    return t.State == JobState.Queued || t.State == JobState.Downloading
-                        || t.State == JobState.Paused;
+                    return t.State == JobState.Queued || t.State == JobState.WaitingLink
+                        || t.State == JobState.Downloading || t.State == JobState.Paused;
                 case "failed":
                     return t.State == JobState.Failed || t.State == JobState.Cancelled
                         || t.State == JobState.Skipped;
@@ -1078,8 +1085,8 @@ namespace GeZi
                     switch (_taskFilter)
                     {
                         case "active":
-                            hit = t.State == JobState.Queued || t.State == JobState.Downloading
-                               || t.State == JobState.Paused; break;
+                            hit = t.State == JobState.Queued || t.State == JobState.WaitingLink
+                               || t.State == JobState.Downloading || t.State == JobState.Paused; break;
                         case "failed":
                             hit = t.State == JobState.Failed || t.State == JobState.Cancelled
                                || t.State == JobState.Skipped; break;

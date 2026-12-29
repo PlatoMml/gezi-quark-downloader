@@ -17,7 +17,7 @@ namespace GeZi
     /// <summary>任务列表条目（带变更通知，供进度条/状态实时刷新）。</summary>
     public class TaskItem : INotifyPropertyChanged
     {
-        public DownloadJob Job { get; }
+        public DownloadJob Job { get; private set; }
         public string Name { get; }
 
         /// <summary>任务所属网盘的中文名（夸克 / UC / 阿里云盘 / 迅雷云盘）。</summary>
@@ -59,6 +59,24 @@ namespace GeZi
             PanGroup = string.IsNullOrWhiteSpace(group)
                 ? PanUrlParser.DisplayNameOf(GeZi.Core.Api.PanKind.Quark)
                 : group;
+        }
+
+        /// <summary>待取链占位行拿到真实任务后原地接上，不换行、不丢排序。</summary>
+        internal void AttachJob(DownloadJob job)
+        {
+            if (job == null) return;
+            Job = job;
+            OnChanged(nameof(Job));
+            State = JobState.Queued;
+            Phase = "";
+            Error = "";
+            Done = 0;
+            Total = job.ExpectedSize > 0 ? job.ExpectedSize : (job.Pending != null ? job.Pending.Size : 0);
+            Percent = 0;
+            Speed = 0;
+            DisplaySpeed = 0;
+            OnChanged(nameof(CanPlay));
+            OnChanged(nameof(CanLocate));
         }
 
         private JobState _state = JobState.Queued;
@@ -199,6 +217,7 @@ namespace GeZi
             get
             {
                 if (Job == null) return false;
+                if (State == JobState.WaitingLink) return false;
 
                 // 2026-12-05：顺序写下架、恒共写，旧「不下完不给播」分支已删。
 
@@ -213,6 +232,9 @@ namespace GeZi
                 return true;
             }
         }
+
+        /// <summary>有落盘路径才显示「定位」；待取链占位行还没有目标路径。</summary>
+        public bool CanLocate => Job != null && !string.IsNullOrEmpty(Job.Dest);
 
         /// <summary>目标盘是不是机械硬盘。**严格判定**：探不出（USB 桥、网络盘）不算机械盘 —— 这里宁可少提示一句，也不要对着一块固态盘说「机械盘不能边下边看」。</summary>
         private bool IsHddTarget
@@ -403,6 +425,8 @@ namespace GeZi
 
                 switch (State)
                 {
+                    case JobState.WaitingLink:
+                        return string.IsNullOrEmpty(_phase) ? "等待取链" : _phase;
                     case JobState.Queued: return "排队中";
                     case JobState.Downloading:
                         // 收尾（合并分片）：核心层报阶段说明

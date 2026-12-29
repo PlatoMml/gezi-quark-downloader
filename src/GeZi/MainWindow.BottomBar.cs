@@ -52,7 +52,15 @@ namespace GeZi
                     : "—";
                 SetBottomText(_tasksPage.BottomTotalBytesText, bytesText);
 
-                string tasksText = active.Count > 0 ? "正在下载 " + active.Count + " 个任务" : "空闲";
+                int waiting = 0;
+                for (int i = 0; i < _tasks.Count; i++)
+                {
+                    var t = _tasks[i];
+                    if (t != null && t.State == JobState.WaitingLink) waiting++;
+                }
+                string tasksText = active.Count > 0
+                    ? "正在下载 " + active.Count + " 个任务" + (waiting > 0 ? " · " + waiting + " 个等待取链" : "")
+                    : (waiting > 0 ? waiting + " 个等待取链" : "空闲");
                 SetBottomText(_tasksPage.BottomTotalTasksText, tasksText);
 
                 // 2026-12-26（用户：「原本我记得我有个速度折现统计图怎么没了」）：恢复最近 60 秒速度折线。

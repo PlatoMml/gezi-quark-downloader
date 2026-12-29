@@ -437,3 +437,7 @@ H1 连接级失败按窗口累计，阈值 `H1FailurePressureThreshold` 按当�
 **73. 面包屑层数必须按「祖先栈 + 当前 fid」计算，不能把 `_fidStack` 当成含当前目录（2026-12-29 用户反馈后补）。**
 `_fidStack` 只存祖先 fid（不含当前目录），`_pathList` 存对应目录名，正常导航两者层数相等；`BuildCrumbs` 的截断上限是 `chain.Count`，不是 `chain.Count - 1`；最后一层 `Fid` 必须用 `_curFid` 兜底（`(i + 1 < chain.Count) ? chain[i + 1] : _curFid`）。禁止再出现 `maxDepth = chain.Count - 1` 或 `Fid = chain[i + 1]` 无兜底，否则子目录面包屑会退回根目录/父目录，并连带截断 `CurrentShareRelDir`。
 位置：MainWindow.Browse.Files.BuildCrumbs、OnBreadcrumbClick、EnterFolder、OnUp、MainWindow.Browse.CurrentShareRelDir。
+
+**74. 待取链任务必须显示为占位行，且流式加入；占位行不得落盘、不得可操作（2026-12-29 用户要求后补）。**
+任务页必须先把还没轮到取链的文件铺成 `JobState.WaitingLink` 占位行（`TaskItem` 的 `Job` 为 `SkipPersist=true`、`Dest=""` 的占位任务），取链/准备时用 `AttachJob` 原地接上真实任务，不换行、不重复、不丢行；未取得直链/本地已存在标 `Skipped`，取消/异常必须清理剩余 WaitingLink 行。上千文件必须通过 `AddPendingRowsStreamingAsync` 每 40 条 `AddTaskRows` 后 `Dispatcher.Yield(DispatcherPriority.Background)`，禁止一次性把上千行塞进 UI。占位行不得写入 pending/state（`SyncPendingCore` 轻量指纹排除 `SkipPersist`），不得显示暂停/取消/定位/播放/删除本地等空操作，不得让 `CanPlay`/`CanLocate` 返回 true；「进行中」筛选与底部等待取链计数必须包含 WaitingLink。
+位置：DownloadScheduler.JobState.WaitingLink、TaskItem.AttachJob/CanLocate/CanPlay/StatusText、MainWindow.Download.Fetch.AddPendingRowsStreamingAsync/AttachPendingRow/MarkPendingRowsSkipped/CleanupPendingRows、MainWindow.Tasks.TaskFilterPredicate/UpdateTaskFilterCounts/OnTaskContextMenuOpened/OnTaskPauseResume、MainWindow.BottomBar、MainWindow.Pending.SyncPendingCore。

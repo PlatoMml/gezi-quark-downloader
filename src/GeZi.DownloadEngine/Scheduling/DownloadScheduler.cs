@@ -18,6 +18,10 @@ namespace GeZi.DownloadEngine
     public enum JobState
     {
         Queued,
+
+        /// <summary>已进入任务列表，但还没轮到取直链（等待并发槽位）。</summary>
+        WaitingLink,
+
         Downloading,
         Paused,
         Completed,

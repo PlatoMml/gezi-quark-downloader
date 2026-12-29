@@ -121,9 +121,11 @@ namespace GeZi
             try
             {
                 // 🚨 先算「状态分布」轻量指纹，没变就直接返回。
-                int nQueued = 0, nDown = 0, nPaused = 0, nCancel = 0;
+                int nQueued = 0, nDown = 0, nPaused = 0, nCancel = 0, nPersist = 0;
                 foreach (var t in _tasks)
                 {
+                    if (t == null || t.Job == null || t.Job.SkipPersist) continue;
+                    nPersist++;
                     switch (t.State)
                     {
                         case JobState.Queued: nQueued++; break;
@@ -133,7 +135,7 @@ namespace GeZi
                     }
                 }
                 // 🚨 Queued 与 Downloading 合并计数：pending 记录里两者的**内容完全相同**
-                int light = _tasks.Count * 100000 + (nQueued + nDown) * 1000 + nPaused * 10 + nCancel;
+                int light = nPersist * 100000 + (nQueued + nDown) * 1000 + nPaused * 10 + nCancel;
                 if (light == _pendingLightSig)
                     return;
                 _pendingLightSig = light;
