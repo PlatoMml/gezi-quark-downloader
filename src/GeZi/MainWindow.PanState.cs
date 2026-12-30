@@ -70,13 +70,16 @@ namespace GeZi
                 RefreshDrivePanTabs();
             }
             // 🚨延后 2.5 秒再验。
-            if (!_panAccount.PanLiveDone && !_panAccount.PanLiveValidating)
+            if (!_panAccount.PanLiveDone && !_panAccount.PanLiveValidating && !_panAccount.PanLiveScheduled)
             {
+                _panAccount.PanLiveScheduled = true;
                 Dispatcher.BeginInvoke(new Action(async () =>
                 {
                     // 2026-12-06：2.5 秒→300ms；四家并发后高峰已无。
-                    try { await Task.Delay(300); } catch { /* Task.Delay 没有取消令牌，正常不会抛；即便被取消，下一行 ValidatePanSessionsAsync 仍会执行，_panAccount.PanLiveValidating 守卫保证不会重复校验。 */ }
-                    ValidatePanSessionsAsync();
+                    try { await Task.Delay(300); } catch { /* Task.Delay 没有取消令牌，正常不会抛；即便被取消，下一行仍会按守卫决定是否校验。 */ }
+                    _panAccount.PanLiveScheduled = false;
+                    if (!_panAccount.PanLiveDone && !_panAccount.PanLiveValidating)
+                        ValidatePanSessionsAsync();
                 }));
             }
 

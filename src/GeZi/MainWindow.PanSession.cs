@@ -528,6 +528,7 @@ namespace GeZi
                 return;
             }
             _panAccount.PanLiveValidating = true;
+            _panAccount.PanLiveScheduled = false;
             // 启动预热：状态卡转圈，告知还在验证。
             SetPanStateBusy(true);
             try

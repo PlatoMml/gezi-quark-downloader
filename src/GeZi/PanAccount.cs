@@ -64,6 +64,9 @@ namespace GeZi
         public HashSet<PanKind> PanNeedRenew { get; } = new HashSet<PanKind>();
         public bool PanLiveValidating { get; set; }
 
+        /// <summary>2026-12-30：已排期 300ms 后的全量校验，避免启动/登录连续两次 SyncLoginPageState 各排一次导致整轮校验跑两遍。</summary>
+        public bool PanLiveScheduled { get; set; }
+
         public bool PanLiveDone { get; set; }
 
         /// <summary>2026-12-26：校验进行中又收到校验请求 → 本轮结束后补跑一次（旧版直接丢弃，导致全部停在「凭证已保存」）。</summary>
