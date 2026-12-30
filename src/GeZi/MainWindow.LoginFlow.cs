@@ -449,7 +449,8 @@ namespace GeZi
 
         /// <summary>校验并启用一个账号的凭证。</summary>
         /// <param name="deferBrowse">true = 只切指针，目录加载/容量刷新交给调用方在锁外做。</param>
-        private async Task ApplyLoginAsync(string cookie, PanKind kind, bool deferBrowse = false)
+        /// <param name="prevalidated">登录窗已校验通过的结果；非空时直接接管，不再重复校验/取账号信息。</param>
+        private async Task ApplyLoginAsync(string cookie, PanKind kind, bool deferBrowse = false, LoginCapture prevalidated = null)
         {
             // 2026-12-06卡顿打点（仅Detail）。
             var sw = Stopwatch.StartNew();
@@ -457,20 +458,49 @@ namespace GeZi
             {
                 // 新凭证⇒仅作废本家实测。
                 InvalidatePanLive(kind);
-                var client = new QuarkClient(cookie, kind);
-                var (valid, nick) = await client.ValidateAsync();
-                LogDetail("[耗时] quark.校验 " + sw.ElapsedMilliseconds + "ms"); sw.Restart();
-
-                // ⚠️account/info在pan.quark.cn，.NET必被RST（WAF按ClientHello指纹过滤SChannel）⇒兜底「已登录用户」+空头像。
-                // 借OpenSSL补真实信息。
+                QuarkClient client;
+                bool valid;
+                string nick;
                 string realAvatar = null;
-                if (valid)
+                if (prevalidated != null && prevalidated.Prevalidated)
                 {
-                    var resolved = await ResolveAccountInfoAsync(client, cookie, valid, nick);
+                    // 2026-12-30：内嵌登录窗已经做过一次真实校验；这里直接接管结果，
+                    // 不再重复 account/info + 桥请求（旧版登录一次校验两遍，慢 1~2 秒）。
+                    client = prevalidated.QuarkClient ?? new QuarkClient(cookie, kind);
+                    prevalidated.Adopted = true;
+                    if (!string.IsNullOrEmpty(prevalidated.AvatarUrl)) client.SetAvatarUrl(prevalidated.AvatarUrl);
+                    if (!string.IsNullOrEmpty(prevalidated.AccountSig)) client.SetAccountSig(prevalidated.AccountSig);
+                    valid = true;
+                    nick = prevalidated.Nick ?? "";
+                    realAvatar = prevalidated.AvatarUrl ?? "";
+                    LogDetail("[耗时] quark.校验 0ms（复用登录窗校验）"); sw.Restart();
+                    // 登录窗校验若只拿到兜底昵称/空头像，仍走一次桥补真实信息；正常情况直接跳过。
+                    if (string.IsNullOrEmpty(nick) || nick == FallbackNick || string.IsNullOrEmpty(realAvatar))
+                    {
+                        var resolved = await ResolveAccountInfoAsync(client, cookie, true, nick);
+                        if (!string.IsNullOrEmpty(resolved.nick)) nick = resolved.nick;
+                        realAvatar = resolved.avatar ?? realAvatar;
+                    }
                     LogDetail("[耗时] quark.账号信息(含桥) " + sw.ElapsedMilliseconds + "ms"); sw.Restart();
-                    valid = resolved.valid;
-                    if (!string.IsNullOrEmpty(resolved.nick)) nick = resolved.nick;
-                    realAvatar = resolved.avatar;
+                }
+                else
+                {
+                    client = new QuarkClient(cookie, kind);
+                    var r = await client.ValidateAsync();
+                    valid = r.Item1;
+                    nick = r.Item2;
+                    LogDetail("[耗时] quark.校验 " + sw.ElapsedMilliseconds + "ms"); sw.Restart();
+
+                    // ⚠️account/info在pan.quark.cn，.NET必被RST（WAF按ClientHello指纹过滤SChannel）⇒兜底「已登录用户」+空头像。
+                    // 借OpenSSL补真实信息。
+                    if (valid)
+                    {
+                        var resolved = await ResolveAccountInfoAsync(client, cookie, valid, nick);
+                        LogDetail("[耗时] quark.账号信息(含桥) " + sw.ElapsedMilliseconds + "ms"); sw.Restart();
+                        valid = resolved.valid;
+                        if (!string.IsNullOrEmpty(resolved.nick)) nick = resolved.nick;
+                        realAvatar = resolved.avatar;
+                    }
                 }
 
                 if (valid)
@@ -609,7 +639,7 @@ namespace GeZi
         /// <param name="deferBrowse">true = 只切指针，目录加载/容量刷新交给调用方在锁外做。</param>
         private async Task<bool> ApplyProviderLoginAsync(PanKind kind, string credential,
             bool notifyFailure = false, string profileKey = null, bool deferBrowse = false,
-            string xunleiDeviceOverride = null)
+            string xunleiDeviceOverride = null, LoginCapture prevalidated = null)
         {
             // 2026-12-06启动分段计时（Detail）。
             var swLogin = Stopwatch.StartNew();
@@ -681,7 +711,8 @@ namespace GeZi
                 }
 
                 // 🚨2026-11-01：xlrt:=仅refresh_token；须先换access_token，否则ValidateAsync必401。
-                if (kind == PanKind.Xunlei && !string.IsNullOrEmpty(credential)
+                if (prevalidated?.Provider == null
+                    && kind == PanKind.Xunlei && !string.IsNullOrEmpty(credential)
                     && credential.StartsWith("xlrt:", StringComparison.Ordinal))
                 {
                     string rt = credential.Substring(5);
@@ -720,43 +751,76 @@ namespace GeZi
                     }
                 }
 
-                if (kind == PanKind.Aliyun)
+                bool valid;
+                string nick;
+                if (prevalidated != null && prevalidated.Prevalidated && prevalidated.Provider != null)
                 {
-                    provider = !string.IsNullOrEmpty(aliyunAt)
-                        ? new AliyunClient(null, null, null, aliyunAt,
-                            _settings.AliyunDeviceId, _settings.AliyunDevicePrivateKey)
-                        : new AliyunClient(aliyunRt, null, null, null,
-                            _settings.AliyunDeviceId, _settings.AliyunDevicePrivateKey);
-                }
-                else if (kind == PanKind.Xunlei)
-                {
-                    provider = AttachXunleiCaptcha(
-                        new XunleiClient(xunleiToken, xunleiCaptcha, null, xunleiDeviceId,
+                    // 2026-12-30：登录窗已经用同一个 provider 做过真实校验；直接接管实例，
+                    // 不再重复 ValidateAsync（阿里/迅雷/PikPak 一次校验 2 秒左右，重复一次就是 4 秒）。
+                    if (kind == PanKind.Xunlei)
+                    {
+                        // 迅雷登录窗里的临时客户端没有挂验证码刷新器/两套 refresh_token；
+                        // 用已校验通过的令牌重建一个完整客户端，避免后续 401 续期失效。
+                        try { prevalidated.Provider.Dispose(); } catch { /* 临时校验实例释放失败不影响下面重建完整客户端。 */ }
+                        prevalidated.Provider = null;
+                        var xunleiRebuilt = new XunleiClient(xunleiToken, xunleiCaptcha, null, xunleiDeviceId,
                             null, _settings.XunleiRefreshToken, _settings.XunleiWebRefreshToken,
-                            EnsureXunleiAppDeviceId()));
+                            EnsureXunleiAppDeviceId());
+                        xunleiRebuilt.SetAccountProfile(prevalidated.Nick, prevalidated.AvatarUrl);
+                        provider = AttachXunleiCaptcha(xunleiRebuilt);
+                    }
+                    else
+                    {
+                        provider = prevalidated.Provider;
+                    }
+                    prevalidated.Adopted = true;
+                    valid = true;
+                    nick = prevalidated.Nick ?? "";
+                    LogDetail("[耗时] provider.校验 0ms（复用登录窗校验）");
+                    swLogin.Restart();
                 }
                 else
                 {
-                    // 新四家：注册表统一建客户端；本次传入的凭证优先于配置旧值
-                    // （账号列表「切换」直接交档案凭证，配置里可能还是别号的）。
-                    var cred = BuildCredential(kind);
-                    if (!string.IsNullOrEmpty(credential))
+                    if (kind == PanKind.Aliyun)
                     {
-                        switch (kind)
-                        {
-                            case PanKind.C139: cred.C139Cookie = credential; break;
-                            case PanKind.Pan115: cred.Pan115Cookie = credential; break;
-                            case PanKind.Tianyi: cred.TianyiCookie = credential; break;
-                            case PanKind.PikPak: cred.PikPakRefreshToken = credential; break;
-                        }
+                        provider = !string.IsNullOrEmpty(aliyunAt)
+                            ? new AliyunClient(null, null, null, aliyunAt,
+                                _settings.AliyunDeviceId, _settings.AliyunDevicePrivateKey)
+                            : new AliyunClient(aliyunRt, null, null, null,
+                                _settings.AliyunDeviceId, _settings.AliyunDevicePrivateKey);
                     }
-                    provider = PanProviderRegistry.Create(kind, cred);
-                }
+                    else if (kind == PanKind.Xunlei)
+                    {
+                        provider = AttachXunleiCaptcha(
+                            new XunleiClient(xunleiToken, xunleiCaptcha, null, xunleiDeviceId,
+                                null, _settings.XunleiRefreshToken, _settings.XunleiWebRefreshToken,
+                                EnsureXunleiAppDeviceId()));
+                    }
+                    else
+                    {
+                        // 新四家：注册表统一建客户端；本次传入的凭证优先于配置旧值
+                        // （账号列表「切换」直接交档案凭证，配置里可能还是别号的）。
+                        var cred = BuildCredential(kind);
+                        if (!string.IsNullOrEmpty(credential))
+                        {
+                            switch (kind)
+                            {
+                                case PanKind.C139: cred.C139Cookie = credential; break;
+                                case PanKind.Pan115: cred.Pan115Cookie = credential; break;
+                                case PanKind.Tianyi: cred.TianyiCookie = credential; break;
+                                case PanKind.PikPak: cred.PikPakRefreshToken = credential; break;
+                            }
+                        }
+                        provider = PanProviderRegistry.Create(kind, cred);
+                    }
 
-                var (valid, nick) = await provider.ValidateAsync().ConfigureAwait(true);
-                // 2026-12-06打点：校验。
-                LogDetail("[耗时] provider.校验 " + swLogin.ElapsedMilliseconds + "ms");
-                swLogin.Restart();
+                    var r = await provider.ValidateAsync().ConfigureAwait(true);
+                    valid = r.Item1;
+                    nick = r.Item2;
+                    // 2026-12-06打点：校验。
+                    LogDetail("[耗时] provider.校验 " + swLogin.ElapsedMilliseconds + "ms");
+                    swLogin.Restart();
+                }
 
                 // 迅雷pan_token 2h；有refresh_token则静默换新；两套OAuth：账号登录（client_secret）→网页（JSON+桌面UA）。
                 if (!valid && kind == PanKind.Xunlei

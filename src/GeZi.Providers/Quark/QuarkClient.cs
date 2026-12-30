@@ -416,6 +416,12 @@ namespace GeZi.Providers.Quark
             if (!string.IsNullOrEmpty(url)) AvatarUrl = url;
         }
 
+        /// <summary>登录窗已校验过时，把账号稳定标识带进客户端（账号列表高亮/建档用）。</summary>
+        public void SetAccountSig(string sig)
+        {
+            if (!string.IsNullOrEmpty(sig)) _accountSig = sig;
+        }
+
         /// <summary>从 account/info 的返回里挑头像地址。</summary>
         /// <remarks>
         /// ⚠️ 夸克没有公开这个字段名 —— 实测（用真实账号请求 `account/info`）

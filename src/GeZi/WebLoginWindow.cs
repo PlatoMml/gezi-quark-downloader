@@ -28,6 +28,51 @@ using GeZi.Providers.Qr;
 using GeZi.Services;
 namespace GeZi
 {
+    /// <summary>登录窗已经校验通过的凭证与实例；交给主窗直接接管，避免再校验一次。</summary>
+    internal sealed class LoginCapture : IDisposable
+    {
+        public string Credential { get; set; } = "";
+        public string Nick { get; set; } = "";
+        public string AvatarUrl { get; set; } = "";
+        public string AccountId { get; set; } = "";
+        public string AccountSig { get; set; } = "";
+        public bool Prevalidated { get; set; }
+        public QuarkClient QuarkClient { get; set; }
+        public IPanProvider Provider { get; set; }
+        public bool Adopted { get; set; }
+
+        public void Dispose()
+        {
+            if (Adopted) return;
+            try { QuarkClient?.Dispose(); } catch { /* 登录窗回调没接管时释放临时客户端；释放失败不影响登录结果。 */ }
+            try { Provider?.Dispose(); } catch { /* 同上：临时 provider 释放失败最多晚一点回收连接。 */ }
+            QuarkClient = null;
+            Provider = null;
+        }
+    }
+
+    /// <summary>登录窗一次校验的结果（含可接管的客户端/provider 实例）。</summary>
+    internal sealed class LoginValidation
+    {
+        public bool Ok { get; set; }
+        public string Nick { get; set; } = "";
+        public string Error { get; set; } = "";
+        public string AvatarUrl { get; set; } = "";
+        public string AccountId { get; set; } = "";
+        public string AccountSig { get; set; } = "";
+        public string NewToken { get; set; } = "";
+        public QuarkClient QuarkClient { get; set; }
+        public IPanProvider Provider { get; set; }
+
+        public void DisposeUnused()
+        {
+            try { QuarkClient?.Dispose(); } catch { /* 校验失败时释放临时客户端；释放失败不影响失败结论。 */ }
+            try { Provider?.Dispose(); } catch { /* 校验失败时释放临时 provider；释放失败不影响失败结论。 */ }
+            QuarkClient = null;
+            Provider = null;
+        }
+    }
+
     /// <summary>网盘内嵌登录窗口：加载官方登录页，用户登录后自动把 Cookie 抓回来。</summary>
     internal sealed partial class WebLoginWindow : Window
     {
@@ -38,7 +83,7 @@ namespace GeZi
         private static readonly TimeSpan ValidateThrottle = TimeSpan.FromSeconds(1.5);
 
         private readonly PanKind _kind;
-        private readonly Action<string> _onCaptured;     // 拿到有效 Cookie 后回调（UI 线程）
+        private readonly Action<LoginCapture> _onCaptured;     // 拿到有效凭证后回调（UI 线程）
         private readonly Action<string> _log;
 
         private WebView2 _web;
@@ -82,7 +127,7 @@ namespace GeZi
         /// <param name="log">日志回调（可为 null）。</param>
         /// <param name="clearSessionOnStart">打开时是否先清掉内嵌浏览器记住的登录状态。</param>
         /// <param name="startUrl">2026-11-04 新增：打开时导航到的自定义地址；null = 用默认登录页。</param>
-        public WebLoginWindow(PanKind kind, Action<string> onCaptured, Action<string> log,
+        public WebLoginWindow(PanKind kind, Action<LoginCapture> onCaptured, Action<string> log,
             bool clearSessionOnStart = false, string startUrl = null, string profileKey = null,
             string aliyunDeviceId = null, string aliyunDevicePrivateKey = null)
         {
@@ -501,45 +546,134 @@ namespace GeZi
             }
         }
 
-        private async Task<(bool ok, string nick, string error)> ValidateAsync(string cookie)
+        private async Task<LoginValidation> ValidateAsync(string cookie)
         {
-            switch (_kind)
+            try
             {
-                case PanKind.Uc:
-                    using (var uc = new UcDriveClient(cookie))
-                        return await uc.ValidateCookieAsync(cookie).ConfigureAwait(true);
-                case PanKind.Quark:
-                    // pan.quark.cn，会被 TLS 指纹 RST），失败后自动回退到 ListDirAsync，
-                    using (var q = new QuarkClient(cookie))
-                    {
-                        var (qok, qnick) = await q.ValidateAsync().ConfigureAwait(true);
-                        return (qok, qok ? qnick : "", qok ? "" : "Cookie 校验未通过（可能未登录或已过期）");
-                    }
-                case PanKind.C139:
-                    using (var c139 = new C139Client(cookie))
-                    {
-                        var (ok139, nick139) = await c139.ValidateAsync().ConfigureAwait(true);
-                        return (ok139, ok139 ? nick139 : "",
-                            ok139 ? "" : (string.IsNullOrEmpty(c139.LastError) ? "Cookie 无效或已过期" : c139.LastError));
-                    }
-                case PanKind.Pan115:
-                    using (var ct = new Pan115Client(cookie))
-                    {
-                        var (okct, nickct) = await ct.ValidateAsync().ConfigureAwait(true);
-                        return (okct, okct ? nickct : "",
-                            okct ? "" : (string.IsNullOrEmpty(ct.LastError) ? "Cookie 无效或已过期" : ct.LastError));
-                    }
-                case PanKind.Tianyi:
-                    using (var ty = new TianyiClient(cookie))
-                    {
-                        var (okty, nickty) = await ty.ValidateAsync().ConfigureAwait(true);
-                        return (okty, okty ? nickty : "",
-                            okty ? "" : (string.IsNullOrEmpty(ty.LastError) ? "Cookie 无效或已过期" : ty.LastError));
-                    }
-                default:
-                    // 其它网盘：先按"拿到 Cookie"接受（阿里/迅雷用的是 token 不是 Cookie，
-                    // 后续单独实现），这里保持行为明确而不是假装成功。
-                    return (false, "", "该网盘的内嵌登录尚未实现，请用手动粘贴。");
+                switch (_kind)
+                {
+                    case PanKind.Uc:
+                        using (var uc = new UcDriveClient(cookie))
+                        {
+                            var (ok, nick, error) = await uc.ValidateCookieAsync(cookie).ConfigureAwait(true);
+                            return new LoginValidation
+                            {
+                                Ok = ok,
+                                Nick = ok ? (nick ?? "") : "",
+                                Error = ok ? "" : (error ?? ""),
+                                AvatarUrl = ok ? (uc.AvatarUrl ?? "") : "",
+                                AccountId = ok ? (uc.AccountId ?? "") : "",
+                            };
+                        }
+                    case PanKind.Quark:
+                        // pan.quark.cn，会被 TLS 指纹 RST），失败后自动回退到 ListDirAsync，
+                        var q = new QuarkClient(cookie);
+                        try
+                        {
+                            var (qok, qnick) = await q.ValidateAsync().ConfigureAwait(true);
+                            if (!qok)
+                            {
+                                q.Dispose();
+                                return new LoginValidation { Ok = false, Error = "Cookie 校验未通过（可能未登录或已过期）" };
+                            }
+                            return new LoginValidation
+                            {
+                                Ok = true,
+                                Nick = qnick ?? "",
+                                AvatarUrl = q.AvatarUrl ?? "",
+                                AccountSig = q.AccountSig ?? "",
+                                QuarkClient = q,
+                            };
+                        }
+                        catch
+                        {
+                            try { q.Dispose(); } catch { /* 校验抛异常时先释放临时客户端；释放失败不掩盖原始异常。 */ }
+                            throw;
+                        }
+                    case PanKind.C139:
+                        var c139 = new C139Client(cookie);
+                        try
+                        {
+                            var (ok139, nick139) = await c139.ValidateAsync().ConfigureAwait(true);
+                            if (!ok139)
+                            {
+                                string err139 = string.IsNullOrEmpty(c139.LastError) ? "Cookie 无效或已过期" : c139.LastError;
+                                c139.Dispose();
+                                return new LoginValidation { Ok = false, Error = err139 };
+                            }
+                            return new LoginValidation
+                            {
+                                Ok = true,
+                                Nick = nick139 ?? "",
+                                AvatarUrl = c139.AvatarUrl ?? "",
+                                AccountId = c139.AccountId ?? "",
+                                Provider = c139,
+                            };
+                        }
+                        catch
+                        {
+                            try { c139.Dispose(); } catch { /* 校验抛异常时先释放临时 provider；释放失败不掩盖原始异常。 */ }
+                            throw;
+                        }
+                    case PanKind.Pan115:
+                        var ct = new Pan115Client(cookie);
+                        try
+                        {
+                            var (okct, nickct) = await ct.ValidateAsync().ConfigureAwait(true);
+                            if (!okct)
+                            {
+                                string errct = string.IsNullOrEmpty(ct.LastError) ? "Cookie 无效或已过期" : ct.LastError;
+                                ct.Dispose();
+                                return new LoginValidation { Ok = false, Error = errct };
+                            }
+                            return new LoginValidation
+                            {
+                                Ok = true,
+                                Nick = nickct ?? "",
+                                AvatarUrl = ct.AvatarUrl ?? "",
+                                AccountId = ct.AccountId ?? "",
+                                Provider = ct,
+                            };
+                        }
+                        catch
+                        {
+                            try { ct.Dispose(); } catch { /* 校验抛异常时先释放临时 provider；释放失败不掩盖原始异常。 */ }
+                            throw;
+                        }
+                    case PanKind.Tianyi:
+                        var ty = new TianyiClient(cookie);
+                        try
+                        {
+                            var (okty, nickty) = await ty.ValidateAsync().ConfigureAwait(true);
+                            if (!okty)
+                            {
+                                string errty = string.IsNullOrEmpty(ty.LastError) ? "Cookie 无效或已过期" : ty.LastError;
+                                ty.Dispose();
+                                return new LoginValidation { Ok = false, Error = errty };
+                            }
+                            return new LoginValidation
+                            {
+                                Ok = true,
+                                Nick = nickty ?? "",
+                                AvatarUrl = ty.AvatarUrl ?? "",
+                                AccountId = ty.AccountId ?? "",
+                                Provider = ty,
+                            };
+                        }
+                        catch
+                        {
+                            try { ty.Dispose(); } catch { /* 校验抛异常时先释放临时 provider；释放失败不掩盖原始异常。 */ }
+                            throw;
+                        }
+                    default:
+                        // 其它网盘：先按"拿到 Cookie"接受（阿里/迅雷用的是 token 不是 Cookie，
+                        // 后续单独实现），这里保持行为明确而不是假装成功。
+                        return new LoginValidation { Ok = false, Error = "该网盘的内嵌登录尚未实现，请用手动粘贴。" };
+                }
+            }
+            catch (Exception ex)
+            {
+                return new LoginValidation { Ok = false, Error = ex.Message ?? "" };
             }
         }
 
@@ -550,7 +684,7 @@ namespace GeZi
             {
                 _finished = true;
                 try { _poll?.Stop(); } catch { /* 手动粘贴成功后即将关窗，OnClosed 会再停一次轮询 */ }
-                _onCaptured?.Invoke(dlg.Cookie.Trim());
+                _onCaptured?.Invoke(new LoginCapture { Credential = dlg.Cookie.Trim(), Prevalidated = false });
                 Close();
             }
         }

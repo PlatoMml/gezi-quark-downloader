@@ -158,6 +158,13 @@ namespace GeZi.Providers.Xunlei
             _captchaToken = token ?? "";
         }
 
+        /// <summary>登录窗已校验过时，把昵称/头像带进重建的客户端（账号建档与头像展示用）。</summary>
+        public void SetAccountProfile(string accountName, string avatarUrl)
+        {
+            if (!string.IsNullOrEmpty(accountName)) _accountName = accountName;
+            if (!string.IsNullOrEmpty(avatarUrl)) _avatarUrl = avatarUrl;
+        }
+
         public bool HasCaptchaToken
         {
             get { return !string.IsNullOrEmpty(_captchaToken); }

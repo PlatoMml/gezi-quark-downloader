@@ -170,11 +170,11 @@ namespace GeZi
                 catch { renewProfileKey = null; }
                 // WebLoginWindow 内部会：加载 https://www.alipan.com/drive（profile 已登录）
                 win = new WebLoginWindow(PanKind.Aliyun,
-                    tok =>
+                    capture =>
                     {
                         captured = true;
                         capturedFromWeb = true;
-                        capturedToken = tok;
+                        capturedToken = capture.Credential;
                     },
                     msg => LogDetail(msg),
                     // 🚨🚨🚨 这里**必须**是 false，绝对不能传 true！

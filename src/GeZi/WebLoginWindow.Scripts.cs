@@ -96,20 +96,35 @@ namespace GeZi
             {
                 SetStatus("正在验证…", "TextPrimaryBrush");
 
-                var (ok, nick, error) = await ValidateAsync(cookie);
-                if (ok)
+                var v = await ValidateAsync(cookie);
+                if (v.Ok)
                 {
                     _finished = true;
                     try { _poll?.Stop(); } catch { /* 登录已判定成功；轮询计时器停不下来也会在窗口关闭时再停一次 */ }
 
-                    SetStatus("登录成功：" + nick, "SuccessBrush");
-                    _log?.Invoke("[登录] " + PanUrlParser.DisplayNameOf(_kind) + " 登录成功: " + nick);
+                    SetStatus("登录成功：" + v.Nick, "SuccessBrush");
+                    _log?.Invoke("[登录] " + PanUrlParser.DisplayNameOf(_kind) + " 登录成功: " + v.Nick);
 
-                    _onCaptured?.Invoke(cookie);
+                    var cap = new LoginCapture
+                    {
+                        Credential = cookie,
+                        Nick = v.Nick ?? "",
+                        AvatarUrl = v.AvatarUrl ?? "",
+                        AccountId = v.AccountId ?? "",
+                        AccountSig = v.AccountSig ?? "",
+                        Prevalidated = true,
+                        QuarkClient = v.QuarkClient,
+                        Provider = v.Provider,
+                    };
+                    v.QuarkClient = null;
+                    v.Provider = null;
+                    try { _onCaptured?.Invoke(cap); }
+                    finally { if (!cap.Adopted) cap.Dispose(); }
                     Close();
                     return;
                 }
 
+                v.DisposeUnused();
                 // 校验失败视为中间态，记下来继续等
                 _lastFailedCookie = cookie;
                 SetStatus("等待登录…");
@@ -135,11 +150,8 @@ namespace GeZi
 
             if (string.IsNullOrWhiteSpace(token))
             {
-                // 把存储结构直接摆到状态栏上：用户截一张图就能定位
-                string diag = await DescribeStorageAsync();
-                string text = string.IsNullOrEmpty(diag)
-                    ? "等待登录完成…（尚未在网页里发现令牌）"
-                    : "等待登录完成…（未发现令牌｜" + diag + "）";
+                // 状态栏只留一句人话；存储结构诊断只进日志，不往界面堆括号。
+                const string text = "等待登录…";
                 if (text != _lastStatusText)
                 {
                     _lastStatusText = text;
@@ -161,21 +173,34 @@ namespace GeZi
             {
                 SetStatus("正在验证…", "TextPrimaryBrush");
 
-                var (ok, nick, error, newToken) = await ValidateTokenAsync(token);
-                if (ok)
+                var v = await ValidateTokenAsync(token);
+                if (v.Ok)
                 {
                     _finished = true;
                     try { _poll?.Stop(); } catch { /* 令牌登录已成功并即将关窗；OnClosed 还会再停一次轮询，这里失败不影响结果 */ }
 
-                    SetStatus("登录成功：" + nick, "SuccessBrush");
-                    _log?.Invoke("[登录] " + PanUrlParser.DisplayNameOf(_kind) + " 登录成功: " + nick);
+                    SetStatus("登录成功：" + v.Nick, "SuccessBrush");
+                    _log?.Invoke("[登录] " + PanUrlParser.DisplayNameOf(_kind) + " 登录成功: " + v.Nick);
 
-                    // 2026-12-26：校验过程轮换了令牌（PikPak）→ 交回新令牌，旧令牌已作废。
-                    _onCaptured?.Invoke(string.IsNullOrEmpty(newToken) ? token : newToken);
+                    // 2026-12-26：校验过程轮换了令牌（PikPak/阿里）→ 交回新令牌，旧令牌已作废。
+                    var cap = new LoginCapture
+                    {
+                        Credential = string.IsNullOrEmpty(v.NewToken) ? token : v.NewToken,
+                        Nick = v.Nick ?? "",
+                        AvatarUrl = v.AvatarUrl ?? "",
+                        AccountId = v.AccountId ?? "",
+                        AccountSig = v.AccountSig ?? "",
+                        Prevalidated = true,
+                        Provider = v.Provider,
+                    };
+                    v.Provider = null;
+                    try { _onCaptured?.Invoke(cap); }
+                    finally { if (!cap.Adopted) cap.Dispose(); }
                     Close();
                     return;
                 }
 
+                v.DisposeUnused();
                 _lastFailedCookie = token;
                 SetStatus("等待登录…");
             }
@@ -605,7 +630,7 @@ namespace GeZi
         }
 
         /// <summary>校验阿里 / 迅雷 / PikPak 的令牌（真实网络请求）。newToken 非空时表示校验过程轮换了令牌，调用方须保存新令牌。</summary>
-        private async Task<(bool ok, string nick, string error, string newToken)> ValidateTokenAsync(string token)
+        private async Task<LoginValidation> ValidateTokenAsync(string token)
         {
             try
             {
@@ -617,14 +642,36 @@ namespace GeZi
                     string value = shortLived || token.StartsWith("rt:", StringComparison.Ordinal)
                         ? token.Substring(3)
                         : token;   // 手动粘贴等旧路径没有前缀，按 refresh_token 处理
-                    using (var a = shortLived
+                    var a = shortLived
                         ? new AliyunClient(null, null, null, value, _aliyunDeviceId, _aliyunDevicePrivateKey)
-                        : new AliyunClient(value, null, null, null, _aliyunDeviceId, _aliyunDevicePrivateKey))
+                        : new AliyunClient(value, null, null, null, _aliyunDeviceId, _aliyunDevicePrivateKey);
+                    try
                     {
                         var (ok, nick) = await a.ValidateAsync().ConfigureAwait(true);
-                        return (ok, ok ? nick : "",
-                            ok ? "" : (shortLived ? "access_token 无效或已过期" : "refresh_token 无效或已过期"),
-                            null);
+                        if (!ok)
+                        {
+                            string err = shortLived ? "access_token 无效或已过期" : "refresh_token 无效或已过期";
+                            a.Dispose();
+                            return new LoginValidation { Ok = false, Error = err };
+                        }
+                        string rotated = null;
+                        if (!shortLived && !string.IsNullOrEmpty(a.RefreshToken)
+                            && !string.Equals(a.RefreshToken, value, StringComparison.Ordinal))
+                            rotated = "rt:" + a.RefreshToken;
+                        return new LoginValidation
+                        {
+                            Ok = true,
+                            Nick = nick ?? "",
+                            AvatarUrl = a.AvatarUrl ?? "",
+                            AccountId = a.AccountId ?? "",
+                            NewToken = rotated ?? "",
+                            Provider = a,
+                        };
+                    }
+                    catch
+                    {
+                        try { a.Dispose(); } catch { /* 校验抛异常时先释放临时 provider；释放失败不掩盖原始异常。 */ }
+                        throw;
                     }
                 }
 
@@ -633,11 +680,29 @@ namespace GeZi
                     // 2026-12-26：网页令牌打包串 ppw:<rt>|<dev>|<sub>|<cap>，PikPakClient 构造内部解析（网页 client_id + 网页设备号）。
                     // 2026-12-26：PikPak 刷新会轮换 refresh_token（旧令牌立即作废）——校验成功后必须把轮换后的新令牌交回调用方，
                     // 否则后续二次校验/保存用旧令牌必报 invalid_grant（用户反馈「登录成功 2 秒后凭据已作废」）。
-                    using (var p = new PikPakClient(token, null))
+                    var p = new PikPakClient(token, null);
+                    try
                     {
                         var (ok, nick) = await p.ValidateAsync().ConfigureAwait(true);
-                        string rotated = ok ? p.CurrentRefreshToken : null;
-                        return (ok, ok ? nick : "", ok ? "" : "refresh_token 无效或已过期", rotated);
+                        if (!ok)
+                        {
+                            p.Dispose();
+                            return new LoginValidation { Ok = false, Error = "refresh_token 无效或已过期" };
+                        }
+                        return new LoginValidation
+                        {
+                            Ok = true,
+                            Nick = nick ?? "",
+                            AvatarUrl = p.AvatarUrl ?? "",
+                            AccountId = p.AccountId ?? "",
+                            NewToken = p.CurrentRefreshToken ?? "",
+                            Provider = p,
+                        };
+                    }
+                    catch
+                    {
+                        try { p.Dispose(); } catch { /* 校验抛异常时先释放临时 provider；释放失败不掩盖原始异常。 */ }
+                        throw;
                     }
                 }
 
@@ -649,21 +714,37 @@ namespace GeZi
                 {
                     // 但 device_id 必须现在就传给客户端 —— 迅雷把设备标识和登录态绑定，
                 }
-                using (var x = new XunleiClient(at, string.IsNullOrEmpty(cap) ? null : cap,
-                           null, string.IsNullOrEmpty(dev) ? null : dev))
+                var x = new XunleiClient(at, string.IsNullOrEmpty(cap) ? null : cap,
+                    null, string.IsNullOrEmpty(dev) ? null : dev);
+                try
                 {
                     var (ok, nick) = await x.ValidateAsync().ConfigureAwait(true);
-                    if (ok)
-                        return (true, nick, "", null);
-                    string why = string.IsNullOrEmpty(x.LastError)
-                        ? "pan_token 无效或已过期"
-                        : "pan_token 无效：" + x.LastError;
-                    return (false, "", why, null);
+                    if (!ok)
+                    {
+                        string why = string.IsNullOrEmpty(x.LastError)
+                            ? "pan_token 无效或已过期"
+                            : "pan_token 无效：" + x.LastError;
+                        x.Dispose();
+                        return new LoginValidation { Ok = false, Error = why };
+                    }
+                    return new LoginValidation
+                    {
+                        Ok = true,
+                        Nick = nick ?? "",
+                        AvatarUrl = x.AvatarUrl ?? "",
+                        AccountId = x.AccountId ?? "",
+                        Provider = x,
+                    };
+                }
+                catch
+                {
+                    try { x.Dispose(); } catch { /* 校验抛异常时先释放临时 provider；释放失败不掩盖原始异常。 */ }
+                    throw;
                 }
             }
             catch (Exception ex)
             {
-                return (false, "", ex.Message, null);
+                return new LoginValidation { Ok = false, Error = ex.Message ?? "" };
             }
         }
 

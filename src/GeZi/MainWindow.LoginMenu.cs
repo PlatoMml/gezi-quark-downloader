@@ -114,12 +114,13 @@ namespace GeZi
             try
             {
                 var win = new WebLoginWindow(PanKind.Uc,
-                    cookie =>
+                    capture =>
                     {
-                        // 复用扫码：校验→保存→保活→建档。
+                        // 复用扫码：校验→保存→保活→建档；登录窗已校验过，直接接管结果。
+                        string cookie = capture.Credential;
                         if (_loginPage.UcCookieBox != null)
                             _loginPage.UcCookieBox.Text = cookie;
-                        _ = ApplyLoginAsync(cookie, PanKind.Uc);
+                        _ = ApplyLoginAsync(cookie, PanKind.Uc, false, capture);
                         Log("UC网盘 内嵌登录成功，凭证已保存。");
                         RefreshUcRuntimeStatus();
                     },
@@ -268,17 +269,18 @@ namespace GeZi
             try
             {
                 var win = new WebLoginWindow(kind,
-                    captured =>
+                    capture =>
                     {
+                        string captured = capture.Credential;
                         if (LinkRoutePolicy.ChannelOf(kind) == LinkChannel.QuarkLike)
                         {
-                            _ = ApplyLoginAsync(captured, kind);
+                            _ = ApplyLoginAsync(captured, kind, false, capture);
                             Log(PanUrlParser.DisplayNameOf(kind) + " 内嵌注册完成，已自动登录。");
                         }
                         else
                         {
-                            // 阿里/迅雷返令牌，走 provider。
-                            _ = ApplyProviderLoginAsync(kind, captured, true);
+                            // 阿里/迅雷返令牌，走 provider；登录窗已校验过，直接接管结果。
+                            _ = ApplyProviderLoginAsync(kind, captured, true, prevalidated: capture);
                             Log(PanUrlParser.DisplayNameOf(kind) + " 内嵌注册完成，已自动登录。");
                         }
                     },
@@ -365,10 +367,10 @@ namespace GeZi
             try
             {
                 var win = new WebLoginWindow(PanKind.Quark,
-                    cookie =>
+                    capture =>
                     {
-                        // 复用扫码：校验→保存→保活→存档
-                        _ = ApplyLoginAsync(cookie, PanKind.Quark);
+                        // 复用扫码：校验→保存→保活→存档；登录窗已校验过，直接接管结果。
+                        _ = ApplyLoginAsync(capture.Credential, PanKind.Quark, false, capture);
                         Log("夸克网盘 内嵌登录成功，凭证已保存。");
                     },
                     // 新账号→先清 Cookie。
@@ -570,9 +572,10 @@ namespace GeZi
                     catch { /* 读账号 profile 映射失败就按新 profile 处理 */ }
                 }
                 var win = new WebLoginWindow(kind,
-                    token =>
+                    capture =>
                     {
                         // 迅雷内嵌返回打包记录（access_token+refresh_token+
+                        string token = capture.Credential;
                         string shown = kind == PanKind.Xunlei ? ConsumeXunleiRecord(token) : token;
                         // 阿里/迅雷写隐藏凭证框；新 Cookie 三家没有隐藏框，直接写配置字段。
                         switch (kind)
@@ -611,7 +614,8 @@ namespace GeZi
                         Log(PanUrlParser.DisplayNameOf(kind) + " 内嵌登录成功，凭证已保存。");
                         // 即设当前账号；阿里把本次新 profile 登记到账号映射（续期按账号打开自己的 profile）。
                         _ = ApplyProviderLoginAsync(kind, shown, false,
-                            kind == PanKind.Aliyun ? newProfileKey : null);
+                            kind == PanKind.Aliyun ? newProfileKey : null,
+                            prevalidated: capture);
                     },
                     // 新账号→先清 Cookie。
                     // 🚨阿里/迅雷：不清会跳已登录首页。
