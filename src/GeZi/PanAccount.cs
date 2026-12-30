@@ -48,6 +48,12 @@ namespace GeZi
         /// <summary>实测通过时拿到的昵称（四家各一份）。</summary>
         public Dictionary<PanKind, string> PanNick { get; } = new Dictionary<PanKind, string>();
 
+        /// <summary>实测/登录拿到的头像（按网盘各一份，绝不跨家复用）。</summary>
+        public Dictionary<PanKind, string> PanAvatar { get; } = new Dictionary<PanKind, string>();
+
+        /// <summary>昵称/头像缓存对应的账号稳定标识（按网盘各一份）。</summary>
+        public Dictionary<PanKind, string> PanAccountKey { get; } = new Dictionary<PanKind, string>();
+
 
         /// <summary>四家各自网盘的容量（已用 / 总量）。</summary>
         public Dictionary<PanKind, long> PanUsed { get; } = new Dictionary<PanKind, long>();

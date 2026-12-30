@@ -371,8 +371,8 @@
                         <TranslateTransform x:Name="IslandShift" Y="0"/>
                     </TransformGroup>
                 </Grid.RenderTransform>
-                <!-- 阴影层：只画背景 + 阴影，不含文字 -->
-                <Border CornerRadius="15" Background="{DynamicResource SurfaceBrush}">
+                <!-- 阴影层：只画背景 + 阴影，不含文字；BitmapCache 避免 ScaleX 动画每帧重算模糊 -->
+                <Border CornerRadius="15" Background="{DynamicResource SurfaceBrush}" CacheMode="BitmapCache">
                     <Border.Effect>
                         <DropShadowEffect Color="{DynamicResource ShadowStrongColor}" BlurRadius="16"
                                           ShadowDepth="2" Direction="270" Opacity="0.10"/>
@@ -389,7 +389,7 @@
                          · DropShadowEffect 的 ShadowDepth=0 只做四周均匀晕染，不投影；
                          · Blur 6 / Opacity 0.5，在浅灰底上能看清一圈柔和绿光。 -->
                     <Ellipse Width="7" Height="7" VerticalAlignment="Center"
-                             Fill="{DynamicResource CapacityLowBrush}">
+                             Fill="{DynamicResource CapacityLowBrush}" CacheMode="BitmapCache">
                         <Ellipse.Effect>
                             <DropShadowEffect Color="#FF10B981" BlurRadius="6"
                                               ShadowDepth="0" Opacity="0.5"/>

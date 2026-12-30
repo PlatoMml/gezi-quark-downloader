@@ -508,6 +508,8 @@ namespace GeZi
                     _panAccount.PanNeedRenew.Remove(kind);
                     // 头像存探测值；空串回退首字。
                     _settings.AvatarUrl = realAvatar ?? client.AvatarUrl ?? "";
+                    _panAccount.PanAvatar[kind] = _settings.AvatarUrl;
+                    _panAccount.PanAccountKey[kind] = client.AccountSig ?? "";
 
                     // 登录成功存档案，可在「切换账号」一键切回；标识优先夸克uid，缺则昵称。
                     string acctKey = !string.IsNullOrEmpty(client.AccountSig) ? client.AccountSig : nick;
@@ -1011,6 +1013,8 @@ namespace GeZi
                     if (kind == PanKind.Aliyun && !string.IsNullOrEmpty(profileKey))
                         WebView2Runtime.RegisterAccountProfile("aliyun", accountId, profileKey);
                 }
+                _panAccount.PanAvatar[kind] = provider.AvatarUrl ?? "";
+                _panAccount.PanAccountKey[kind] = accountId ?? "";
                 string acctKey = provider.AccountName;
                 if (string.IsNullOrEmpty(acctKey))
                 {

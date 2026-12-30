@@ -620,9 +620,10 @@ namespace GeZi
         /// <param name="panKind">网盘（只看这一家的子目录，绝不跨家比对）。</param>
         /// <param name="cookie">刚刚验证通过的那份凭证。</param>
         /// <param name="nick">接口返回的真实昵称；空值不覆盖（接口偶尔不给昵称）。</param>
-        public static void UpdateNickByCookie(int panKind, string cookie, string nick)
+        /// <param name="avatarUrl">接口返回的真实头像；空值不覆盖。</param>
+        public static void UpdateNickByCookie(int panKind, string cookie, string nick, string avatarUrl = null)
         {
-            if (string.IsNullOrEmpty(cookie) || string.IsNullOrEmpty(nick))
+            if (string.IsNullOrEmpty(cookie) || (string.IsNullOrEmpty(nick) && string.IsNullOrEmpty(avatarUrl)))
                 return;
             string fp = StableCookieFingerprint(cookie);
             if (string.IsNullOrEmpty(fp))
@@ -642,9 +643,21 @@ namespace GeZi
                         string plain = SecretProtector.Unprotect(p.Cookie);
                         if (StableCookieFingerprint(plain) != fp)
                             continue;
-                        if (string.Equals(p.Nick, nick, StringComparison.Ordinal))
+                        bool changed = false;
+                        if (!string.IsNullOrEmpty(nick)
+                            && !string.Equals(p.Nick, nick, StringComparison.Ordinal))
+                        {
+                            p.Nick = nick;
+                            changed = true;
+                        }
+                        if (!string.IsNullOrEmpty(avatarUrl)
+                            && !string.Equals(p.AvatarUrl, avatarUrl, StringComparison.Ordinal))
+                        {
+                            p.AvatarUrl = avatarUrl;
+                            changed = true;
+                        }
+                        if (!changed)
                             return;   // 已经是对的，不重写文件
-                        p.Nick = nick;
                         p.PanKind = panKind;
                         string tmp = f + "." + Guid.NewGuid().ToString("N") + ".tmp";
                         using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -653,6 +666,12 @@ namespace GeZi
                             fs.Flush(true);
                         }
                         File.Replace(tmp, f, null);
+                        // 账号库优先读取：只改 XML 不改库，界面仍会显示旧昵称/旧头像。
+                        if (!string.IsNullOrEmpty(nick))
+                            AccountMirror.MirrorUpsert((PanKind)panKind, p.Key, p.Nick, cookie,
+                                p.AccountId, p.IsPrimary, p.AvatarUrl, p.Remark);
+                        else
+                            AccountMirror.MirrorSetAvatar((PanKind)panKind, p.Key, p.AvatarUrl);
                         return;
                     }
                 }

@@ -47,7 +47,7 @@ namespace GeZi
             {
                 if (manual)
                     ShowIslandNotice(_xunleiAutoRenewing
-                        ? "迅雷云盘正在续期，请稍候…"
+                        ? "迅雷云盘续期中…"
                         : "请先完成当前登录窗口");
                 return false;
             }
@@ -74,7 +74,7 @@ namespace GeZi
                 && string.IsNullOrWhiteSpace(_settings.XunleiWebRefreshToken))
             {
                 if (manual)
-                    ShowIslandNotice("没有可续期的迅雷云盘凭证，请点「登录账号」重新登录");
+                    ShowIslandNotice("迅雷云盘凭证已失效，请重新登录");
                 return false;
             }
 

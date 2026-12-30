@@ -95,30 +95,22 @@ namespace GeZi
             _islandOpen = true;
             Island.Visibility = Visibility.Visible;
 
-            // 从中间向两边展开：ScaleX 0→1（RenderTransformOrigin=0.5,0.5，GPU 合成不触发布局，
-            // 比 Width 动画流畅），同时淡入；内容延迟淡入，避免文字被压扁的观感。
+            // 从中间向两边展开：ScaleX 0→1（RenderTransformOrigin=0.5,0.5，GPU 合成不触发布局），
+            // 同时整条淡入；不再单独给内容做第二层透明度动画，少一层合成更稳。
             if (IslandScale != null)
             {
                 IslandScale.ScaleX = 0;
-                var grow = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220))
+                var grow = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180))
                 {
                     EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
                 };
                 IslandScale.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
             }
 
-            var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160));
+            var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140));
             Island.BeginAnimation(UIElement.OpacityProperty, fade);
-
             if (IslandContent != null)
-            {
-                IslandContent.Opacity = 0;
-                var contentFade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160))
-                {
-                    BeginTime = TimeSpan.FromMilliseconds(60)
-                };
-                IslandContent.BeginAnimation(UIElement.OpacityProperty, contentFade);
-            }
+                IslandContent.Opacity = 1;
 
             // 🚨 只能挂一次：以前这两行写在「首次显示」分支里，但分支条件失效时会
             if (!_islandHooked)
@@ -133,46 +125,55 @@ namespace GeZi
         /// <summary>重启自动淡出计时（短文案 2 秒，长文案按字数延长，最多 6 秒）。</summary>
         private void RestartIslandTimer()
         {
-            StopIslandTimer();
-            if (!_islandOpen) return;
-            string shown = IslandText != null ? (IslandText.Text ?? "") : (_islandStage ?? "");
-            _islandTimer = new System.Windows.Threading.DispatcherTimer
-            {
-                Interval = TimeSpan.FromSeconds(IslandAutoCloseSecondsFor(shown))
-            };
-            _islandTimer.Tick += (s, e) =>
+            if (!_islandOpen)
             {
                 StopIslandTimer();
-                if (_islandHover) return;   // 鼠标还在上面 → 不关
-                // 2026-12-27：一次性通知到点就撤掉——否则取链进行中弹的提示会一直挂着（Tick 看到取链未完成就重启定时器，但 _islandStage 还是那条提示）。
-                if (_islandStageTransient)
-                {
-                    _islandStage = null;
-                    _islandStageTransient = false;
-                    UpdateIslandText();
-                }
-                // 有**持续**阶段文案（正在检查文件…）→ 别收起来，继续显示
-                if (!string.IsNullOrEmpty(_islandStage) && !_islandStageTransient)
-                {
-                    // 2026-12-27：更新包下载完成带「查看」按钮——停留 20 秒后自动淡出，免一直挂着。
-                    if (!string.IsNullOrEmpty(_islandActionPath)
-                        && (DateTime.UtcNow - _islandActionSetUtc) > TimeSpan.FromSeconds(20))
-                    {
-                        HideIsland();
-                        return;
-                    }
-                    RestartIslandTimer();
-                    return;
-                }
-                // 还在顺次取链 → 别收起来，继续显示「正在取链 X/Y」
-                if (_islandChainTotal > 0 && _islandChainQueued < _islandChainTotal)
-                {
-                    RestartIslandTimer();
-                    return;
-                }
-                HideIsland();
-            };
+                return;
+            }
+            // 2026-12-30：复用同一个 DispatcherTimer。旧版每次刷新文案都 new 一个再 Stop 旧的，
+            // 下载进度/限速提示频繁刷新时制造大量定时器对象和 UI 线程抖动。
+            if (_islandTimer == null)
+            {
+                _islandTimer = new System.Windows.Threading.DispatcherTimer();
+                _islandTimer.Tick += OnIslandTimerTick;
+            }
+            _islandTimer.Stop();
+            string shown = IslandText != null ? (IslandText.Text ?? "") : (_islandStage ?? "");
+            _islandTimer.Interval = TimeSpan.FromSeconds(IslandAutoCloseSecondsFor(shown));
             _islandTimer.Start();
+        }
+
+        private void OnIslandTimerTick(object sender, EventArgs e)
+        {
+            StopIslandTimer();
+            if (_islandHover) return;   // 鼠标还在上面 → 不关
+            // 2026-12-27：一次性通知到点就撤掉——否则取链进行中弹的提示会一直挂着（Tick 看到取链未完成就重启定时器，但 _islandStage 还是那条提示）。
+            if (_islandStageTransient)
+            {
+                _islandStage = null;
+                _islandStageTransient = false;
+                UpdateIslandText();
+            }
+            // 有**持续**阶段文案（正在检查文件…）→ 别收起来，继续显示
+            if (!string.IsNullOrEmpty(_islandStage) && !_islandStageTransient)
+            {
+                // 2026-12-27：更新包下载完成带「查看」按钮——停留 20 秒后自动淡出，免一直挂着。
+                if (!string.IsNullOrEmpty(_islandActionPath)
+                    && (DateTime.UtcNow - _islandActionSetUtc) > TimeSpan.FromSeconds(20))
+                {
+                    HideIsland();
+                    return;
+                }
+                RestartIslandTimer();
+                return;
+            }
+            // 还在顺次取链 → 别收起来，继续显示「正在取链 X/Y」
+            if (_islandChainTotal > 0 && _islandChainQueued < _islandChainTotal)
+            {
+                RestartIslandTimer();
+                return;
+            }
+            HideIsland();
         }
 
 
@@ -180,8 +181,7 @@ namespace GeZi
         {
             if (_islandTimer != null)
             {
-                try { _islandTimer.Stop(); } catch { /* DispatcherTimer.Stop 失败没有可泄漏的资源；下一行无条件把字段置空，下一次 Show 会新建定时器。 */ }
-                _islandTimer = null;
+                try { _islandTimer.Stop(); } catch { /* DispatcherTimer.Stop 失败没有可泄漏的资源；定时器对象保留复用，下一次 Show 会重新 Start。 */ }
             }
         }
 
@@ -285,14 +285,19 @@ namespace GeZi
                 text = "已加入下载队列：" + _islandJobs + " 个文件";
                 if (_islandBytes > 0) text += " · " + Util.FormatSize(_islandBytes);
             }
-            IslandText.Text = text;
+            if (!string.Equals(IslandText.Text, text, StringComparison.Ordinal))
+                IslandText.Text = text;
         }
 
 
         /// <summary>设置阶段文案（例如「正在检查文件…」）。</summary>
         private void SetIslandStage(string stage)
         {
-            _islandStage = string.IsNullOrEmpty(stage) ? null : stage;
+            string next = string.IsNullOrEmpty(stage) ? null : stage;
+            if (_islandOpen && !_islandStageTransient
+                && string.Equals(_islandStage, next, StringComparison.Ordinal))
+                return;
+            _islandStage = next;
             // 走这条老入口的一律是持续阶段（「正在检查文件…」），保持原来的常驻语义。
             _islandStageTransient = false;
             if (Island == null) return;
@@ -375,7 +380,11 @@ namespace GeZi
         /// <summary>弹一条**一次性**轻提示（2 秒后自动淡出，鼠标悬停时暂停）。</summary>
         private void ShowIslandNotice(string notice)
         {
-            _islandStage = string.IsNullOrEmpty(notice) ? null : notice;
+            string next = string.IsNullOrEmpty(notice) ? null : notice;
+            if (_islandOpen && _islandStageTransient
+                && string.Equals(_islandStage, next, StringComparison.Ordinal))
+                return;
+            _islandStage = next;
             _islandStageTransient = _islandStage != null;
             if (Island == null) return;
             try

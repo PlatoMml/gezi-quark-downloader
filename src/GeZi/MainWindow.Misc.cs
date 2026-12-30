@@ -500,21 +500,25 @@ namespace GeZi
             if (!valid) return (false, null, null);
 
             // 手动刷新（forceRefresh=true）必须真去拿，否则用户改了昵称/头像看不到变化。
-            // ⚠️ 判据必须按**账号 uid** 比，不能按整串 Cookie：
+            // ⚠️ 2026-12-30：缓存必须按网盘隔离。旧版用全局 _settings.Who/AvatarUrl/WhoAccountKey，
+            // 登录阿里后全局 Who 变成「阿里云盘」，再切回夸克会命中这份全局缓存，把阿里昵称/头像写进夸克档案。
+            PanKind kind = client.Kind;
             string sig = client.AccountSig ?? "";
+            string cachedNick = null, cachedAvatar = null, cachedSig = null;
+            _panAccount.PanNick.TryGetValue(kind, out cachedNick);
+            _panAccount.PanAvatar.TryGetValue(kind, out cachedAvatar);
+            _panAccount.PanAccountKey.TryGetValue(kind, out cachedSig);
             bool sameAccount = !string.IsNullOrEmpty(sig)
-                ? string.Equals(_settings.WhoAccountKey ?? "", sig, StringComparison.Ordinal)
-                : (!string.IsNullOrEmpty(_settings.Cookie)
-                   && string.Equals(_settings.Cookie, cookie, StringComparison.Ordinal));
+                && string.Equals(cachedSig ?? "", sig, StringComparison.Ordinal);
             if (!forceRefresh
                 && sameAccount
-                && !string.IsNullOrEmpty(_settings.AvatarUrl)
-                && !string.IsNullOrEmpty(_settings.Who)
-                && _settings.Who != FallbackNick)
+                && !string.IsNullOrEmpty(cachedNick)
+                && cachedNick != FallbackNick
+                && !string.IsNullOrEmpty(cachedAvatar))
             {
-                client.SetAvatarUrl(_settings.AvatarUrl);
-                LogDetail("账号昵称/头像命中本地缓存，跳过账号信息请求");
-                return (true, _settings.Who, _settings.AvatarUrl);
+                client.SetAvatarUrl(cachedAvatar);
+                LogDetail("账号昵称/头像命中本家缓存，跳过账号信息请求");
+                return (true, cachedNick, cachedAvatar);
             }
 
             // 昵称是兜底值、或还没有头像 → 借 OpenSSL 桥补真实信息
@@ -542,10 +546,11 @@ namespace GeZi
                     LogDetail("取账号昵称/头像出错：" + ex.Message);
                 }
             }
-            // 记下"这份昵称/头像属于哪个账号"，供下次按 uid 命中缓存（见上面的判据）。
-            // 只写内存即可：ApplyLoginAsync 紧接着会 SettingsStore.Save。
+            // 记下"这份昵称/头像属于哪家网盘的哪个账号"，供下次按 uid 命中本家缓存。
+            _panAccount.PanNick[kind] = nick ?? "";
+            _panAccount.PanAvatar[kind] = client.AvatarUrl ?? "";
             if (!string.IsNullOrEmpty(sig))
-                _settings.WhoAccountKey = sig;
+                _panAccount.PanAccountKey[kind] = sig;
             return (true, nick, client.AvatarUrl);
         }
 

@@ -245,8 +245,8 @@ namespace GeZi
                         RefreshPlayerHddMask();
                         Log("磁盘类型：" + labels[chosen]);
                         ShowIslandNotice(chosen == 0
-                            ? "磁盘类型已恢复自动检测"
-                            : "已手动指定磁盘类型：" + labels[chosen]);
+                            ? "磁盘类型：自动检测"
+                            : "磁盘类型：" + labels[chosen]);
                     }
                     dlg.Close();
                 };
@@ -331,7 +331,7 @@ namespace GeZi
 
             Log(string.Format("速度档位：{0}（{1}）", SpeedTier.Name(tier), SpeedTier.Hint(tier)));
             if (clamped)
-                ShowIslandNotice(string.Format("已切到「{0}」，高于 {1} 条连接的网盘设置已自动降下来",
+                ShowIslandNotice(string.Format("已切到「{0}」，并发上限 {1}",
                     SpeedTier.Name(tier), ceiling));
         }
 

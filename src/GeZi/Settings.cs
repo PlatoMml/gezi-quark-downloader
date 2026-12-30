@@ -195,7 +195,7 @@ namespace GeZi
 
         public string Who { get; set; } = "";
 
-        /// <summary>/ 这两项缓存**属于哪个账号**（账号稳定 uid）。</summary>
+        /// <summary>旧版全局缓存键（已废弃：昵称/头像缓存改为 PanAccount.PanNick/PanAvatar/PanAccountKey 按网盘隔离）。</summary>
         public string WhoAccountKey { get; set; } = "";
 
         /// <summary>账号头像 URL（登录时从 account/info 探测到的）。</summary>

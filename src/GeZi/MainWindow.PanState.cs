@@ -483,7 +483,7 @@ namespace GeZi
                 if (seq == _panSwitchSeq)
                     RefreshDrivePanTabs();
                 LogDetail("切换网盘等待超时（上一个切换仍在进行），已放弃本次点击");
-                ShowIslandNotice("上一个网盘还在切换中，请稍候再试");
+                ShowIslandNotice("网盘切换中，请稍后再试");
                 return;
             }
 
@@ -791,17 +791,23 @@ namespace GeZi
                 var provider = _panAccount.OwnProvider;
                 bool ok;
                 string nick = "";
+                string avatar = "";
+                string accountKey = "";
                 if (client != null && _panAccount.ActiveKind == kind)
                 {
                     var r = await client.ValidateAsync();
                     ok = r.Item1;
                     nick = r.Item2;
+                    avatar = client.AvatarUrl ?? "";
+                    accountKey = client.AccountSig ?? "";
                 }
                 else if (provider != null && _panAccount.ActiveKind == kind)
                 {
                     var r = await provider.ValidateAsync();
                     ok = r.Item1;
                     nick = r.Item2;
+                    avatar = provider.AvatarUrl ?? "";
+                    accountKey = provider.AccountId ?? "";
                 }
                 else
                 {
@@ -817,6 +823,18 @@ namespace GeZi
                 if (!string.IsNullOrEmpty(nick))
                 {
                     _panAccount.PanNick[kind] = nick;
+                    _panAccount.PanAvatar[kind] = avatar ?? "";
+                    _panAccount.PanAccountKey[kind] = accountKey ?? "";
+                    try
+                    {
+                        if (!string.Equals(nick, FallbackNick, StringComparison.Ordinal)
+                            && !string.Equals(nick, "UC网盘用户", StringComparison.Ordinal))
+                            AccountStore.UpdateNickByCookie((int)kind, PanCredentialFor(kind), nick, avatar);
+                    }
+                    catch
+                    {
+                        // 昵称/头像写回失败不影响切换后的校验结论。
+                    }
                     _ = Dispatcher.BeginInvoke(new Action(() =>
                     {
                         try { RefreshPanCards(); } catch { /* 卡片刷新是派生显示，失败不影响校验结论 */ }
@@ -846,8 +864,8 @@ namespace GeZi
             // 🚨昵称按网盘各取，勿用 _loginNick。
             string nick = PanLiveNick(kind);
             if (string.IsNullOrEmpty(nick) && acc != null)
-                nick = acc.DisplayName;
-            if (string.IsNullOrEmpty(nick) && active)
+                nick = PanAccountName(kind);
+            if (string.IsNullOrEmpty(nick) && active && _settings.ActivePanKind == (int)kind)
                 nick = _loginNick;
             // ⚠️勿只看档案：凭证在配置。
             bool hasCred = acc != null || HasPanCredential(kind);

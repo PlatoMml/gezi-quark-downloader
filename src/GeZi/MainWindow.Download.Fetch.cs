@@ -1124,19 +1124,11 @@ namespace GeZi
             try
             {
                 // 🚨点下载立亮灵动岛（2026-10-29）：
-                SetIslandStage("正在统计文件…（已找到 0 个）");
+                SetIslandStage("正在统计文件…");
                 // 🚨归属须在await前快照。
                 PanKind srcKind = DownloadPanKind;
                 ct.ThrowIfCancellationRequested();
-                // 🚨展开报「已找到几个」（2026-10-30）：
-                int foundCount = 0;
-                var files = await CollectFilesAsync(selected, "", 0, ct, () =>
-                {
-                    foundCount++;
-                    // 每5个刷一次（原20），免像卡住。
-                    if (foundCount % 5 == 1)
-                        SetIslandStage("正在统计文件…（已找到 " + foundCount + " 个）");
-                });
+                var files = await CollectFilesAsync(selected, "", 0, ct);
                 if (files.Count == 0)
                 {
                     Log("没有要下载的文件");

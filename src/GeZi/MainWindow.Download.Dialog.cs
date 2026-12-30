@@ -985,7 +985,7 @@ namespace GeZi
 
             Log("网盘剩余空间可能不足：需要 " + Util.FormatSize(need)
                 + "，剩余 " + Util.FormatSize(free) + "；转存失败时会自动改用「免转存」路径。");
-            ShowIslandNotice("网盘空间可能不足，必要时自动走免转存");
+            ShowIslandNotice("网盘空间不足，将尝试免转存");
         }
     }
 }

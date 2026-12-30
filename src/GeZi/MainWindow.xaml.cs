@@ -997,7 +997,10 @@ namespace GeZi
                     _panAccount.ActiveKind = pick;
                     Log("正在自动登录（" + ActivePanDisplayName + "）…");
                     // 期间勿挂「未登录」。
-                    UpdateAccountCard(string.IsNullOrEmpty(_settings.Who) ? null : _settings.Who, 0, 0);
+                    UpdateAccountCard(
+                        _settings.ActivePanKind == (int)pick && !string.IsNullOrEmpty(_settings.Who)
+                            ? _settings.Who : null,
+                        0, 0, pick);
                     LogDetail("正在校验登录态…");
                     // 续传前等它（EnsureClientForResumeAsync）。
                     _panAccount.StartupLoginTask = GeZi.Core.Support.LinkRoutePolicy.IsProviderKind(pick)

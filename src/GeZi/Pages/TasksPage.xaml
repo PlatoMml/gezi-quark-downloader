@@ -25,23 +25,10 @@
 
                         <StackPanel Grid.Row="0" Margin="0,0,0,14">
                             <TextBlock Text="任务" Style="{StaticResource PageTitleText}"/>
-                            <!-- 副标题一行：左边是操作说明（原有），右边小字补一句
-                                 「文件需下载部分才可播放」（用户要求「在这个的右边，
-                                 用美观的方式增加一行小字」）。
-                                 用一条同色系极淡的竖分隔符「·」隔开，字号 11 比说明再弱一档，
-                                 做到"补充说明"而不是并列信息。 -->
-                            <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
-                                <TextBlock Text="右键任务行可单独暂停 / 恢复 / 取消 / 删除并移除"
-                                           Style="{StaticResource TertiaryText}"/>
-                                <TextBlock Text="·" Margin="7,0"
-                                           FontSize="11" VerticalAlignment="Center"
-                                           Foreground="{DynamicResource TextTertiaryBrush}"
-                                           Opacity="0.6"/>
-                                <TextBlock Text="文件需下载部分才可播放"
-                                           FontSize="11" VerticalAlignment="Center"
-                                           Foreground="{DynamicResource TextTertiaryBrush}"
-                                           Opacity="0.85"/>
-                            </StackPanel>
+                            <!-- 副标题只留一句操作说明；不再追加第二段解释，避免啰嗦。 -->
+                            <TextBlock Text="右键任务行可暂停、恢复、取消或删除"
+                                       Margin="0,3,0,0"
+                                       Style="{StaticResource TertiaryText}"/>
                             <!-- 任务分类 Tab（参考 Motrix 的任务列表分类）。
                                  原来所有任务混在一个列表里，"哪个失败了"得自己一行行扫。
                                  4 个分类**共用同一个 TaskList**，只切换 ICollectionView 的过滤器

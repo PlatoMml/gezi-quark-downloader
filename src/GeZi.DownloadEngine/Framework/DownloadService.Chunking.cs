@@ -394,7 +394,7 @@ public partial class DownloadService : AbstractDownloadService
             ApplyActiveStreamLimit(reduced);
 
         if (reduced < current)
-            Notify("限速：并发 " + current + "→" + reduced + "（按本任务实测自适应）");
+            Notify("限速：并发降至 " + reduced);
     }
 
     /// <summary>限速期间继续小步下调：流与 TCP 同步降，不触发任何试探。</summary>
@@ -435,7 +435,7 @@ public partial class DownloadService : AbstractDownloadService
             H2ChunkTransport.EndThrottle(restore, Options.TaskId);
         else
             ApplyActiveStreamLimit(restore);
-        Notify("限速解除：并发 " + restore);
+        Notify("限速解除：并发恢复至 " + restore);
     }
 
     /// <summary>给用户一条提示（日志 + 宿主回调），限速/恢复这类状态变化必须让人看见。</summary>
@@ -574,7 +574,7 @@ public partial class DownloadService : AbstractDownloadService
                 _throttleIneffectiveUntilTicks = DateTime.UtcNow.Ticks
                     + AdaptiveTuning.BackoffTicks(_throttleFailureStreak, baseTicks);
                 ExitThrottleMode();
-                Notify("限速：降并发无效，已恢复；稍后会再试");
+                Notify("限速：已恢复");
             }
             else if (_throttleSamples >= 4)
             {
@@ -587,7 +587,7 @@ public partial class DownloadService : AbstractDownloadService
                         _throttleBaselineBps = totalBpsNow;
                         _throttleSamples = 0;
                         _throttleStartTicks = DateTime.UtcNow.Ticks;
-                        Notify("限速：继续小步降到 " + next + "（按本任务实测自适应）");
+                        Notify("限速：并发降至 " + next);
                     }
                     else
                     {

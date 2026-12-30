@@ -54,7 +54,7 @@ namespace GeZi
             {
                 if (manual)
                     ShowIslandNotice(_aliyunAutoRenewing
-                        ? "阿里云盘正在续期，请稍候…"
+                        ? "阿里云盘续期中…"
                         : "请先完成当前登录窗口");
                 return false;
             }
@@ -64,7 +64,7 @@ namespace GeZi
             if (string.IsNullOrWhiteSpace(PanCredentialFor(PanKind.Aliyun)))
             {
                 if (manual)
-                    ShowIslandNotice("没有可续期的阿里云盘凭证，请点「登录账号」重新登录");
+                    ShowIslandNotice("阿里云盘凭证已失效，请重新登录");
                 return false;
             }
 
