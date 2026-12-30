@@ -4292,3 +4292,15 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `6b732523bfdad9843fc5b91ca537a8ab`；部署版 FileVersion 2.5.1.0、ProductVersion `2.5.1+f76e51a7f34a557a72f8038e1f056b7af6027353`（构建时 HEAD 为 f76e51a）；启动 8 秒进程存活，startup-error.log 仍 146073 字节未增加；部署目录启动后 `accounts/quark/雨过晴.xml` 已从 Nick「阿里云盘」/阿里头像修复为 Nick「雨过晴」/夸克头像，`accounts.db` 中夸克昵称为「雨过晴」，新日志不再出现「昵称与账号档案不一致」。
 **什么没验证**：真机肉眼确认灵动岛入场/收起是否不再卡顿（无录屏）；真机切换夸克/UC/阿里/迅雷多账号时账号卡与账号列表是否全部不再串名（只验证了部署目录的夸克档案自愈）；真机重新登录夸克/UC 后昵称头像是否正常；其他网盘卡与「当前状态」卡昵称显示；灵动岛新文案在限速/续期/更新/登录等全部场景的观感；H1/H2、八家矩阵、打包仍未验证。
 **下一步**：真机看一次下载限速/续期/更新灵动岛动画与文案；切换四家账号确认账号卡不串名；如仍卡顿，记录是哪个灵动岛（下载/续期/更新/提示）再针对性抓帧。
+
+---
+
+## 2026-12-30 第六十七轮：修复各网盘账号登录慢（登录窗校验结果复用，去掉二次校验）
+
+**用户反馈**：各网盘账号登录速度慢，要求仔细思考根因并全面改。
+**根因**：① 登录窗为判断成功先真实校验一次，回调后 `ApplyLoginAsync`/`ApplyProviderLoginAsync` 又校验一次；日志实测夸克 `quark.校验 872ms`、迅雷 `provider.校验 2098ms`、PikPak `provider.校验 1956~3663ms`，阿里/迅雷/PikPak 一次约 2 秒，重复一次就是约 4 秒；② 夸克校验后若昵称兜底/头像空，`ResolveAccountInfoAsync` 还会再走一次 OpenSSL 桥；③ 登录后 `SyncLoginPageState` 可能触发 `ValidatePanSessionsAsync` 全量校验（每批 3 家，迅雷 captcha/阿里续期/PikPak invalid_grant 会拖数秒），本轮未改。
+**改法**：新增 `LoginCapture`/`LoginValidation`；`WebLoginWindow` 校验成功时把已校验的 `QuarkClient`/`IPanProvider`、昵称/头像/账号标识/轮换后的新令牌交给回调，回调未接管才释放；`ApplyLoginAsync` 预校验分支直接接管夸克客户端（UC 复用校验元数据新建客户端），跳过二次 `ValidateAsync`，仅昵称兜底/头像空时补一次账号信息；`ApplyProviderLoginAsync` 预校验分支跳过 `ValidateAsync`，阿里/PikPak/C139/115/天翼直接接管已校验 provider，迅雷用已校验令牌重建完整客户端（保留两套 refresh_token、captcha 刷新器、昵称头像）；`QuarkClient.SetAccountSig`、`XunleiClient.SetAccountProfile` 补齐接管所需资料；令牌等待状态栏去掉括号诊断，只留「等待登录…」；手动粘贴仍走原校验路径。
+**备份**：tag `backup-before-login-speed-fix-20261230`；bundle `backup/gezi-before-login-speed-fix-20261230.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `1e1b16fab8e1dcf6291e78e25d27229c`；部署版 FileVersion 2.5.1.0、ProductVersion `2.5.1+f0c8c9a41e7676a5026c2d0285cd853b048e2e93`（构建时 HEAD 仍为 f0c8c9a，提交后需重新 Rebuild+部署让版本带新哈希）；启动 8 秒进程存活，startup-error.log 仍 146073 字节未增加；启动日志夸克校验 936ms，未出现登录回调二次校验（本轮未实际手动登录）。
+**什么没验证**：真机逐家内嵌登录耗时是否明显下降（夸克/UC/阿里/迅雷/C139/115/天翼/PikPak）；预校验接管后目录加载/容量刷新/续期是否正常；迅雷重建客户端后 401 续期与 captcha 刷新；阿里/PikPak 轮换令牌落盘与重启；UC/C139/115/天翼接管后账号卡/头像/账号库；登录后 `ValidatePanSessionsAsync` 全量校验转圈是否仍是慢点；WebView2 登录窗初始化/清浏览数据/300ms 延迟；八家网盘矩阵；打包。
+**下一步**：真机逐家登录记录「登录成功」到主界面可用的耗时；若仍慢，优先查登录后全量校验与 WebView2 初始化；提交后重新 Rebuild+部署确认 ProductVersion 带新提交哈希。
