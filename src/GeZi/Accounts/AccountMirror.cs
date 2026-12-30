@@ -78,6 +78,10 @@ namespace GeZi
         {
             if (string.IsNullOrEmpty(key))
                 return;
+            if (AccountStore.IsNickFromOtherPan(kind, nick))
+                nick = "";
+            if (AccountStore.IsAvatarFromOtherPan(kind, avatarUrl))
+                avatarUrl = "";
 
             var repo = Ensure();
             if (repo == null)
@@ -165,6 +169,8 @@ namespace GeZi
         public static void MirrorSetAvatar(PanKind kind, string key, string avatarUrl)
         {
             if (string.IsNullOrEmpty(key))
+                return;
+            if (AccountStore.IsAvatarFromOtherPan(kind, avatarUrl))
                 return;
 
             var repo = Ensure();

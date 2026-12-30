@@ -612,35 +612,6 @@ namespace GeZi
             try { return AccountStore.GetPrimary((int)kind) != null; } catch { return false; }
         }
 
-        /// <summary>头像域名明显属于另一家网盘（旧版串号留下的污染档案）。</summary>
-        private static bool IsAvatarFromOtherPan(PanKind kind, string avatarUrl)
-        {
-            if (string.IsNullOrEmpty(avatarUrl)) return false;
-            if (kind == PanKind.Quark || kind == PanKind.Uc)
-                return avatarUrl.IndexOf("aliyundrive.com", StringComparison.OrdinalIgnoreCase) >= 0
-                    || avatarUrl.IndexOf("alipan.com", StringComparison.OrdinalIgnoreCase) >= 0;
-            if (kind == PanKind.Aliyun)
-                return avatarUrl.IndexOf("quark.cn", StringComparison.OrdinalIgnoreCase) >= 0
-                    || avatarUrl.IndexOf("uc.cn", StringComparison.OrdinalIgnoreCase) >= 0;
-            return false;
-        }
-
-        /// <summary>夸克/UC 档案昵称与阿里主账号同名（旧版串号污染）。</summary>
-        private static bool IsNickFromOtherPan(PanKind kind, string nick)
-        {
-            if (string.IsNullOrEmpty(nick)) return false;
-            if (kind != PanKind.Quark && kind != PanKind.Uc) return false;
-            try
-            {
-                var ali = AccountStore.GetPrimary((int)PanKind.Aliyun);
-                return ali != null && string.Equals(ali.DisplayName, nick, StringComparison.Ordinal);
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
         /// <summary>这张网盘卡该显示哪个账号名。</summary>
         private string PanAccountName(PanKind kind)
         {
@@ -652,9 +623,12 @@ namespace GeZi
                 var p = AccountStore.GetPrimary((int)kind);
                 if (p != null)
                 {
-                    if (IsAvatarFromOtherPan(kind, p.AvatarUrl) || IsNickFromOtherPan(kind, p.Nick))
+                    if (AccountStore.IsAvatarFromOtherPan(kind, p.AvatarUrl)
+                        || AccountStore.IsNickFromOtherPan(kind, p.Nick))
                     {
-                        // 档案被串号污染：昵称不可信；夸克/UC 的 Key 通常就是昵称，可安全回退。
+                        // 档案被串号污染：昵称不可信；有备注用备注，夸克/UC 的 Key 通常就是昵称，可安全回退。
+                        if (!string.IsNullOrWhiteSpace(p.Remark))
+                            return p.Remark.Trim();
                         if ((kind == PanKind.Quark || kind == PanKind.Uc)
                             && !string.IsNullOrWhiteSpace(p.Key))
                             return p.Key.Trim();
@@ -956,7 +930,8 @@ namespace GeZi
             if (!string.IsNullOrEmpty(nick))
                 return nick;
             // 全局 Who 只属于配置里记录的当前网盘；切到别家时不能拿它兜底，否则串名。
-            if (_settings.ActivePanKind == (int)_panAccount.ActiveKind)
+            if (_settings.ActivePanKind == (int)_panAccount.ActiveKind
+                && !AccountStore.IsNickFromOtherPan(_panAccount.ActiveKind, _settings.Who))
                 return _settings.Who ?? "";
             return "";
         }

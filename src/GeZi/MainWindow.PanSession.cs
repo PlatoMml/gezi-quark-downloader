@@ -361,7 +361,10 @@ namespace GeZi
                 // （夸克档案写成阿里昵称/头像），而 PanNick 来自本家登录/校验结果；
                 // 档案只在内存为空时由 PanAccountName 回退，且会跳过明显串家的头像。
                 string av;
-                if (_panAccount.PanAvatar.TryGetValue(kind, out av) && IsAvatarFromOtherPan(kind, av))
+                if (_panAccount.PanAvatar.TryGetValue(kind, out av)
+                    && AccountStore.IsAvatarFromOtherPan(kind, av))
+                    return "";
+                if (AccountStore.IsNickFromOtherPan(kind, n))
                     return "";
                 bool generic = string.Equals(n, FallbackNick, StringComparison.Ordinal)
                     || string.Equals(n, "UC网盘用户", StringComparison.Ordinal);
@@ -372,8 +375,8 @@ namespace GeZi
                 {
                     var primary = AccountStore.GetPrimary((int)kind);
                     if (primary != null
-                        && !IsAvatarFromOtherPan(kind, primary.AvatarUrl)
-                        && !IsNickFromOtherPan(kind, primary.Nick)
+                        && !AccountStore.IsAvatarFromOtherPan(kind, primary.AvatarUrl)
+                        && !AccountStore.IsNickFromOtherPan(kind, primary.Nick)
                         && !string.IsNullOrEmpty(primary.DisplayName))
                         return primary.DisplayName;
                 }
@@ -688,6 +691,8 @@ namespace GeZi
                         // 通过⇒撤「已过期」红字（ShowLoginExpired）。
                         if (kind == _panAccount.ActiveKind)
                             _panAccount.LoginExpired = false;
+                        if (AccountStore.IsNickFromOtherPan(kind, nick))
+                            nick = "";
                         _panAccount.PanNick[kind] = nick ?? "";
                         _panAccount.PanAvatar[kind] = avatar ?? "";
                         _panAccount.PanAccountKey[kind] = accountKey ?? "";

@@ -299,12 +299,38 @@ namespace GeZi
             }
         }
 
+        /// <summary>账号列表显示用昵称：串家档案不显示错误昵称。</summary>
+        private static string CleanAccountNick(PanKind kind, AccountProfile acc)
+        {
+            if (acc == null) return "";
+            string nick = acc.Nick ?? "";
+            return AccountStore.IsNickFromOtherPan(kind, nick) ? "" : nick;
+        }
+
+        /// <summary>账号列表显示用名称：备注优先，串家昵称回退 Key。</summary>
+        private static string CleanAccountCaption(PanKind kind, AccountProfile acc)
+        {
+            if (acc == null) return "";
+            if (!string.IsNullOrEmpty(acc.Remark)) return acc.Remark;
+            string nick = CleanAccountNick(kind, acc);
+            if (!string.IsNullOrEmpty(nick)) return nick;
+            return acc.Key ?? "";
+        }
+
+        /// <summary>账号列表显示用头像：串家头像不加载。</summary>
+        private static string CleanAccountAvatar(PanKind kind, AccountProfile acc)
+        {
+            if (acc == null) return "";
+            string url = acc.AvatarUrl ?? "";
+            return AccountStore.IsAvatarFromOtherPan(kind, url) ? "" : url;
+        }
+
         /// <summary>同家网盘存在同名（昵称相同、Key 不同）账号时，返回「ID 后四位」用于区分；否则空串。</summary>
         private static string SameNameIdHint(PanKind kind, AccountProfile acc)
         {
             try
             {
-                string nick = acc.Nick ?? "";
+                string nick = CleanAccountNick(kind, acc);
                 if (string.IsNullOrEmpty(nick))
                     return "";
                 var list = AccountStore.LoadAll(kind);
@@ -312,7 +338,7 @@ namespace GeZi
                 {
                     if (x == null || string.Equals(x.Key, acc.Key, StringComparison.Ordinal))
                         continue;
-                    if (!string.Equals(x.Nick ?? "", nick, StringComparison.Ordinal))
+                    if (!string.Equals(CleanAccountNick(kind, x), nick, StringComparison.Ordinal))
                         continue;
                     string k = acc.Key ?? "";
                     if (k.Length > 4)
@@ -343,9 +369,10 @@ namespace GeZi
             var inner = new Grid();
             inner.Children.Add(shortName);
 
-            if (acc != null && !string.IsNullOrEmpty(acc.AvatarUrl))
+            string cleanAvatar = CleanAccountAvatar(kind, acc);
+            if (!string.IsNullOrEmpty(cleanAvatar))
             {
-                string url = acc.AvatarUrl;
+                string url = cleanAvatar;
                 var img = new Image { Stretch = Stretch.UniformToFill, Visibility = Visibility.Collapsed };
                 img.ImageFailed += (s2, e2) =>
                 {
@@ -453,8 +480,8 @@ namespace GeZi
             var nameLine = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             nameLine.Children.Add(new TextBlock
             {
-                // 备注优先，无则昵称。
-                Text = acc.Caption,
+                // 备注优先，无则昵称；串家档案回退 Key。
+                Text = CleanAccountCaption(kind, acc),
                 FontWeight = FontWeights.SemiBold,
                 FontSize = 14,
                 TextTrimming = TextTrimming.CharacterEllipsis,
@@ -495,9 +522,10 @@ namespace GeZi
             string sameNameHint = SameNameIdHint(kind, acc);
             if (!string.IsNullOrEmpty(sameNameHint))
                 sub = sameNameHint + " · " + sub;
-            // 有备注并显昵称。
-            if (!string.IsNullOrEmpty(acc.Remark) && !string.IsNullOrEmpty(acc.Nick))
-                sub = acc.Nick + "  ·  " + sub;
+            // 有备注并显昵称；串家昵称不显示。
+            string cleanNick = CleanAccountNick(kind, acc);
+            if (!string.IsNullOrEmpty(acc.Remark) && !string.IsNullOrEmpty(cleanNick))
+                sub = cleanNick + "  ·  " + sub;
             if (showPan)
                 sub = PanUrlParser.DisplayNameOf(kind) + "  ·  " + sub;
             texts.Children.Add(new TextBlock
@@ -538,18 +566,18 @@ namespace GeZi
             renameBtn.Click += (s, ev) =>
             {
                 string input = PromptText(owner, "给账号起个名字",
-                    "当前昵称：" + acc.DisplayName + "（留空 = 恢复显示昵称）", acc.Remark ?? "");
+                    "当前昵称：" + CleanAccountCaption(kind, acc) + "（留空 = 恢复显示昵称）", acc.Remark ?? "");
                 if (input == null)
                     return;
                 if (AccountStore.SetRemark(acc.PanKind, acc.Key, input))
                 {
-                    Log("账号「" + acc.DisplayName + "」的备注已改为「" +
-                        (string.IsNullOrEmpty(input.Trim()) ? acc.DisplayName : input.Trim()) + "」");
+                    Log("账号「" + CleanAccountCaption(kind, acc) + "」的备注已改为「" +
+                        (string.IsNullOrEmpty(input.Trim()) ? CleanAccountCaption(kind, acc) : input.Trim()) + "」");
                 }
                 else
                 {
                     // 写盘失败勿报成功；rebuild读旧值。
-                    Log("账号「" + acc.DisplayName + "」的备注没能保存（写盘失败），已保留原备注");
+                    Log("账号「" + CleanAccountCaption(kind, acc) + "」的备注没能保存（写盘失败），已保留原备注");
                 }
                 rebuild();
             };
@@ -573,7 +601,7 @@ namespace GeZi
                 if (acc.CredentialUnreadable)
                 {
                     AppDialog.Show(owner,
-                        "账号「" + acc.Caption + "」的登录凭据是加密保存的，"
+                        "账号「" + CleanAccountCaption(kind, acc) + "」的登录凭据是加密保存的，"
                         + "只能在同一台电脑、同一个 Windows 用户下解密。\n\n"
                         + "现在解不开了（换了电脑、重装过系统，或换了 Windows 用户），"
                         + "请重新登录一次，登录后会重新生成一份本机可用的凭据。",
@@ -593,7 +621,7 @@ namespace GeZi
                 }
                 catch (Exception ex)
                 {
-                    Log("切换到账号「" + acc.DisplayName + "」失败：" + ex.Message);
+                    Log("切换到账号「" + CleanAccountCaption(kind, acc) + "」失败：" + ex.Message);
                 }
                 owner.Close();
             };
@@ -610,7 +638,7 @@ namespace GeZi
             if (dangerBrush != null) delBtn.Foreground = dangerBrush;
             delBtn.Click += (s, ev) =>
             {
-                string tip = "将删除本机保存的账号「" + acc.DisplayName + "」的登录信息，" +
+                string tip = "将删除本机保存的账号「" + CleanAccountCaption(kind, acc) + "」的登录信息，" +
                              "之后要切回它需要重新登录。";
                 // 属实：旧版只删accounts/{key}.xml，当前账号Cookie仍留GeZi.config.xml；现删当前账号并退出登录。
                 if (isCurrent)
@@ -622,7 +650,7 @@ namespace GeZi
                 string removeError;
                 if (AccountStore.Remove(acc.PanKind, acc.Key, acc.SourcePath, out removeError))
                 {
-                    Log("已删除本机保存的账号「" + acc.DisplayName + "」");
+                    Log("已删除本机保存的账号「" + CleanAccountCaption(kind, acc) + "」");
                     // 2026-12-20：本家无余档⇒清配置凭证；旧版仅删当前网盘才DoLogout，余者仍旧。
                     try
                     {

@@ -514,7 +514,9 @@ namespace GeZi
                 && sameAccount
                 && !string.IsNullOrEmpty(cachedNick)
                 && cachedNick != FallbackNick
-                && !string.IsNullOrEmpty(cachedAvatar))
+                && !AccountStore.IsNickFromOtherPan(kind, cachedNick)
+                && !string.IsNullOrEmpty(cachedAvatar)
+                && !AccountStore.IsAvatarFromOtherPan(kind, cachedAvatar))
             {
                 client.SetAvatarUrl(cachedAvatar);
                 LogDetail("账号昵称/头像命中本家缓存，跳过账号信息请求");
@@ -530,9 +532,11 @@ namespace GeZi
                     var info = await Task.Run(() => PanAccountBridge.FetchAccountInfo(cookie));
                     if (info.HasValue && info.Value.Ok)
                     {
-                        if (!string.IsNullOrEmpty(info.Value.Nickname))
+                        if (!string.IsNullOrEmpty(info.Value.Nickname)
+                            && !AccountStore.IsNickFromOtherPan(kind, info.Value.Nickname))
                             nick = info.Value.Nickname;
-                        if (!string.IsNullOrEmpty(info.Value.Avatar))
+                        if (!string.IsNullOrEmpty(info.Value.Avatar)
+                            && !AccountStore.IsAvatarFromOtherPan(kind, info.Value.Avatar))
                             client.SetAvatarUrl(info.Value.Avatar);
                     }
                     else if (info.HasValue && !string.IsNullOrEmpty(info.Value.Error))

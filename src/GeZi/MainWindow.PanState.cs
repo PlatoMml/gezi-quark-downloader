@@ -50,6 +50,7 @@ namespace GeZi
 {
         /// <summary>「当前状态」卡里正在使用那家网盘的昵称与容量（只有当前那行显示容量）。</summary>
         private string _loginNick = "";
+        private PanKind _loginNickKind = PanKind.Quark;
 
         private long _loginUsed;
 
@@ -111,14 +112,16 @@ namespace GeZi
                     // 139/天翼/PikPak/115 旧版根目录 GeZi临时转存_<guid>：统一迁到 GeZi 后清掉遗留。
                     await SweepLegacyTempFoldersAsync();
                 }));
-            _loginNick = nick ?? "";
+            // 显式网盘；缺省 ActiveKind。
+            PanKind slot = kind.HasValue ? kind.Value : _panAccount.ActiveKind;
+            string cleanNick = nick ?? "";
+            if (!string.IsNullOrEmpty(cleanNick) && AccountStore.IsNickFromOtherPan(slot, cleanNick))
+                cleanNick = "";
+            _loginNick = cleanNick;
+            _loginNickKind = slot;
             // 🚨昵称须记到本家槽位。
-            if (!string.IsNullOrEmpty(nick) && IsLoggedInAny)
-            {
-                // 显式网盘；缺省 ActiveKind。
-                PanKind slot = kind.HasValue ? kind.Value : _panAccount.ActiveKind;
-                _panAccount.PanNick[slot] = nick;
-            }
+            if (!string.IsNullOrEmpty(cleanNick) && IsLoggedInAny)
+                _panAccount.PanNick[slot] = cleanNick;
             _loginUsed = used;
             _loginTotal = total;
             // 🚨2026-12-20：登录/登出/删号后必须**立刻**变状态。
@@ -823,6 +826,8 @@ namespace GeZi
                         ShowLoginExpired(PanUrlParser.DisplayNameOf(kind) + " 凭证可能已过期")));
                     return;
                 }
+                if (AccountStore.IsNickFromOtherPan(kind, nick))
+                    nick = "";
                 if (!string.IsNullOrEmpty(nick))
                 {
                     _panAccount.PanNick[kind] = nick;
@@ -868,7 +873,8 @@ namespace GeZi
             string nick = PanLiveNick(kind);
             if (string.IsNullOrEmpty(nick) && acc != null)
                 nick = PanAccountName(kind);
-            if (string.IsNullOrEmpty(nick) && active && _settings.ActivePanKind == (int)kind)
+            if (string.IsNullOrEmpty(nick) && active && _loginNickKind == kind
+                && _settings.ActivePanKind == (int)kind)
                 nick = _loginNick;
             // ⚠️勿只看档案：凭证在配置。
             bool hasCred = acc != null || HasPanCredential(kind);

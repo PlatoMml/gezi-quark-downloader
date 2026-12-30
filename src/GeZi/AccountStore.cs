@@ -274,6 +274,8 @@ namespace GeZi
         {
             if (string.IsNullOrEmpty(key) || string.IsNullOrEmpty(avatarUrl))
                 return;
+            if (IsAvatarFromOtherPan((PanKind)panKind, avatarUrl))
+                return;
             lock (Locker)
             {
                 try
@@ -314,6 +316,8 @@ namespace GeZi
         /// <summary>同上，并带上**账号 id**（阿里 user_id / 迅雷 sub）。</summary>
         public static void Save(string key, string nick, string cookie, int panKind, string accountId)
         {
+            if (IsNickFromOtherPan((PanKind)panKind, nick))
+                nick = "";
             // 2026-12-13：key 为空绝不能直接 return。实测：登录成功、界面已登录，但档案未落盘，重启后列表无此人。
             if (string.IsNullOrEmpty(key))
             {
@@ -616,6 +620,61 @@ namespace GeZi
             }
         }
 
+        private static readonly Dictionary<PanKind, string[]> AvatarHosts = new Dictionary<PanKind, string[]>
+        {
+            { PanKind.Quark, new[] { "quark.cn", "quark.com" } },
+            { PanKind.Uc, new[] { "uc.cn", "ucweb.com", "uczzd.cn" } },
+            { PanKind.Aliyun, new[] { "aliyundrive.com", "alipan.com", "aliyuncs.com" } },
+            { PanKind.Xunlei, new[] { "xunlei.com", "xunlei.cn", "xlcdn.com", "xlcdn.cn" } },
+            { PanKind.C139, new[] { "139.com", "cmecloud.cn" } },
+            { PanKind.Pan115, new[] { "115.com", "115cdn.com", "115cdn.net" } },
+            { PanKind.Tianyi, new[] { "189.cn", "ctyun.cn" } },
+            { PanKind.PikPak, new[] { "pikpak.com", "mypikpak.com", "pikpakdrive.com" } },
+        };
+
+        /// <summary>头像域名明显属于另一家网盘（旧版串号留下的污染档案）；八家统一判据。</summary>
+        public static bool IsAvatarFromOtherPan(PanKind kind, string avatarUrl)
+        {
+            if (string.IsNullOrEmpty(avatarUrl)) return false;
+            string host = null;
+            try { host = new Uri(avatarUrl).Host; } catch { /* 相对路径/非法 URL 走下面的子串兜底。 */ }
+            foreach (var kv in AvatarHosts)
+            {
+                if (kv.Key == kind) continue;
+                foreach (var h in kv.Value)
+                {
+                    if (!string.IsNullOrEmpty(host)
+                        && (string.Equals(host, h, StringComparison.OrdinalIgnoreCase)
+                            || host.EndsWith("." + h, StringComparison.OrdinalIgnoreCase)))
+                        return true;
+                    if (string.IsNullOrEmpty(host)
+                        && avatarUrl.IndexOf(h, StringComparison.OrdinalIgnoreCase) >= 0)
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>昵称等于另一家网盘的显示名（旧版串号留下的污染档案）；八家统一判据。</summary>
+        public static bool IsNickFromOtherPan(PanKind kind, string nick)
+        {
+            if (string.IsNullOrWhiteSpace(nick)) return false;
+            string n = nick.Trim();
+            foreach (PanKind other in new[]
+            {
+                PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei,
+                PanKind.C139, PanKind.Pan115, PanKind.Tianyi, PanKind.PikPak,
+            })
+            {
+                if (other == kind) continue;
+                string display = PanUrlParser.DisplayNameOf(other);
+                if (!string.IsNullOrEmpty(display)
+                    && string.Equals(n, display, StringComparison.Ordinal))
+                    return true;
+            }
+            return false;
+        }
+
         /// <summary>用「接口返回的真实昵称」修正档案里存的昵称。</summary>
         /// <param name="panKind">网盘（只看这一家的子目录，绝不跨家比对）。</param>
         /// <param name="cookie">刚刚验证通过的那份凭证。</param>
@@ -623,6 +682,10 @@ namespace GeZi
         /// <param name="avatarUrl">接口返回的真实头像；空值不覆盖。</param>
         public static void UpdateNickByCookie(int panKind, string cookie, string nick, string avatarUrl = null)
         {
+            if (IsNickFromOtherPan((PanKind)panKind, nick))
+                nick = null;
+            if (IsAvatarFromOtherPan((PanKind)panKind, avatarUrl))
+                avatarUrl = null;
             if (string.IsNullOrEmpty(cookie) || (string.IsNullOrEmpty(nick) && string.IsNullOrEmpty(avatarUrl)))
                 return;
             string fp = StableCookieFingerprint(cookie);
@@ -731,7 +794,8 @@ namespace GeZi
                             var disk = LoadRaw(ProfilePath((int)r.Kind, r.Key));
                             if (disk != null)
                             {
-                                if (string.IsNullOrEmpty(avatar) && !string.IsNullOrEmpty(disk.AvatarUrl))
+                                if (string.IsNullOrEmpty(avatar) && !string.IsNullOrEmpty(disk.AvatarUrl)
+                                    && !IsAvatarFromOtherPan(r.Kind, disk.AvatarUrl))
                                 {
                                     avatar = disk.AvatarUrl;
                                     AccountMirror.MirrorSetAvatar(r.Kind, r.Key, avatar);

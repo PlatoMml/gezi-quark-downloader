@@ -416,6 +416,8 @@ namespace GeZi
                             // 读不到档案昵称就传空串：AccountStore.Save 保留原昵称，绝不拿别家昵称覆盖。
                         }
                     }
+                    if (AccountStore.IsNickFromOtherPan(kind, nick))
+                        nick = "";
                     AccountStore.Save(acctKey, nick, cookie, (int)kind);
                 }
                 else
@@ -502,6 +504,9 @@ namespace GeZi
                         realAvatar = resolved.avatar;
                     }
                 }
+
+                if (valid && AccountStore.IsNickFromOtherPan(kind, nick))
+                    nick = PanUrlParser.DisplayNameOf(kind);
 
                 if (valid)
                 {
@@ -933,6 +938,9 @@ namespace GeZi
                     _settings.XunleiRefreshFailStreak = 0;
                     try { SettingsStore.Save(_settings); } catch { /* 不能静默：登录态已有效、连续被拒计数清零，落盘失败会让重启后仍按「已停止自动续期」处理，应记 Detail。 */ }
                 }
+
+                if (valid && AccountStore.IsNickFromOtherPan(kind, nick))
+                    nick = PanUrlParser.DisplayNameOf(kind);
 
                 if (!valid)
                 {
