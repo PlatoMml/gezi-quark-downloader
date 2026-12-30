@@ -67,61 +67,67 @@ namespace GeZi.Providers.C139
             bool withCookieSkey, CancellationToken cancel)
         {
             string plain = PanJson.Serialize(body);
-            var req = new HttpRequestMessage(HttpMethod.Post, C139Constants.PersonalBase + path);
-            req.Content = new StringContent(plain, Encoding.UTF8, "application/json");
-            req.Headers.TryAddWithoutValidation("User-Agent", C139Constants.PcUserAgent);
-            req.Headers.TryAddWithoutValidation("Authorization", _authorization);
-            req.Headers.TryAddWithoutValidation("mcloud-sign",
-                C139Crypto.SignHeader(plain, BeijingNow, C139Crypto.NewRandom16()));
-            req.Headers.TryAddWithoutValidation("x-yun-channel-source", C139Constants.ChannelSource);
-            req.Headers.TryAddWithoutValidation("x-yun-app-channel", C139Constants.ChannelSource);
-            req.Headers.TryAddWithoutValidation("x-huawei-channelSrc", C139Constants.ChannelSource);
-            req.Headers.TryAddWithoutValidation("mcloud-version", C139Constants.McloudVersion);
-            req.Headers.TryAddWithoutValidation("mcloud-client", C139Constants.McloudClient);
-            req.Headers.TryAddWithoutValidation("mcloud-channel", C139Constants.McloudChannel);
-            req.Headers.TryAddWithoutValidation("mcloud-route", C139Constants.McloudRoute);
-            req.Headers.TryAddWithoutValidation("x-yun-module-type", C139Constants.ModuleType);
-            req.Headers.TryAddWithoutValidation("x-yun-api-version", C139Constants.ApiVersion);
-            req.Headers.TryAddWithoutValidation("x-yun-svc-type", C139Constants.SvcType);
-            req.Headers.TryAddWithoutValidation("x-SvcType", C139Constants.SvcType);
-            req.Headers.TryAddWithoutValidation("caller", "web");
-            req.Headers.TryAddWithoutValidation("x-inner-ntwk", "2");
-            req.Headers.TryAddWithoutValidation("CMS-DEVICE", "default");
-            req.Headers.TryAddWithoutValidation("x-m4c-src", C139Constants.M4cSrc);
-            req.Headers.TryAddWithoutValidation("x-m4c-caller", C139Constants.M4cCaller);
-            req.Headers.TryAddWithoutValidation("X-Deviceinfo", C139Constants.DeviceInfo);
-            req.Headers.TryAddWithoutValidation("x-yun-client-info", C139Constants.ClientInfo);
-            req.Headers.TryAddWithoutValidation("INNER-HCY-ROUTER-HTTPS", "1");
-            req.Headers.TryAddWithoutValidation("Origin", C139Constants.Origin);
-            req.Headers.TryAddWithoutValidation("Referer", C139Constants.Referer);
-            if (withCookieSkey)
+            return await SendAndParseAsync(() =>
             {
-                req.Headers.TryAddWithoutValidation("Cookie", _cookieHeader);
-                string skey;
-                if (_cookies.TryGetValue("skey", out skey))
-                    req.Headers.TryAddWithoutValidation("mcloud-skey", skey);
-            }
-            return await SendAndParseAsync(req, cancel);
+                var req = new HttpRequestMessage(HttpMethod.Post, C139Constants.PersonalBase + path);
+                req.Content = new StringContent(plain, Encoding.UTF8, "application/json");
+                req.Headers.TryAddWithoutValidation("User-Agent", C139Constants.PcUserAgent);
+                req.Headers.TryAddWithoutValidation("Authorization", _authorization);
+                req.Headers.TryAddWithoutValidation("mcloud-sign",
+                    C139Crypto.SignHeader(plain, BeijingNow, C139Crypto.NewRandom16()));
+                req.Headers.TryAddWithoutValidation("x-yun-channel-source", C139Constants.ChannelSource);
+                req.Headers.TryAddWithoutValidation("x-yun-app-channel", C139Constants.ChannelSource);
+                req.Headers.TryAddWithoutValidation("x-huawei-channelSrc", C139Constants.ChannelSource);
+                req.Headers.TryAddWithoutValidation("mcloud-version", C139Constants.McloudVersion);
+                req.Headers.TryAddWithoutValidation("mcloud-client", C139Constants.McloudClient);
+                req.Headers.TryAddWithoutValidation("mcloud-channel", C139Constants.McloudChannel);
+                req.Headers.TryAddWithoutValidation("mcloud-route", C139Constants.McloudRoute);
+                req.Headers.TryAddWithoutValidation("x-yun-module-type", C139Constants.ModuleType);
+                req.Headers.TryAddWithoutValidation("x-yun-api-version", C139Constants.ApiVersion);
+                req.Headers.TryAddWithoutValidation("x-yun-svc-type", C139Constants.SvcType);
+                req.Headers.TryAddWithoutValidation("x-SvcType", C139Constants.SvcType);
+                req.Headers.TryAddWithoutValidation("caller", "web");
+                req.Headers.TryAddWithoutValidation("x-inner-ntwk", "2");
+                req.Headers.TryAddWithoutValidation("CMS-DEVICE", "default");
+                req.Headers.TryAddWithoutValidation("x-m4c-src", C139Constants.M4cSrc);
+                req.Headers.TryAddWithoutValidation("x-m4c-caller", C139Constants.M4cCaller);
+                req.Headers.TryAddWithoutValidation("X-Deviceinfo", C139Constants.DeviceInfo);
+                req.Headers.TryAddWithoutValidation("x-yun-client-info", C139Constants.ClientInfo);
+                req.Headers.TryAddWithoutValidation("INNER-HCY-ROUTER-HTTPS", "1");
+                req.Headers.TryAddWithoutValidation("Origin", C139Constants.Origin);
+                req.Headers.TryAddWithoutValidation("Referer", C139Constants.Referer);
+                if (withCookieSkey)
+                {
+                    req.Headers.TryAddWithoutValidation("Cookie", _cookieHeader);
+                    string skey;
+                    if (_cookies.TryGetValue("skey", out skey))
+                        req.Headers.TryAddWithoutValidation("mcloud-skey", skey);
+                }
+                return req;
+            }, cancel).ConfigureAwait(false);
         }
 
-        private async Task<object> SendAndParseAsync(HttpRequestMessage req, CancellationToken cancel)
+        private async Task<object> SendAndParseAsync(Func<HttpRequestMessage> requestFactory, CancellationToken cancel)
         {
-            HttpResponseMessage resp = await _http.SendAsync(req, cancel);
-            string text = await resp.Content.ReadAsStringAsync();
-            if (!resp.IsSuccessStatusCode)
-                throw new QuarkApiException("HTTP " + (int)resp.StatusCode, null, null, (int)resp.StatusCode);
-            object obj = PanJson.Deserialize(text);
-            if (obj == null)
-                throw new QuarkApiException("响应不是 JSON（会话可能已过期）", "401", null, (int)resp.StatusCode);
-            string code = PanJson.AsString(PanJson.Get(obj, "code"))
-                          ?? PanJson.AsString(PanJson.Get(obj, "resultCode"));
-            if (!C139Rules.IsSuccess(code))
+            using (HttpResponseMessage resp = await ProviderHttp.SendWithRetryAsync(requestFactory, _http, cancel)
+                .ConfigureAwait(false))
             {
-                string desc = PanJson.AsString(PanJson.Get(obj, "desc"))
-                              ?? PanJson.AsString(PanJson.Get(obj, "message")) ?? ("业务码 " + code);
-                throw new QuarkApiException(desc, code, null, (int)resp.StatusCode);
+                string text = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode)
+                    throw new QuarkApiException("HTTP " + (int)resp.StatusCode, null, null, (int)resp.StatusCode);
+                object obj = PanJson.Deserialize(text);
+                if (obj == null)
+                    throw new QuarkApiException("响应不是 JSON（会话可能已过期）", "401", null, (int)resp.StatusCode);
+                string code = PanJson.AsString(PanJson.Get(obj, "code"))
+                              ?? PanJson.AsString(PanJson.Get(obj, "resultCode"));
+                if (!C139Rules.IsSuccess(code))
+                {
+                    string desc = PanJson.AsString(PanJson.Get(obj, "desc"))
+                                  ?? PanJson.AsString(PanJson.Get(obj, "message")) ?? ("业务码 " + code);
+                    throw new QuarkApiException(desc, code, null, (int)resp.StatusCode);
+                }
+                return obj;
             }
-            return obj;
         }
 
         // ---------------- 分享（AES 通道） ----------------
@@ -138,49 +144,56 @@ namespace GeZi.Providers.C139
         {
             string plain = PanJson.Serialize(envelope);
             string body = C139Crypto.EncryptShare(plain);
-            var req = new HttpRequestMessage(HttpMethod.Post, C139Constants.ShareBase + path);
-            req.Content = new StringContent(body, Encoding.UTF8, "application/json");
-            req.Headers.TryAddWithoutValidation("User-Agent", C139Constants.MobileUserAgent);
-            req.Headers.TryAddWithoutValidation("hcy-cool-flag", "1");
-            req.Headers.TryAddWithoutValidation("x-deviceinfo", C139Constants.ShareDeviceInfo);
-            req.Headers.TryAddWithoutValidation("x-huawei-channelsrc", C139Constants.ShareChannelSrc);
-            req.Headers.TryAddWithoutValidation("x-mm-source", C139Constants.ShareMmSource);
-            req.Headers.TryAddWithoutValidation("Origin", C139Constants.Origin);
-            req.Headers.TryAddWithoutValidation("Referer", C139Constants.Referer);
-            if (authenticated)
+            Func<HttpRequestMessage> build = () =>
             {
-                // 2026-12-22：mcloud-sign 签的是**实际发送的密文 body**（不是明文），
-                // 原来拿明文签名，dlFromOutLinkV3 鉴权不过导致分享取链失败。
-                req.Headers.TryAddWithoutValidation("Authorization", _authorization);
-                req.Headers.TryAddWithoutValidation("mcloud-sign",
-                    C139Crypto.SignHeader(body, BeijingNow, C139Crypto.NewRandom16()));
-                string skey;
-                if (_cookies.TryGetValue("skey", out skey) && !string.IsNullOrEmpty(skey))
-                    req.Headers.TryAddWithoutValidation("mcloud-skey", skey);
-                string authToken;
-                if (_cookies.TryGetValue("auth_token", out authToken) && !string.IsNullOrEmpty(authToken))
-                    req.Headers.TryAddWithoutValidation("x-m4c-token", authToken);
-                string encAccount;
-                if (_cookies.TryGetValue("ORCHES-I-ACCOUNT-ENCRYPT", out encAccount) && !string.IsNullOrEmpty(encAccount))
-                    req.Headers.TryAddWithoutValidation("x-m4c-account", encAccount);
-            }
-            HttpResponseMessage resp = await _http.SendAsync(req, cancel);
-            string text = await resp.Content.ReadAsStringAsync();
-            if (!resp.IsSuccessStatusCode)
-                throw new QuarkApiException("HTTP " + (int)resp.StatusCode, null, null, (int)resp.StatusCode);
-            string decoded = C139Crypto.DecryptShare(text);
-            object obj = PanJson.Deserialize(decoded ?? text);
-            if (obj == null)
-                throw new QuarkApiException("分享响应无法解析", "9530", null, (int)resp.StatusCode);
-            string code = PanJson.AsString(PanJson.Get(obj, "resultCode"))
-                          ?? PanJson.AsString(PanJson.Get(obj, "code"));
-            bool ok = C139Rules.IsSuccess(code) || PanJson.AsBool(PanJson.Get(obj, "success"));
-            if (!ok)
+                var req = new HttpRequestMessage(HttpMethod.Post, C139Constants.ShareBase + path);
+                req.Content = new StringContent(body, Encoding.UTF8, "application/json");
+                req.Headers.TryAddWithoutValidation("User-Agent", C139Constants.MobileUserAgent);
+                req.Headers.TryAddWithoutValidation("hcy-cool-flag", "1");
+                req.Headers.TryAddWithoutValidation("x-deviceinfo", C139Constants.ShareDeviceInfo);
+                req.Headers.TryAddWithoutValidation("x-huawei-channelsrc", C139Constants.ShareChannelSrc);
+                req.Headers.TryAddWithoutValidation("x-mm-source", C139Constants.ShareMmSource);
+                req.Headers.TryAddWithoutValidation("Origin", C139Constants.Origin);
+                req.Headers.TryAddWithoutValidation("Referer", C139Constants.Referer);
+                if (authenticated)
+                {
+                    // 2026-12-22：mcloud-sign 签的是**实际发送的密文 body**（不是明文），
+                    // 原来拿明文签名，dlFromOutLinkV3 鉴权不过导致分享取链失败。
+                    req.Headers.TryAddWithoutValidation("Authorization", _authorization);
+                    req.Headers.TryAddWithoutValidation("mcloud-sign",
+                        C139Crypto.SignHeader(body, BeijingNow, C139Crypto.NewRandom16()));
+                    string skey;
+                    if (_cookies.TryGetValue("skey", out skey) && !string.IsNullOrEmpty(skey))
+                        req.Headers.TryAddWithoutValidation("mcloud-skey", skey);
+                    string authToken;
+                    if (_cookies.TryGetValue("auth_token", out authToken) && !string.IsNullOrEmpty(authToken))
+                        req.Headers.TryAddWithoutValidation("x-m4c-token", authToken);
+                    string encAccount;
+                    if (_cookies.TryGetValue("ORCHES-I-ACCOUNT-ENCRYPT", out encAccount) && !string.IsNullOrEmpty(encAccount))
+                        req.Headers.TryAddWithoutValidation("x-m4c-account", encAccount);
+                }
+                return req;
+            };
+            using (HttpResponseMessage resp = await ProviderHttp.SendWithRetryAsync(build, _http, cancel)
+                .ConfigureAwait(false))
             {
-                string desc = PanJson.AsString(PanJson.Get(obj, "desc")) ?? ("业务码 " + code);
-                throw new QuarkApiException(desc, code, null, (int)resp.StatusCode);
+                string text = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode)
+                    throw new QuarkApiException("HTTP " + (int)resp.StatusCode, null, null, (int)resp.StatusCode);
+                string decoded = C139Crypto.DecryptShare(text);
+                object obj = PanJson.Deserialize(decoded ?? text);
+                if (obj == null)
+                    throw new QuarkApiException("分享响应无法解析", "9530", null, (int)resp.StatusCode);
+                string code = PanJson.AsString(PanJson.Get(obj, "resultCode"))
+                              ?? PanJson.AsString(PanJson.Get(obj, "code"));
+                bool ok = C139Rules.IsSuccess(code) || PanJson.AsBool(PanJson.Get(obj, "success"));
+                if (!ok)
+                {
+                    string desc = PanJson.AsString(PanJson.Get(obj, "desc")) ?? ("业务码 " + code);
+                    throw new QuarkApiException(desc, code, null, (int)resp.StatusCode);
+                }
+                return PanJson.Get(obj, "data") ?? obj;
             }
-            return PanJson.Get(obj, "data") ?? obj;
         }
 
         private async Task<string> SharePasscodeAsync(PanShareRef shareRef, CancellationToken cancel)
@@ -366,6 +379,7 @@ namespace GeZi.Providers.C139
                         Size = f.Size > 0 ? f.Size : PanJson.AsLong(PanJson.Get(d, "size")),
                         StoredId = tempId,
                         StoredFileId = rst,
+                        StoredIdIsFolder = string.IsNullOrEmpty(rst),
                     });
                 }
                 return links;
@@ -597,21 +611,24 @@ namespace GeZi.Providers.C139
             {
                 string udId;
                 _cookies.TryGetValue("ud_id", out udId);
-                var req = new HttpRequestMessage(HttpMethod.Post,
-                    C139Constants.UserBase + "/user/disk/quota/detail");
                 string plain = PanJson.Serialize(new Dictionary<string, object>
                     { { "userDomainId", udId ?? "" } });
-                req.Content = new StringContent(plain, Encoding.UTF8, "application/json");
-                req.Headers.TryAddWithoutValidation("User-Agent", C139Constants.PcUserAgent);
-                req.Headers.TryAddWithoutValidation("Authorization", _authorization);
-                req.Headers.TryAddWithoutValidation("Cookie", _cookieHeader);
-                string skey;
-                if (_cookies.TryGetValue("skey", out skey))
-                    req.Headers.TryAddWithoutValidation("mcloud-skey", skey);
-                req.Headers.TryAddWithoutValidation("mcloud-sign",
-                    C139Crypto.SignHeader(plain, BeijingNow, C139Crypto.NewRandom16()));
-                req.Headers.TryAddWithoutValidation("Referer", C139Constants.Referer);
-                object res = await SendAndParseAsync(req, cancel);
+                object res = await SendAndParseAsync(() =>
+                {
+                    var req = new HttpRequestMessage(HttpMethod.Post,
+                        C139Constants.UserBase + "/user/disk/quota/detail");
+                    req.Content = new StringContent(plain, Encoding.UTF8, "application/json");
+                    req.Headers.TryAddWithoutValidation("User-Agent", C139Constants.PcUserAgent);
+                    req.Headers.TryAddWithoutValidation("Authorization", _authorization);
+                    req.Headers.TryAddWithoutValidation("Cookie", _cookieHeader);
+                    string skey;
+                    if (_cookies.TryGetValue("skey", out skey))
+                        req.Headers.TryAddWithoutValidation("mcloud-skey", skey);
+                    req.Headers.TryAddWithoutValidation("mcloud-sign",
+                        C139Crypto.SignHeader(plain, BeijingNow, C139Crypto.NewRandom16()));
+                    req.Headers.TryAddWithoutValidation("Referer", C139Constants.Referer);
+                    return req;
+                }, cancel).ConfigureAwait(false);
                 object data = PanJson.Get(res, "data") ?? res;
                 // 容量单位是 MB。
                 const long Mb = 1024L * 1024L;

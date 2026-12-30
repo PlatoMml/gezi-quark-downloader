@@ -172,6 +172,20 @@ namespace GeZi
                 SaveStoredJournal();
         }
 
+        /// <summary>删除成功后把 id 从恢复日志销账（供直接调用客户端删除的路径使用）。</summary>
+        public void ForgetStoredIds(PanKind kind, IList<string> storedIds)
+        {
+            if (storedIds == null || storedIds.Count == 0) return;
+            LoadStoredJournal();
+            bool changed = false;
+            foreach (string id in storedIds)
+            {
+                if (!string.IsNullOrEmpty(id) && _storedJournal.Remove(StoredRecord(kind, id)))
+                    changed = true;
+            }
+            if (changed) SaveStoredJournal();
+        }
+
         /// <summary>2026-12-26（A2）：取「恢复日志」里这家网盘还没清理的转存 id（一键清理中转用）。</summary>
         public List<string> StoredIdsFor(PanKind kind)
         {
@@ -205,10 +219,6 @@ namespace GeZi
                 return;
 
             LoadStoredJournal();
-            foreach (string id in ids)
-                _storedJournal.Remove(StoredRecord(kind, id));
-            SaveStoredJournal();
-
             if (!ignoreAutoClean && !_host.AutoClean)
             {
                 _host.LogDetail("已保留网盘转存文件 " + ids.Count + " 个（"
@@ -226,6 +236,9 @@ namespace GeZi
             try
             {
                 await provider.CleanupStoredAsync(ids).ConfigureAwait(true);
+                foreach (string id in ids)
+                    _storedJournal.Remove(StoredRecord(kind, id));
+                SaveStoredJournal();
                 _host.LogDetail("已清理临时转存 " + ids.Count + " 项（"
                     + PanUrlParser.DisplayNameOf(kind) + "）");
             }
@@ -256,10 +269,9 @@ namespace GeZi
             item.StoredIds.Clear();
 
             LoadStoredJournal();
-            foreach (string id in ids) _storedJournal.Remove(StoredRecord(item.StoredKind, id));
-            SaveStoredJournal();
 
-            // 记账已清完（见方法开头），这里才决定要不要真的去网盘删。
+            // 只有真的删成功才从恢复日志里销账；自动清理关闭/客户端不可用/删除失败时保留记录，
+            // 否则「一键清理中转」和下次启动清扫都找不到这些副本。
             if (!_host.AutoClean)
             {
                 _host.LogDetail("已保留网盘转存文件 " + ids.Count + " 个（"
@@ -277,6 +289,8 @@ namespace GeZi
             try
             {
                 await provider.CleanupStoredAsync(ids).ConfigureAwait(true);
+                foreach (string id in ids) _storedJournal.Remove(StoredRecord(item.StoredKind, id));
+                SaveStoredJournal();
                 _host.LogDetail("已清理临时转存 " + ids.Count + " 项（" + PanUrlParser.DisplayNameOf(item.StoredKind) + "）");
             }
             catch (Exception ex)
@@ -290,6 +304,7 @@ namespace GeZi
         {
             if (_storedSweepStarted) return;
             if (!_host.IsLoggedInAny) return;
+            if (!_host.AutoClean) return;
 
             LoadStoredJournal();
             if (_storedJournal.Count == 0) return;

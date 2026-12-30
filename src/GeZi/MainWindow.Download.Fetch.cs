@@ -491,6 +491,11 @@ namespace GeZi
                 if (LinkRoutePolicy.IsProviderKind(_share.Kind))
                 {
                     LogDetail("按「" + PanUrlParser.DisplayNameOf(_share.Kind) + "」的取链方式入队。");
+                    if (forceNoSave && !LinkRoutePolicy.SupportsNoSaveDirectLink(_share.Kind))
+                    {
+                        Log("「" + PanUrlParser.DisplayNameOf(_share.Kind) + "」不支持免转存，已改走转存后下载。");
+                        forceNoSave = false;
+                    }
                     if (forceNoSave)
                     {
                         LogDetail("按你的选择走「免转存」路径：不写入网盘，直接从分享取链。");
@@ -518,6 +523,8 @@ namespace GeZi
                             throw;
                         }
                     }
+                    if (!LinkRoutePolicy.SupportsNoSaveDirectLink(_share.Kind))
+                        throw new QuarkApiException("当前网盘需要登录后才能转存下载，请先登录后重试");
                     Log("「" + PanUrlParser.DisplayNameOf(_share.Kind) + "」不支持转存，只能免转下载。");
                     return await NoSaveGetItemsAsync(files, ct);
                 }
@@ -814,7 +821,9 @@ namespace GeZi
                     // 2026-12-20：先拿**已经转存过的那份**取新直链。
                     // 换链又走一次「转存」会在网盘里多出一份 (1)(2)…，用户实测一个任务堆了五份。
                     string savedFid = item.SavedFid;
-                    if (string.IsNullOrEmpty(savedFid) && item.StoredIds != null && item.StoredIds.Count > 0)
+                    // 只有迅雷的 StoredId 是转存文件本身；其余 provider 的 StoredId 是中转目录，不能当文件 id 取链。
+                    if (string.IsNullOrEmpty(savedFid) && kind == PanKind.Xunlei
+                        && item.StoredIds != null && item.StoredIds.Count > 0)
                         savedFid = item.StoredIds[item.StoredIds.Count - 1];
                     if (!string.IsNullOrEmpty(savedFid))
                     {
@@ -846,14 +855,23 @@ namespace GeZi
                     var fresh = await LinkFetchGateway
                         .FetchProviderShareAsync(shareProvider, BuildShareRefForItem(item), oneTarget, ct)
                         .ConfigureAwait(false);
+                    if (fresh != null)
+                    {
+                        foreach (var l in fresh)
+                        {
+                            string cleanupId = LinkPick.CleanupIdOf(l);
+                            if (!string.IsNullOrEmpty(cleanupId))
+                                NoteStored(item, kind, cleanupId);
+                        }
+                    }
                     var hit2 = LinkPick.FirstUsable(fresh);
                     if (hit2 != null)
                     {
                         // 再转存→记下并落盘，终态删；复用命中→只记 fid（不登记清理，副本可能被别的任务使用）。
-                        if (!string.IsNullOrEmpty(hit2.StoredId))
+                        if (!string.IsNullOrEmpty(hit2.StoredId) || !string.IsNullOrEmpty(hit2.StoredFileId))
                         {
-                            NoteStored(item, kind, hit2.StoredId);
-                            item.SavedFid = hit2.StoredId;
+                            NoteStored(item, kind, LinkPick.CleanupIdOf(hit2));
+                            item.SavedFid = LinkPick.SavedFidOf(hit2);
                         }
                         else if (!string.IsNullOrEmpty(hit2.ReusedStoredId))
                         {
@@ -866,7 +884,7 @@ namespace GeZi
                 }
                 catch (Exception ex)
                 {
-                    LogDetail("刷新直链失败（" + PanUrlParser.DisplayNameOf(_share.Kind) + "）: " + ex.Message);
+                    LogDetail("刷新直链失败（" + PanUrlParser.DisplayNameOf(kind) + "）: " + ex.Message);
                 }
                 return null;
             }
@@ -918,12 +936,12 @@ namespace GeZi
                 item.Sha256 = hit.Sha256;
                 item.GuestCookie = hit.GuestCookie;
                 // 自有网盘重取也可能再转存。
-                if (!string.IsNullOrEmpty(hit.StoredId))
+                if (!string.IsNullOrEmpty(hit.StoredId) || !string.IsNullOrEmpty(hit.StoredFileId))
                 {
                     // 兜底用DownloadPanKind；记错则找错客户端。
                     PanKind storedKind = item.StoredKind == default(PanKind) ? item.PanKind : item.StoredKind;
-                    NoteStored(item, storedKind, hit.StoredId);
-                    item.SavedFid = hit.StoredId;
+                    NoteStored(item, storedKind, LinkPick.CleanupIdOf(hit));
+                    item.SavedFid = LinkPick.SavedFidOf(hit);
                 }
                 else if (!string.IsNullOrEmpty(hit.ReusedStoredId))
                 {

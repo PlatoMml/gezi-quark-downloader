@@ -4327,3 +4327,18 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；新增 `pan.hash_subfolder`/`pan.uc_hash_subfolder`/`fusion.length_probe_*`/`retry.target_missing_not_retryable`/`export.*` 全 PASS；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `f545b7fb005cdf1c26cf9591c53101dc`，用户 config/state 未被覆盖。
 **什么没验证**：真机点「打开下载目录」（未进设置页、OutDir 为空）；真机受控文件夹/杀软/文件被占用时收尾长度读不到；四家导出直链与容量不足提示真机；issue #71 原始夸克链接真机；#63/#70 未动；四网盘矩阵与打包未跑。
 **下一步**：真机复验 #69/#56/#58/#71；确认后再做 #63 自动清理/重试与 #70 删标题（便携覆盖安装不做）。
+
+---
+
+## 2026-12-30 第七十轮：通用错误弹窗归因 + 迅雷转存失败 + 八网盘冲突审计 + H1 读超时稳定性
+
+**用户要求**：只修 bug/优化现有体验，不加新功能；通用「内部错误/操作失败」弹窗只用于真正无法归因；迅雷转存失败要给有效原因；八网盘逐家审计功能冲突；H1 更稳定/更快/减少分片错误，不改线程数与并发策略。
+**改法**：
+1. **通用弹窗/错误归因**：`ErrorText` 增加 `HttpRequestException`（先于 `IOException`，避免网络断连被误判成磁盘失败）、`AuthenticationException`、内层 `OperationCanceledException`/`TimeoutException`、`InvalidOperationException`；`DescribeIo` 识别 transport connection/远程主机/强迫关闭/connection reset 为网络中断；新增 `UnknownReason`/`IsUnknown`；`DescribeQuarkApi` 保留 provider 已写好的中文原因（`KnownProviderMessage`/`IsSafeUserMessage`），补齐迅雷 `share_upgrade_to_vip_super_size`、`file_restore_own`、`device not match`、转存未返回文件 ID、未返回直链、HTTP 400/4xx、分享失效、提取码错误，以及阿里/139/115/天翼/PikPak/UC 常见文案；`App.xaml.cs` 去掉 QuarkApiException 专用分支，已知原因显示「操作失败：<原因>。已记录到日志」，只有 `IsUnknown` 才显示「程序遇到一个内部错误」；`ShowDownloadError`/续传失败原因统一走 `ErrorText.Describe`。
+2. **迅雷转存失败归因**：`share_upgrade_to_vip_super_size` 明确提示「该文件超过迅雷免费账号的转存大小限制，需要开通超级会员才能转存下载」；`file_restore_own` 提示「这是你自己的迅雷分享文件，无需转存，可直接取直链」；`SaveProviderShareAsync` 空结果抛「没有取到任何直链，请检查分享文件/账号状态后重试」；`SaveAndGetItemsAsync` 创建中转文件夹失败改为明确异常，`newFids.Count==0`/校验零结果/零直链批次统一走免转存兜底。
+3. **八网盘冲突审计**：`DownloadLink` 增加 `StoredFileId`/`StoredIdIsFolder`/`ReusedStoredId` 语义；`LinkPick.SavedFidOf` 优先文件 id、目录型 `StoredId` 不当 `SavedFid`；`LinkPick.CleanupIdOf` 保证复用副本不登记清理、目录副本登记目录 id；阿里/139/115/天翼/PikPak 全部回填 `StoredFileId` 并标记目录型 `StoredId`；`MainWindow.Download.Fetch`/`Pending.Resume`/`Settings.PerPan`/`Browse` 统一改用 helper；`StoredCleanupService` 改为「删除成功才销账」，自动清理关闭/无客户端/失败时保留恢复日志，`SweepStaleStoredAsync` 遵守自动清理开关，新增 `ForgetStoredIds` 供直接删除路径销账；夸克/UC 转存成功后立即落盘清理记录；`QuarkClient.IsCapacityMessage`/`MainWindow.IsCapacityMessageText`/`ErrorText` 容量文案对齐；新增 `ProviderHttp.SendWithRetryAsync`，139/115/天翼/PikPak 请求层统一接入 429/5xx/408 与传输层断连退避重试（401 仍交给各 provider 续期）；PikPak 校验 401 刷新一次；天翼转存取链回填源文件哈希。
+4. **H1 稳定性/速度**：`ChunkDownloader.ReadStream` 用 `TaskCompletionSource` + `WhenAny` 抢跑读超时，超时后放弃读任务、关流、抛超时，放弃的读任务完成后归还缓冲并观察异常；`H2BodyStream` 增加 `_reading` 计数，Dispose 时若仍在读则 `NoteReadTimeout`；H1 读超时/读流被关闭时 `MarkBad(c, true)` 退役该 TCP；`PoolState` 增加 `Signal`，`Release`/`Grow`/`ReviveOne` 唤醒等待者，`AcquireAsync` 用 `Signal.WaitAsync` 替代固定 `Task.Delay`，H1 1:1 连接释放后立即醒来。
+**备份**：tag `backup-before-error-h1-audit-20261230`；bundle `C:/Users/dove/GeZiTest/backup-before-error-h1-audit-20261230.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1398 PASS / 0 FAIL，新增 `error_text.*`、`linkpick.saved_fid_folder`、`linkpick.cleanup_id`、`provider_http.retry_429/no_retry_401/retry_network`、`h1_timeout.*`、`chunk.read_timeout_race`、`h1_timeout_race.*` 全 PASS）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `0fbe4abb075a302ee07046b53062cd0a`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖。
+**什么没验证**：真机 H1 host 读超时/退役/换连接与速度；真机八家账号的转存/换链/续传/清理/容量降级/401 续期/429 退避；真机通用弹窗与迅雷 `share_upgrade_to_vip_super_size` 实际日志；阿里换链/续传不再重复转存；自动清理关闭时一键清理中转；139/115/天翼/PikPak 新重试层真机；八家矩阵与打包未跑。
+**下一步**：真机复验 H1 长任务、八家分享转存/续传/清理与迅雷会员大小限制弹窗；确认后跑八家矩阵与打包。

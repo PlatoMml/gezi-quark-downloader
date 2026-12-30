@@ -35,6 +35,9 @@ namespace GeZi
         private List<string> StoredIdsFor(PanKind kind)
             => _cleanupService.StoredIdsFor(kind);
 
+        private void ForgetStoredIds(PanKind kind, IList<string> storedIds)
+            => _cleanupService.ForgetStoredIds(kind, storedIds);
+
         private Task SweepStaleStoredAsync()
             => _cleanupService.SweepStaleStoredAsync();
 

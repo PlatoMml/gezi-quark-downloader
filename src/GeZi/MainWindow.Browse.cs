@@ -87,7 +87,7 @@ namespace GeZi
                         AccountKey = ComputeAccountTag((int)driveKind),
                     };
                     // ⚠️须NoteStored落盘，勿item.AddStored。
-                    NoteStored(item, driveKind, link.StoredId);
+                    NoteStored(item, driveKind, LinkPick.CleanupIdOf(link));
                     items.Add(item);
                 }
                 else
@@ -212,6 +212,7 @@ namespace GeZi
                         continue;
                     }
                     await client.DeleteAsync(kv.Value);
+                    ForgetStoredIds(kv.Key, kv.Value);
                     await client.PurgeRecycleAsync(kv.Value);
                     LogDetail("已清理网盘转存文件 " + kv.Value.Count + " 个（"
                         + PanUrlParser.DisplayNameOf(kv.Key) + "）");

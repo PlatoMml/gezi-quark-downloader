@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Net.Http;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -137,6 +138,7 @@ namespace GeZi.SelfTest
         Run("link_fetch_pipeline", TestLinkFetchPipeline);
         Run("link_fetch_gateway", TestLinkFetchGateway);
         Run("link_pick", TestLinkPick);
+        Run("provider_http", TestProviderHttp);
         Run("link_age_preswitch", TestLinkAgePreswitch);
         Run("fusion_file_length_probe", TestFusionFileLengthProbe);
         Run("pack_redact", TestPackRedactor);
@@ -146,6 +148,9 @@ namespace GeZi.SelfTest
         Run("h2_adaptive_target", TestH2AdaptiveTarget);
         Run("host_protocol_h1", TestHostProtocolH1);
         Run("h1_loopback", TestH1Loopback);
+        Run("h1_read_timeout", TestH1ReadTimeout);
+        Run("chunk_read_timeout_race", TestChunkReadTimeoutRace);
+        Run("h1_read_timeout_race", TestH1ReadTimeoutRace);
         Run("resume_safety_margin", TestResumeSafetyMargin);
         Run("hot_link_switch", TestHotLinkSwitch);
         Run("xunlei_link_priority", TestXunleiLinkPriority);
@@ -172,6 +177,7 @@ namespace GeZi.SelfTest
     Run("storage_mode_shared_only", TestStorageModeSharedOnly);
     Run("connection_counter", TestConnectionCounter);
     Run("passcode_required", TestPasscodeRequired);
+    Run("error_text", TestErrorText);
     Run("suppress_slow_reconnect", TestSuppressSlowReconnect);
     Run("byte_array_pool", TestByteArrayPool);
     Run("sequential_storage_pool", TestSequentialStoragePool);
@@ -3728,6 +3734,89 @@ namespace GeZi.SelfTest
             Check("passcode.message", ex.Message == "该分享需要提取码");
         }
 
+        /// <summary>2026-12-30：通用弹窗归因 —— 已知原因必须给出具体说明，只有真正未知才落到内部错误。</summary>
+        private static void TestErrorText()
+        {
+            var xlVip = new QuarkApiException(
+                "「a.mp4」取直链失败：迅雷云盘接口返回 HTTP 400：{\"error\":\"share_upgrade_to_vip_super_size\"}",
+                null, null, 400);
+            string vip = ErrorText.Describe(xlVip);
+            Check("error_text.xunlei_vip_size",
+                vip.Contains("超级会员") && !vip.Contains("取直链失败（可能") && !vip.Contains("未能识别"),
+                vip);
+            Check("error_text.xunlei_vip_known", !ErrorText.IsUnknown(xlVip));
+
+            var xlNoId = new QuarkApiException("「a.mp4」转存后未返回文件 ID");
+            Check("error_text.xunlei_no_id", ErrorText.Describe(xlNoId).Contains("转存后没有返回文件 ID"));
+
+            var xlNoUrl = new QuarkApiException("「a.mp4」未返回直链");
+            Check("error_text.xunlei_no_url", ErrorText.Describe(xlNoUrl).Contains("没有返回下载直链"));
+
+            var xlOwn = new QuarkApiException(
+                "迅雷云盘接口返回 HTTP 400：{\"error\":\"file_restore_own\",\"error_code\":9}", null, null, 400);
+            Check("error_text.xunlei_own", ErrorText.Describe(xlOwn).Contains("自己的迅雷分享"));
+
+            var xlCaptcha = new QuarkApiException(
+                "迅雷云盘接口返回 HTTP 400：{\"error\":\"captcha_invalid\",\"error_code\":9}", null, null, 400);
+            Check("error_text.xunlei_captcha", ErrorText.Describe(xlCaptcha).Contains("验证码"));
+
+            var xlDevice = new QuarkApiException(
+                "迅雷云盘接口返回 HTTP 400：{\"error\":\"device not match\"}", null, null, 400);
+            Check("error_text.xunlei_device", ErrorText.Describe(xlDevice).Contains("设备校验失败"));
+
+            var xlShareGone = new QuarkApiException(
+                "迅雷云盘接口返回 HTTP 400：{\"error\":\"share_not_found\"}", null, null, 400);
+            Check("error_text.xunlei_share_gone", ErrorText.Describe(xlShareGone).Contains("分享不存在或已失效"));
+
+            var xlUnknown400 = new QuarkApiException(
+                "迅雷云盘接口返回 HTTP 400：{\"error\":\"some_new_error\"}", null, null, 400);
+            string unknown400 = ErrorText.Describe(xlUnknown400);
+            Check("error_text.http400_known",
+                unknown400.Contains("服务器拒绝了这次请求") && !unknown400.Contains("未能识别"), unknown400);
+
+            var providerMsg = new QuarkApiException("115 登录已失效，请重新网页登录");
+            Check("error_text.provider_message", ErrorText.Describe(providerMsg).Contains("登录已失效"));
+
+            var aliNoSave = new QuarkApiException("「a.mp4」取直链失败：阿里转存没成功：中转目录里没有出现与源文件同名的新文件");
+            Check("error_text.aliyun_save_failed",
+                ErrorText.Describe(aliNoSave).Contains("转存未成功") && !ErrorText.IsUnknown(aliNoSave),
+                ErrorText.Describe(aliNoSave));
+            var aliMkDir = new QuarkApiException("阿里建临时目录失败：{\"code\":\"InvalidParameter\"}");
+            Check("error_text.aliyun_mkdir",
+                ErrorText.Describe(aliMkDir).Contains("创建中转目录失败"), ErrorText.Describe(aliMkDir));
+            var aliDrive = new QuarkApiException("阿里没有取到 drive_id（资源盘/备份盘都为空），无法转存。");
+            Check("error_text.aliyun_drive",
+                ErrorText.Describe(aliDrive).Contains("drive_id"), ErrorText.Describe(aliDrive));
+            var aliEx = new QuarkApiException("阿里转存异常：The operation has timed out");
+            Check("error_text.aliyun_exception",
+                ErrorText.Describe(aliEx).Contains("转存异常"), ErrorText.Describe(aliEx));
+            var aliFolder = new QuarkApiException("阿里无法创建 GeZi 中转文件夹（根目录无写权限？）");
+            Check("error_text.aliyun_folder",
+                ErrorText.Describe(aliFolder).Contains("创建中转文件夹失败"), ErrorText.Describe(aliFolder));
+            var c139Timeout = new QuarkApiException("139 转存任务超时或未返回文件 ID");
+            Check("error_text.c139_timeout",
+                ErrorText.Describe(c139Timeout).Contains("139 云盘转存超时"), ErrorText.Describe(c139Timeout));
+            var c139Parse = new QuarkApiException("分享响应无法解析");
+            Check("error_text.c139_parse",
+                ErrorText.Describe(c139Parse).Contains("139 分享响应异常"), ErrorText.Describe(c139Parse));
+
+            var pikpak = new QuarkApiException("PikPak 未返回直链");
+            Check("error_text.pikpak_no_url", ErrorText.Describe(pikpak).Contains("PikPak"));
+
+            var net = new HttpRequestException("send failed",
+                new IOException("Unable to read data from the transport connection: 远程主机强迫关闭了一个现有的连接。"));
+            string netText = ErrorText.Describe(net);
+            Check("error_text.http_network",
+                netText.Contains("网络") && !netText.Contains("读写文件失败"), netText);
+
+            var unknown = new Exception("boom");
+            Check("error_text.unknown", ErrorText.IsUnknown(unknown)
+                && ErrorText.Describe(unknown).Contains("程序内部错误"));
+            Check("error_text.quark_unknown_not_internal",
+                !ErrorText.IsUnknown(new QuarkApiException("{\"error\":\"some_new_error\"}"))
+                && ErrorText.Describe(new QuarkApiException("{\"error\":\"some_new_error\"}")).Contains("未能识别"));
+        }
+
         /// <summary>2026-11-21：整体限速时抑制慢连接重连 —— 默认必须是 false， 否则一上来就抑制会把「个别慢节点」也一起放过。</summary>
         private static void TestSuppressSlowReconnect()
         {
@@ -5680,6 +5769,232 @@ namespace GeZi.SelfTest
             }
         }
 
+        private static void TestH1ReadTimeout()
+        {
+            string id = "selftest-h1-timeout-" + Guid.NewGuid().ToString("N");
+            var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            listener.Start();
+            int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+            int[] requestCount = new int[1];
+            var stop = new CancellationTokenSource();
+            var server = Task.Run(() =>
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    System.Net.Sockets.TcpClient client;
+                    try { client = listener.AcceptTcpClient(); }
+                    catch { break; }
+                    var c = client;
+                    Task.Run(() => ServeH1Connection(c, stop.Token, requestCount));
+                }
+            });
+            try
+            {
+                H2ChunkTransport.ResetHostProtocolsForTest();
+                H2ChunkTransport.ForgetTask(id);
+                H2ChunkTransport.SetPoolCount(1, id);
+                H2ChunkTransport.SetTargetStreams(1, id);
+                string url = "http://127.0.0.1:" + port + "/file";
+                var req = new ChunkRequest
+                {
+                    Url = url,
+                    Start = 0,
+                    End = 3,
+                    TaskId = id,
+                    TimeoutMs = 5000,
+                };
+                using (ChunkResponse resp = H2ChunkTransport.Instance.OpenAsync(req, CancellationToken.None)
+                    .GetAwaiter().GetResult())
+                {
+                    Check("h1_timeout.protocol", resp.Protocol == "HTTP/1.1",
+                        "本地 H1 服务器应标记 HTTP/1.1，实际 " + resp.Protocol);
+                    Check("h1_timeout.active_before", H2ChunkTransport.GetActiveConnections(id) >= 1,
+                        "读超时前应有可用连接");
+                    var field = resp.Stream.GetType().GetField("_conn", BindingFlags.Instance | BindingFlags.NonPublic);
+                    object conn = field != null ? field.GetValue(resp.Stream) : null;
+                    Check("h1_timeout.conn", conn != null, "应能拿到响应流持有的连接对象");
+                    H2ChunkTransport.NoteReadTimeout(conn);
+                    Check("h1_timeout.retired", H2ChunkTransport.GetActiveConnections(id) == 0,
+                        "H1 读超时应退役该连接，实际可用 " + H2ChunkTransport.GetActiveConnections(id));
+                }
+                Check("h1_timeout.active_zero", H2ChunkTransport.GetH1ActiveStreamsForTest(id) == 0,
+                    "H1 读超时释放后活跃流应归零，实际 " + H2ChunkTransport.GetH1ActiveStreamsForTest(id));
+            }
+            finally
+            {
+                H2ChunkTransport.ForgetTask(id);
+                H2ChunkTransport.ResetHostProtocolsForTest();
+                stop.Cancel();
+                try { listener.Stop(); } catch { /* 监听器已停止。 */ }
+                try { server.Wait(2000); } catch { /* 测试服务器收尾失败不影响断言。 */ }
+            }
+        }
+
+        private sealed class NeverCompletingReadStream : Stream
+        {
+            public override bool CanRead { get { return true; } }
+            public override bool CanSeek { get { return false; } }
+            public override bool CanWrite { get { return false; } }
+            public override long Length { get { throw new NotSupportedException(); } }
+            public override long Position
+            {
+                get { throw new NotSupportedException(); }
+                set { throw new NotSupportedException(); }
+            }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
+            public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
+            public override void SetLength(long value) { throw new NotSupportedException(); }
+            public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
+            public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            {
+                // 模拟 WinHttpHandler：忽略取消令牌，读任务一直挂着。
+                return new TaskCompletionSource<int>().Task;
+            }
+            public override void Close() { }
+            protected override void Dispose(bool disposing) { }
+        }
+
+        private static void TestChunkReadTimeoutRace()
+        {
+            var chunk = new Chunk(0, 3) { Timeout = 150 };
+            var config = new DownloadConfiguration();
+            var downloader = new ChunkDownloader(chunk, config, null);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            bool timedOut = false;
+            try
+            {
+                downloader.ReadStream(new NeverCompletingReadStream(), default(GeZi.DownloadEngine.Framework.PauseToken), CancellationToken.None)
+                    .GetAwaiter().GetResult();
+            }
+            catch (OperationCanceledException)
+            {
+                timedOut = true;
+            }
+            Check("chunk.read_timeout_race",
+                timedOut && sw.ElapsedMilliseconds < 3000,
+                "读任务不响应取消时也应在超时后返回，实际 timedOut=" + timedOut
+                + " elapsed=" + sw.ElapsedMilliseconds + "ms");
+        }
+
+        private static void ServeH1Stall(System.Net.Sockets.TcpClient client, CancellationToken stop)
+        {
+            try
+            {
+                using (client)
+                using (var stream = client.GetStream())
+                {
+                    var buffer = new byte[8192];
+                    var sb = new System.Text.StringBuilder();
+                    while (!stop.IsCancellationRequested)
+                    {
+                        sb.Length = 0;
+                        while (true)
+                        {
+                            int n = stream.Read(buffer, 0, buffer.Length);
+                            if (n <= 0) return;
+                            sb.Append(System.Text.Encoding.ASCII.GetString(buffer, 0, n));
+                            if (sb.ToString().IndexOf("\r\n\r\n", StringComparison.Ordinal) >= 0) break;
+                        }
+                        string head = "HTTP/1.1 206 Partial Content\r\n"
+                            + "Content-Length: 4\r\n"
+                            + "Content-Range: bytes 0-3/100\r\n"
+                            + "Connection: keep-alive\r\n\r\n";
+                        byte[] headBytes = System.Text.Encoding.ASCII.GetBytes(head);
+                        stream.Write(headBytes, 0, headBytes.Length);
+                        stream.Flush();
+                        while (!stop.IsCancellationRequested)
+                        {
+                            Thread.Sleep(50);
+                            try
+                            {
+                                if (client.Client.Poll(0, System.Net.Sockets.SelectMode.SelectRead)
+                                    && client.Available == 0)
+                                    return;
+                            }
+                            catch { return; }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // 客户端读超时关闭连接时，测试服务器正常退出。
+            }
+        }
+
+        private static void TestH1ReadTimeoutRace()
+        {
+            string id = "selftest-h1-timeout-race-" + Guid.NewGuid().ToString("N");
+            var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            listener.Start();
+            int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+            var stop = new CancellationTokenSource();
+            var server = Task.Run(() =>
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    System.Net.Sockets.TcpClient client;
+                    try { client = listener.AcceptTcpClient(); }
+                    catch { break; }
+                    var c = client;
+                    Task.Run(() => ServeH1Stall(c, stop.Token));
+                }
+            });
+            try
+            {
+                H2ChunkTransport.ResetHostProtocolsForTest();
+                H2ChunkTransport.ForgetTask(id);
+                H2ChunkTransport.SetPoolCount(1, id);
+                H2ChunkTransport.SetTargetStreams(1, id);
+                string url = "http://127.0.0.1:" + port + "/stall";
+                var req = new ChunkRequest
+                {
+                    Url = url,
+                    Start = 0,
+                    End = 3,
+                    TaskId = id,
+                    TimeoutMs = 5000,
+                };
+                using (ChunkResponse resp = H2ChunkTransport.Instance.OpenAsync(req, CancellationToken.None)
+                    .GetAwaiter().GetResult())
+                {
+                    Check("h1_timeout_race.protocol", resp.Protocol == "HTTP/1.1",
+                        "本地 H1 服务器应标记 HTTP/1.1，实际 " + resp.Protocol);
+                    var chunk = new Chunk(0, 3) { Timeout = 200 };
+                    var config = new DownloadConfiguration();
+                    var downloader = new ChunkDownloader(chunk, config, null);
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    bool timedOut = false;
+                    try
+                    {
+                        downloader.ReadStream(resp.Stream, default(GeZi.DownloadEngine.Framework.PauseToken),
+                            CancellationToken.None).GetAwaiter().GetResult();
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        timedOut = true;
+                    }
+                    Check("h1_timeout_race.read",
+                        timedOut && sw.ElapsedMilliseconds < 3000,
+                        "H1 读超时应快速返回，实际 timedOut=" + timedOut
+                        + " elapsed=" + sw.ElapsedMilliseconds + "ms");
+                }
+                Check("h1_timeout_race.retired", H2ChunkTransport.GetActiveConnections(id) == 0,
+                    "H1 读超时后应退役该连接，实际可用 " + H2ChunkTransport.GetActiveConnections(id));
+                Check("h1_timeout_race.active_zero", H2ChunkTransport.GetH1ActiveStreamsForTest(id) == 0,
+                    "H1 读超时释放后活跃流应归零，实际 " + H2ChunkTransport.GetH1ActiveStreamsForTest(id));
+            }
+            finally
+            {
+                H2ChunkTransport.ForgetTask(id);
+                H2ChunkTransport.ResetHostProtocolsForTest();
+                stop.Cancel();
+                try { listener.Stop(); } catch { /* 监听器已停止。 */ }
+                try { server.Wait(2000); } catch { /* 测试服务器收尾失败不影响断言。 */ }
+            }
+        }
+
         private static void TestH1Loopback()
         {
             string id = "selftest-h1-loop-" + Guid.NewGuid().ToString("N");
@@ -6441,6 +6756,71 @@ namespace GeZi.SelfTest
         }
 
         /// <summary>「从一批结果里挑一条能用的」（S4）：判定要稳、且必须把哈希等字段一起带出来。</summary>
+        private sealed class ScriptedHttpHandler : HttpMessageHandler
+        {
+            private readonly Queue<Func<HttpRequestMessage, HttpResponseMessage>> _steps;
+            public int Calls;
+
+            public ScriptedHttpHandler(params Func<HttpRequestMessage, HttpResponseMessage>[] steps)
+            {
+                _steps = new Queue<Func<HttpRequestMessage, HttpResponseMessage>>(steps);
+            }
+
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                Calls++;
+                Func<HttpRequestMessage, HttpResponseMessage> step = _steps.Count > 0
+                    ? _steps.Dequeue()
+                    : (r => new HttpResponseMessage(System.Net.HttpStatusCode.OK));
+                try { return Task.FromResult(step(request)); }
+                catch (Exception ex) { return Task.FromException<HttpResponseMessage>(ex); }
+            }
+        }
+
+        private static void TestProviderHttp()
+        {
+            var retryHandler = new ScriptedHttpHandler(
+                r => new HttpResponseMessage((System.Net.HttpStatusCode)429),
+                r => new HttpResponseMessage(System.Net.HttpStatusCode.OK));
+            using (var http = new HttpClient(retryHandler))
+            {
+                var resp = ProviderHttp.SendWithRetryAsync(
+                    () => new HttpRequestMessage(HttpMethod.Get, "http://example.test/retry"),
+                    http, CancellationToken.None, null, 3).GetAwaiter().GetResult();
+                Check("provider_http.retry_429",
+                    retryHandler.Calls == 2 && resp.StatusCode == System.Net.HttpStatusCode.OK,
+                    "429 后应退避重试一次并成功");
+                resp.Dispose();
+            }
+
+            var noRetryHandler = new ScriptedHttpHandler(
+                r => new HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized));
+            using (var http = new HttpClient(noRetryHandler))
+            {
+                var resp = ProviderHttp.SendWithRetryAsync(
+                    () => new HttpRequestMessage(HttpMethod.Get, "http://example.test/auth"),
+                    http, CancellationToken.None, null, 3).GetAwaiter().GetResult();
+                Check("provider_http.no_retry_401",
+                    noRetryHandler.Calls == 1 && resp.StatusCode == System.Net.HttpStatusCode.Unauthorized,
+                    "401 必须交给 provider 续期，不能在这里重试");
+                resp.Dispose();
+            }
+
+            var netHandler = new ScriptedHttpHandler(
+                r => { throw new HttpRequestException("connection reset"); },
+                r => new HttpResponseMessage(System.Net.HttpStatusCode.OK));
+            using (var http = new HttpClient(netHandler))
+            {
+                var resp = ProviderHttp.SendWithRetryAsync(
+                    () => new HttpRequestMessage(HttpMethod.Get, "http://example.test/net"),
+                    http, CancellationToken.None, null, 3).GetAwaiter().GetResult();
+                Check("provider_http.retry_network",
+                    netHandler.Calls == 2 && resp.StatusCode == System.Net.HttpStatusCode.OK,
+                    "传输层断连应退避重试一次");
+                resp.Dispose();
+            }
+        }
+
         private static void TestLinkPick()
         {
             var links = new List<DownloadLink>
@@ -6462,6 +6842,28 @@ namespace GeZi.SelfTest
                 LinkPick.FirstUsable(new List<DownloadLink>()) == null
                 && LinkPick.FirstUsable(new List<DownloadLink> { new DownloadLink { Fid = "x", DownloadUrl = "" } }) == null,
                 "空集合/全空 URL 返回 null");
+            Check("linkpick.saved_fid_file",
+                LinkPick.SavedFidOf(new DownloadLink { StoredId = "dir", StoredFileId = "file" }) == "file",
+                "有转存文件 id 时必须优先用它，不能用中转目录 id");
+            Check("linkpick.saved_fid_fallback",
+                LinkPick.SavedFidOf(new DownloadLink { StoredId = "dir" }) == "dir"
+                && LinkPick.SavedFidOf("", "dir") == "dir",
+                "没有文件 id 时才回落到 StoredId");
+            Check("linkpick.saved_fid_folder",
+                LinkPick.SavedFidOf(new DownloadLink { StoredId = "dir", StoredIdIsFolder = true }) == null
+                && LinkPick.SavedFidOf("", "dir", true) == null,
+                "StoredId 是临时目录时不能当 SavedFid");
+            Check("linkpick.saved_fid_null",
+                LinkPick.SavedFidOf((DownloadLink)null) == null
+                && LinkPick.SavedFidOf(null, null) == null,
+                "空输入返回 null");
+            Check("linkpick.cleanup_id",
+                LinkPick.CleanupIdOf(new DownloadLink { StoredId = "dir", StoredFileId = "file" }) == "dir"
+                && LinkPick.CleanupIdOf(new DownloadLink { StoredId = "file", StoredFileId = "file" }) == "file"
+                && LinkPick.CleanupIdOf(new DownloadLink { StoredFileId = "reused", ReusedStoredId = "reused" }) == null
+                && LinkPick.CleanupIdOf(new DownloadLink { StoredFileId = "file" }) == "file"
+                && LinkPick.CleanupIdOf((DownloadLink)null) == null,
+                "复用副本不能登记清理；目录副本优先登记目录 id");
         }
 
 

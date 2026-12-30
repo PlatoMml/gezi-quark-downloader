@@ -158,8 +158,8 @@ namespace GeZi.Providers.Pan115
 
         private async Task<object> GetJsonAsync(string url, CancellationToken cancel, string ua = null, string referer = null)
         {
-            using (var req = BuildRequest(HttpMethod.Get, url, null, ua, referer))
-            using (var res = await _http.SendAsync(req, cancel).ConfigureAwait(false))
+            using (var res = await ProviderHttp.SendWithRetryAsync(
+                () => BuildRequest(HttpMethod.Get, url, null, ua, referer), _http, cancel, Diag).ConfigureAwait(false))
             {
                 string text = await res.Content.ReadAsStringAsync().ConfigureAwait(false);
                 if ((int)res.StatusCode == 401)
@@ -176,8 +176,8 @@ namespace GeZi.Providers.Pan115
         private async Task<(object json, string guestCookie)> PostFormAsync(string url, string form, CancellationToken cancel,
             string ua = null, string referer = null)
         {
-            using (var req = BuildRequest(HttpMethod.Post, url, form, ua, referer))
-            using (var res = await _http.SendAsync(req, cancel).ConfigureAwait(false))
+            using (var res = await ProviderHttp.SendWithRetryAsync(
+                () => BuildRequest(HttpMethod.Post, url, form, ua, referer), _http, cancel, Diag).ConfigureAwait(false))
             {
                 // 115 proapi 取链有时先 302 到 dl.115cdn.net/files/dl302?...，GET 该地址才返回 JSON。
                 if (IsRedirect(res.StatusCode))
@@ -199,8 +199,8 @@ namespace GeZi.Providers.Pan115
             string guest = ExtractGuestCookie(first);
             for (int hop = 0; hop < 4 && next != null; hop++)
             {
-                using (var req = BuildRequest(HttpMethod.Get, next.ToString(), null, ua, referer))
-                using (var res = await _http.SendAsync(req, cancel).ConfigureAwait(false))
+                using (var res = await ProviderHttp.SendWithRetryAsync(
+                    () => BuildRequest(HttpMethod.Get, next.ToString(), null, ua, referer), _http, cancel, Diag).ConfigureAwait(false))
                 {
                     if (IsRedirect(res.StatusCode))
                     {
@@ -589,6 +589,7 @@ namespace GeZi.Providers.Pan115
                         l.Fid = origFid;
                     }
                     l.StoredId = tempId;
+                    l.StoredIdIsFolder = string.IsNullOrEmpty(l.StoredFileId);
                     result.Add(l);
                 }
                 return result;

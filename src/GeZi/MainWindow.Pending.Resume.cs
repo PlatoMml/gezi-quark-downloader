@@ -674,7 +674,7 @@ namespace GeZi
                                             skipped.Add(new SkippedResume
                                             {
                                                 Name = p.Name ?? "?",
-                                                Reason = ex.Message,
+                                                Reason = ErrorText.Describe(ex),
                                             });
                                         }
                                     }
@@ -931,10 +931,10 @@ namespace GeZi
                         maxConn = shr.MaxConnections;
                     if (shr != null)
                     {
-                        if (!string.IsNullOrEmpty(shr.StoredId))
+                        if (!string.IsNullOrEmpty(shr.StoredId) || !string.IsNullOrEmpty(shr.StoredFileId))
                         {
-                            p.SavedFid = shr.StoredId;
-                            NoteStoredId((PanKind)p.PanKindValue, shr.StoredId);
+                            p.SavedFid = LinkPick.SavedFidOf(shr.StoredFileId, shr.StoredId, shr.StoredIdIsFolder);
+                            NoteStoredId((PanKind)p.PanKindValue, LinkPick.CleanupIdOf(shr.StoredId, shr.StoredFileId, shr.ReusedStoredId));
                         }
                         else if (!string.IsNullOrEmpty(shr.ReusedStoredId))
                         {
@@ -1603,6 +1603,10 @@ namespace GeZi
             public bool NeedLogin;
             /// <summary>2026-12-22：本次新转存的副本 fid（要登记清理并写回 SavedFid）。</summary>
             public string StoredId;
+            /// <summary>2026-12-30：转存副本的文件 fid；SavedFid 必须优先用它，不能用中转目录 id。</summary>
+            public string StoredFileId;
+            /// <summary>StoredId 是临时目录（阿里）：没有 StoredFileId 时不能把它当 SavedFid。</summary>
+            public bool StoredIdIsFolder;
             /// <summary>2026-12-22：复用已有副本的 fid（不登记清理，只写回 SavedFid）。</summary>
             public string ReusedStoredId;
         }
@@ -1666,10 +1670,10 @@ namespace GeZi
                 .ConfigureAwait(false);
             if (r != null)
             {
-                if (!string.IsNullOrEmpty(r.StoredId))
+                if (!string.IsNullOrEmpty(r.StoredId) || !string.IsNullOrEmpty(r.StoredFileId))
                 {
-                    p.SavedFid = r.StoredId;
-                    NoteStoredId(kind, r.StoredId);
+                    p.SavedFid = LinkPick.SavedFidOf(r.StoredFileId, r.StoredId, r.StoredIdIsFolder);
+                    NoteStoredId(kind, LinkPick.CleanupIdOf(r.StoredId, r.StoredFileId, r.ReusedStoredId));
                 }
                 else if (!string.IsNullOrEmpty(r.ReusedStoredId))
                 {
@@ -1706,10 +1710,10 @@ namespace GeZi
                 .ConfigureAwait(false);
             if (r != null)
             {
-                if (!string.IsNullOrEmpty(r.StoredId))
+                if (!string.IsNullOrEmpty(r.StoredId) || !string.IsNullOrEmpty(r.StoredFileId))
                 {
-                    p.SavedFid = r.StoredId;
-                    NoteStoredId(kind, r.StoredId);
+                    p.SavedFid = LinkPick.SavedFidOf(r.StoredFileId, r.StoredId, r.StoredIdIsFolder);
+                    NoteStoredId(kind, LinkPick.CleanupIdOf(r.StoredId, r.StoredFileId, r.ReusedStoredId));
                 }
                 else if (!string.IsNullOrEmpty(r.ReusedStoredId))
                 {
@@ -1768,7 +1772,7 @@ namespace GeZi
                     {
                         Error = string.IsNullOrEmpty(provider.LastError)
                             ? "服务端没返回直链"
-                            : provider.LastError,
+                            : ErrorText.Describe(new QuarkApiException(provider.LastError)),
                     };
                 }
                 // 🚨 把 Size 一起带回去 —— 见 RefreshedLink 的注释。
@@ -1779,13 +1783,15 @@ namespace GeZi
                     MaxConnections = hit.MaxConnections,
                     Size = hit.Size,
                     StoredId = hit.StoredId,
+                    StoredFileId = hit.StoredFileId,
+                    StoredIdIsFolder = hit.StoredIdIsFolder,
                     ReusedStoredId = hit.ReusedStoredId,
                 };
             }
             catch (Exception ex)
             {
                 LogDetail("续传取链失败（" + PanUrlParser.DisplayNameOf(kind) + "）: " + ex.Message);
-                return new RefreshedLink { Error = ex.Message };
+                return new RefreshedLink { Error = ErrorText.Describe(ex) };
             }
             finally
             {
@@ -1913,7 +1919,7 @@ namespace GeZi
                     {
                         Error = string.IsNullOrEmpty(provider.LastError)
                             ? "服务端没返回直链"
-                            : provider.LastError,
+                            : ErrorText.Describe(new QuarkApiException(provider.LastError)),
                     };
                 }
                 return new RefreshedLink { Url = hit.DownloadUrl, Size = hit.Size, GuestCookie = hit.GuestCookie, MaxConnections = hit.MaxConnections };
@@ -1921,7 +1927,7 @@ namespace GeZi
             catch (Exception ex)
             {
                 LogDetail("续传取链失败（" + PanUrlParser.DisplayNameOf(kind) + "）: " + ex.Message);
-                return new RefreshedLink { Error = ex.Message };
+                return new RefreshedLink { Error = ErrorText.Describe(ex) };
             }
             finally
             {

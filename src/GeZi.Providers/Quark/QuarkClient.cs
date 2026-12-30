@@ -383,11 +383,15 @@ namespace GeZi.Providers.Quark
             if (string.IsNullOrEmpty(msg))
                 return false;
             string m = msg.ToLowerInvariant();
-            return msg.Contains("容量")
-                || m.Contains("capacity")
-                || m.Contains("storage is full")
-                || m.Contains("not enough space")
-                || m.Contains("space limit");
+            return msg.Contains("容量") || msg.Contains("空间不足") || msg.Contains("空间已满")
+                || msg.Contains("超出容量") || msg.Contains("超出空间")
+                || m.Contains("capacity") || m.Contains("storage full")
+                || m.Contains("storage is full") || m.Contains("not enough space")
+                || m.Contains("space limit") || m.Contains("no space")
+                || m.Contains("insufficient storage") || m.Contains("insufficient space")
+                || m.Contains("insufficient quota") || m.Contains("insufficient capacity")
+                || m.Contains("quota")
+                || m.Contains("disk full");
         }
 
         /// <summary>夸克转存相关的容量不足业务码。</summary>

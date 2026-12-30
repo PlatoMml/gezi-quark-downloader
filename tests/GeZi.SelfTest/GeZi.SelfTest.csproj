@@ -27,6 +27,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- ErrorText 是纯异常归因逻辑，不依赖 WPF；链接进自测以覆盖迅雷转存失败等文案。 -->
+    <Compile Include="..\..\src\GeZi\ErrorText.cs" Link="ErrorText.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- 自测要拆开诊断包 zip 校验条目 -->
     <Reference Include="System.IO.Compression" />
     <!-- 2026-12-04：断言 HttpRequestException 属于「传输层抖动」需要它 -->

@@ -512,7 +512,7 @@ internal class ChunkDownloader
         try
         {
             // 取消时关流（.NET Framework 不自动）
-            using var _ = cancelToken.Register(stream.Close);
+            using var cancelRegistration = cancelToken.Register(stream.Close);
             while (readSize > 0 && Chunk.CanWrite)
             {
                 cancelToken.ThrowIfCancellationRequested();
@@ -570,8 +570,37 @@ internal class ChunkDownloader
                 innerCts.CancelAfter(Chunk.Timeout);
                 using (innerToken.Value.Register(stream.Close))
                 {
-                    // innerToken 超时：仅读流期间关流
-                    readSize = await stream.ReadAsync(buffer, 0, buffer.Length, innerToken.Value).ConfigureAwait(false);
+                    // innerToken 超时：仅读流期间关流。
+                    // WinHttpHandler 的 ReadAsync 不响应取消/Dispose，必须用 WhenAny 抢跑，
+                    // 否则读超时会把 worker 永久挂住；放弃的读任务完成后归还缓冲。
+                    Task<int> readTask = stream.ReadAsync(buffer, 0, buffer.Length, innerToken.Value);
+                    var timeoutTcs = new TaskCompletionSource<bool>(
+                        TaskCreationOptions.RunContinuationsAsynchronously);
+                    using (innerToken.Value.Register(() => timeoutTcs.TrySetResult(true)))
+                    {
+                        Task finished = await Task.WhenAny(readTask, timeoutTcs.Task).ConfigureAwait(false);
+                        if (finished != readTask && !readTask.IsCompleted)
+                        {
+                            byte[] abandoned = readBuffer;
+                            readBuffer = null;
+                            if (abandoned != null)
+                            {
+                                _ = readTask.ContinueWith(
+                                    t =>
+                                    {
+                                        var ignored = t.Exception;
+                                        GeZi.Core.Support.ByteArrayPool.Return(abandoned);
+                                    },
+                                    CancellationToken.None,
+                                    TaskContinuationOptions.ExecuteSynchronously,
+                                    TaskScheduler.Default);
+                            }
+                            try { stream.Close(); } catch { /* 超时收尾：关流失败也要继续抛超时。 */ }
+                            cancelToken.ThrowIfCancellationRequested();
+                            throw new OperationCanceledException("read timeout");
+                        }
+                        readSize = await readTask.ConfigureAwait(false);
+                    }
                 }
 
                 readSize = (int)Math.Min(Chunk.EmptyLength, readSize);

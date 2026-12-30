@@ -172,7 +172,7 @@ namespace GeZi
                         // 🚨 2026-11-03：把原始分享链接与转存 fid 也带上，
                         //   续传记录靠它们实现「百分百可恢复」。
                         ShareUrl = _share.ShareUrl,
-                        SavedFid = link.StoredFileId ?? link.StoredId,
+                        SavedFid = LinkPick.SavedFidOf(link),
                         // f.RelDir 是「相对当前浏览目录」的，拼上 shareDir 才是「相对分享进入点」的完整路径
                         Passcode = passcode, StartFid = startFid,
                         ShareRelDir = Path.Combine(shareDir, f.RelDir ?? ""),
@@ -184,7 +184,7 @@ namespace GeZi
                     };
                     // 阿里/迅雷分享取链会先转存一份，这个 id 要留到任务结束再删。
                     // ⚠️ 必须走 NoteStored：它同时落盘，崩溃后下次启动能补删。
-                    NoteStored(item, _share.Kind, link.StoredId);
+                    NoteStored(item, _share.Kind, LinkPick.CleanupIdOf(link));
                     items.Add(item);
                 }
                 else
@@ -211,7 +211,11 @@ namespace GeZi
             {
                 foreach (var l in links)
                 {
-                    if (l == null || string.IsNullOrEmpty(l.Fid)) continue;
+                    if (l == null) continue;
+                    string cleanupId = LinkPick.CleanupIdOf(l);
+                    if (!string.IsNullOrEmpty(cleanupId))
+                        NoteStoredId(_share.Kind, cleanupId);
+                    if (string.IsNullOrEmpty(l.Fid)) continue;
                     if (!byFid.ContainsKey(l.Fid)) byFid[l.Fid] = l;
                 }
             }
@@ -232,7 +236,7 @@ namespace GeZi
                     GuestCookie = link.GuestCookie,
                     MaxConnections = link.MaxConnections,
                     ShareUrl = _share.ShareUrl,
-                    SavedFid = link.StoredFileId ?? link.StoredId,
+                    SavedFid = LinkPick.SavedFidOf(link),
                     Passcode = passcode, StartFid = startFid,
                     ShareRelDir = Path.Combine(shareDir, f.RelDir ?? ""),
                     StoredKind = _share.Kind,
@@ -240,9 +244,11 @@ namespace GeZi
                     PanKind = _share.Kind,
                     AccountKey = ComputeAccountTag((int)_share.Kind),
                 };
-                NoteStored(item, _share.Kind, link.StoredId);
+                NoteStored(item, _share.Kind, LinkPick.CleanupIdOf(link));
                 items.Add(item);
             }
+            if (items.Count == 0 && files.Count > 0)
+                throw new QuarkApiException("没有取到任何直链，请检查分享文件/账号状态后重试");
             return items;
         }
 
@@ -251,8 +257,12 @@ namespace GeZi
             if (string.IsNullOrEmpty(message)) return false;
             string m = message.ToLowerInvariant();
             return m.Contains("空间不足") || m.Contains("容量不足") || m.Contains("空间已满")
-                || m.Contains("容量已满") || m.Contains("no space") || m.Contains("not enough space")
-                || m.Contains("insufficient") || m.Contains("quota") || m.Contains("storage full")
+                || m.Contains("容量已满") || m.Contains("容量") || m.Contains("capacity")
+                || m.Contains("no space") || m.Contains("not enough space")
+                || m.Contains("insufficient storage") || m.Contains("insufficient space")
+                || m.Contains("insufficient quota") || m.Contains("insufficient capacity")
+                || m.Contains("quota") || m.Contains("storage full")
+                || m.Contains("storage is full") || m.Contains("space limit")
                 || m.Contains("disk full") || m.Contains("超出容量") || m.Contains("超出空间");
         }
 
@@ -273,10 +283,7 @@ namespace GeZi
 
             string toFid = await EnsureFolderAsync(QuarkConstants.DefaultFolder);
             if (string.IsNullOrEmpty(toFid))
-            {
-                Log("无法创建中转文件夹，转存失败");
-                return items;
-            }
+                throw new QuarkApiException("无法创建中转文件夹，请检查登录态/空间后重试");
 
             // 转存失败（非容量类）的批次，循环结束后统一走免转存兜底。
             var failedBatches = new List<List<ShareFileItem>>();
@@ -310,6 +317,13 @@ namespace GeZi
                     continue;
                 }
 
+                if (newFids.Count == 0)
+                {
+                    Log("转存后未返回文件 ID，本批改走免转存兜底");
+                    failedBatches.Add(batch);
+                    continue;
+                }
+
                 if (newFids.Count > 0)
                 {
                     // 🚨 转存**一旦成功就立刻登记待清理** —— 不能像原来那样等到本批循环
@@ -319,6 +333,8 @@ namespace GeZi
                         foreach (var f in newFids)
                             _pendingCleanupFids.Add(cleanupKind + "|" + f);
                     }
+                    foreach (var f in newFids)
+                        NoteStoredId(_share.Kind, f);
 
                     ct.ThrowIfCancellationRequested();
 
@@ -343,7 +359,8 @@ namespace GeZi
                         newFids = await ResolveSavedFidsAsync(toFid, newFids);
                         if (newFids.Count == 0)
                         {
-                            LogDetail("转存后校验：目标目录里找不到刚转存的文件，本批跳过");
+                            LogDetail("转存后校验：目标目录里找不到刚转存的文件，本批改走免转存兜底");
+                            failedBatches.Add(batch);
                             continue;
                         }
                         targets = new List<LinkTarget>();
@@ -358,6 +375,7 @@ namespace GeZi
                         urlOf = await FetchUrlsWithRetryAsync(targets, fromShare: false, ct: ct, transit: true);
                     }
 
+                    int addedBefore = items.Count;
                     for (int j = 0; j < newFids.Count && j < batch.Count; j++)
                     {
                         DownloadLink link;
@@ -386,6 +404,8 @@ namespace GeZi
                         else
                             LogDetail("无直链: " + batch[j].Name);
                     }
+                    if (items.Count == addedBefore)
+                        failedBatches.Add(batch);
                 }
             }
 

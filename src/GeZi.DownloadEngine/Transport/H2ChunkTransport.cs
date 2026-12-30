@@ -59,6 +59,7 @@ namespace GeZi.DownloadEngine.Transport
             public string TaskId;
             public HostProtocolState ProtocolState;
             public readonly List<Conn> Conns = new List<Conn>();
+            public readonly SemaphoreSlim Signal = new SemaphoreSlim(0, 256);
         }
 
         /// <summary>2026-12-28：每任务独立状态（目标流数/连接自适应/AIMD/每连接上限/退役抑制/日志节流）。</summary>
@@ -2242,17 +2243,26 @@ namespace GeZi.DownloadEngine.Transport
                     try { c.Slots.Release(); } catch (ObjectDisposedException) { /* 槽位归还失败不影响下一次重试。 */ }
                 }
 
-                if (Grow(pool)) { waitMs = 50; continue; }
+                if (Grow(pool)) { waitMs = 50; SignalPool(pool); continue; }
 
                 Conn revived;
                 lock (_gate) revived = ReviveOne(pool);
-                if (revived != null) { waitMs = 50; continue; }
+                if (revived != null) { waitMs = 50; SignalPool(pool); continue; }
 
                 // 所有目标连接都在 limit 上：等待流完成释放槽位，不扩 TCP、不绕过 limit。
                 // 每连接流上限由 NoteSuccess/AIMD/ProbeUp 按实测逐步放开，不在满载时兜底顶满。
-                await Task.Delay(waitMs, cancel).ConfigureAwait(false);
-                if (waitMs < 500) waitMs = Math.Min(500, waitMs * 2);
+                // 2026-12-30：Release 会发信号，H1 1:1 连接释放后等待者立刻醒来，不再白等 50~500ms。
+                bool signaled = await pool.Signal.WaitAsync(waitMs, cancel).ConfigureAwait(false);
+                if (signaled) waitMs = 50;
+                else if (waitMs < 500) waitMs = Math.Min(500, waitMs * 2);
             }
+        }
+
+        private static void SignalPool(PoolState pool)
+        {
+            if (pool == null) return;
+            try { pool.Signal.Release(); }
+            catch (SemaphoreFullException) { /* 信号只用于唤醒等待者，满了说明已有足够唤醒。 */ }
         }
 
         private static Conn ReviveOne(PoolState pool)
@@ -2386,6 +2396,7 @@ namespace GeZi.DownloadEngine.Transport
                     if (active < 0) Interlocked.Exchange(ref st.H1ActiveStreams, 0);
                 }
             }
+            if (released) SignalPool(conn.Pool);
             if (retire)
             {
                 if (conn.Pool != null && conn.Pool.ProtocolState.Protocol == (int)HostProtocol.H1)
@@ -2627,6 +2638,15 @@ namespace GeZi.DownloadEngine.Transport
             if (c != null) MarkBad(c);
         }
 
+        /// <summary>H1 读超时/读流被关闭：每连接只有 1 流，直接退役该 TCP，重试时换新连接。</summary>
+        internal static void NoteReadTimeout(object conn)
+        {
+            var c = conn as Conn;
+            if (c == null || c.Pool == null) return;
+            if (c.Pool.ProtocolState.Protocol != (int)HostProtocol.H1) return;
+            MarkBad(c, true);
+        }
+
         /// <summary>给 归还流槽用（响应体释放时调用）。</summary>
         internal static void ReleaseSlot(object conn)
         {
@@ -2642,6 +2662,7 @@ namespace GeZi.DownloadEngine.Transport
         private readonly Stream _inner;
         private readonly object _conn;
         private int _disposed;
+        private int _reading;
 
         public H2BodyStream(HttpResponseMessage resp, Stream inner, object conn)
         {
@@ -2667,6 +2688,7 @@ namespace GeZi.DownloadEngine.Transport
 
         public override int Read(byte[] buffer, int offset, int count)
         {
+            Interlocked.Increment(ref _reading);
             try
             {
                 int n = _inner.Read(buffer, offset, count);
@@ -2675,14 +2697,21 @@ namespace GeZi.DownloadEngine.Transport
             }
             catch (Exception ex)
             {
-                if (!(ex is OperationCanceledException) && !(ex is ObjectDisposedException))
+                if (ex is OperationCanceledException || ex is ObjectDisposedException)
+                    H2ChunkTransport.NoteReadTimeout(_conn);
+                else
                     H2ChunkTransport.NoteReadFailure(_conn);
                 throw;
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _reading);
             }
         }
 
         public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct)
         {
+            Interlocked.Increment(ref _reading);
             try
             {
                 int n = await _inner.ReadAsync(buffer, offset, count, ct).ConfigureAwait(false);
@@ -2691,9 +2720,15 @@ namespace GeZi.DownloadEngine.Transport
             }
             catch (Exception ex)
             {
-                if (!(ex is OperationCanceledException) && !(ex is ObjectDisposedException))
+                if (ex is OperationCanceledException || ex is ObjectDisposedException)
+                    H2ChunkTransport.NoteReadTimeout(_conn);
+                else
                     H2ChunkTransport.NoteReadFailure(_conn);
                 throw;
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _reading);
             }
         }
 
@@ -2706,6 +2741,8 @@ namespace GeZi.DownloadEngine.Transport
         {
             if (disposing && Interlocked.Exchange(ref _disposed, 1) == 0)
             {
+                if (Volatile.Read(ref _reading) > 0)
+                    H2ChunkTransport.NoteReadTimeout(_conn);
                 try { _inner.Dispose(); } catch { /* H2BodyStream 释放：底层流释放失败无法再报告（已在 Dispose 路径），槽位归还必须继续执行。 */ }
                 try { _resp.Dispose(); } catch { /* 同上：响应对象释放失败无补救。 */ }
                 // 归还流槽：漏掉一次，这条连接就永久少一个槽。
