@@ -4280,3 +4280,15 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（新增 `xl.own_link_ok`/`xl.own_no_stored`/`xl.own_restore_attempted`/`xl.own_detail_by_share_fid`/`xl.own_no_cleanup`/`xl.restore_own_error_detect`/`xl.restore_own_error_code_detect`/`xl.restore_other_error_reject`/`xl.cred_refresh_wired`/`xl.cred_web_refresh_wired`/`xunlei.record_roundtrip`/`xunlei.record_clean` 全 PASS）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `d21c4dc1ded50c37ddf28a91a8ed59b9`；部署版 FileVersion 2.5.1.0、ProductVersion `2.5.1+95fa0a9595a1742d23b0e52c16838792ab056c71`（构建时 HEAD 为 95fa0a9）；启动 8 秒进程存活，startup-error.log 仍 146073 字节未增加；反射验证 `EnsureCaBundle` 返回 ASCII 路径、中文 `GEZI_CA_BUNDLE` 会回退 ASCII 路径；本机 8.3 短路径不可用（`ToAsciiPath` 对中文路径返回原值），因此 ProgramData 候选是必要的。
 **什么没验证**：真机用用户自己的迅雷分享端到端验证 `file_restore_own` 回退（需要真实账号/分享）；续期失败时的 `GeZi.log` 与真机续期；英文系统 + 中文用户名下 UC/夸克 OpenSSL CA 真机；H1/H2 真机/抓包；2.5.1 界面「下载失败」弹窗与占位行清理；八家网盘矩阵；打包。
 **下一步**：真机用用户自己的迅雷分享验证自有文件直接取链；续期失败时抓 `GeZi.log` 的续期/captcha/device 行；中文用户名环境验证 UC/夸克 OpenSSL；再跑八家矩阵与打包。
+
+---
+
+## 2026-12-30 第六十六轮：账号串名（夸克显示阿里云盘）+ 灵动岛卡顿与括号啰嗦文案
+
+**现象**：登录页夸克网盘卡显示「阿里云盘」；灵动岛出现偶发卡顿，限速提示带「（按本任务实测自适应）」等括号解释，任务页副标题也堆了两段说明。
+**根因**：① `ResolveAccountInfoAsync` 用全局 `_settings.Who`/`AvatarUrl`/`WhoAccountKey` 做夸克/UC 缓存，登录阿里后全局 `Who` 变成「阿里云盘」，再切回夸克命中缓存，把阿里昵称/头像写进 `accounts/quark/雨过晴.xml`；② `PanLiveNick` 又用被污染的磁盘档案覆盖内存里的真实昵称（日志 20:20:58 实测「缓存 雨过晴 / 档案 阿里云盘，已按档案纠正」）；③ 启动 `UpdateAccountCard(_settings.Who)` 未带网盘归属，会把上一家 `Who` 写进当前槽位；④ 灵动岛阴影层带 `DropShadowEffect` 又做 `ScaleX` 动画，每次刷新文案都新建 `DispatcherTimer`，统计文件每 5 个重刷一次。
+**改法**：`PanAccount` 新增按网盘隔离的 `PanAvatar`/`PanAccountKey`；`ResolveAccountInfoAsync` 改用本家缓存；`ApplyLoginAsync`/`ApplyProviderLoginAsync`/`ValidateOnePanAsync`/`ValidateAfterActivateAsync` 写入本家头像与账号键；`PanLiveNick` 不再用磁盘覆盖内存，接口无昵称时才回退干净档案；`AccountStore.UpdateNickByCookie` 支持头像并同步账号库镜像；`PanAccountName`/`PanState` 跳过头像域名或昵称明显串家的档案；启动 `UpdateAccountCard` 带 `pick` 归属；`InvalidatePanLive` 清头像/账号键。灵动岛：去掉括号解释与「请稍候」等冗词，限速文案改「限速：并发降至 N」「限速：已恢复」「限速解除：并发恢复至 N」；统计阶段只显示「正在统计文件…」；复用同一个 `DispatcherTimer`；阴影层/绿点加 `BitmapCache`；去掉内容第二层淡入；相同文案不重复刷新；任务页副标题缩为「右键任务行可暂停、恢复、取消或删除」。
+**备份**：tag `backup-before-account-island-fix-20261230`；bundle `backup/gezi-before-account-island-fix-20261230.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `6b732523bfdad9843fc5b91ca537a8ab`；部署版 FileVersion 2.5.1.0、ProductVersion `2.5.1+f76e51a7f34a557a72f8038e1f056b7af6027353`（构建时 HEAD 为 f76e51a）；启动 8 秒进程存活，startup-error.log 仍 146073 字节未增加；部署目录启动后 `accounts/quark/雨过晴.xml` 已从 Nick「阿里云盘」/阿里头像修复为 Nick「雨过晴」/夸克头像，`accounts.db` 中夸克昵称为「雨过晴」，新日志不再出现「昵称与账号档案不一致」。
+**什么没验证**：真机肉眼确认灵动岛入场/收起是否不再卡顿（无录屏）；真机切换夸克/UC/阿里/迅雷多账号时账号卡与账号列表是否全部不再串名（只验证了部署目录的夸克档案自愈）；真机重新登录夸克/UC 后昵称头像是否正常；其他网盘卡与「当前状态」卡昵称显示；灵动岛新文案在限速/续期/更新/登录等全部场景的观感；H1/H2、八家矩阵、打包仍未验证。
+**下一步**：真机看一次下载限速/续期/更新灵动岛动画与文案；切换四家账号确认账号卡不串名；如仍卡顿，记录是哪个灵动岛（下载/续期/更新/提示）再针对性抓帧。
