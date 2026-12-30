@@ -719,8 +719,9 @@ namespace GeZi.DownloadEngine
 
                 if (failure == null)
                 {
-                    // 不能把一次 -1 当成「文件不存在」触发整份重下。
-                    long actualLen = TryFileLengthStable(job.Dest);
+                    // 2026-12-30：区分「文件确实不存在」和「权限/IO 读不到」。
+                    FileLengthProbe lengthProbe = ProbeFileLengthStable(job.Dest);
+                    long actualLen = lengthProbe.State == FileLengthState.Ok ? lengthProbe.Length : -1;
                     // 2026-11-06（S0）：收尾记应有/实长，纯日志零行为，判定未动。
                     if (log != null && package.TotalFileSize > 0)
                     {
@@ -760,11 +761,21 @@ namespace GeZi.DownloadEngine
                             log("落盘覆盖审计失败（不影响结果）：" + ex.Message);
                         }
                     }
-                    // 2026-12-03 -1=不存在（TryFileLength）；`actualLen >= 0` 把 -1 当成功
-                    if (package.TotalFileSize > 0 && actualLen < 0)
+                    // 2026-12-30：区分「文件确实不存在」和「权限/IO 读不到」。
+                    // 读不到时保留文件、按完成处理并提示，绝不触发整份重下。
+                    if (package.TotalFileSize > 0 && lengthProbe.State == FileLengthState.Missing)
                     {
                         failure = new LinkLengthMismatchException(
                             "下载完成但目标文件不存在（可能被移动/删除，或磁盘已离线）。");
+                    }
+                    else if (package.TotalFileSize > 0 && lengthProbe.State == FileLengthState.Unreadable)
+                    {
+                        string unreadable = "无法读取目标文件长度（可能被占用/权限不足/杀软扫描），已保留文件，未做补救。";
+                        log?.Invoke("收尾长度读不到（不重试，按完成处理）：" + unreadable
+                            + (string.IsNullOrEmpty(lengthProbe.Error) ? "" : "（" + lengthProbe.Error + "）"));
+                        try { job.Notice?.Invoke(unreadable); } catch { /* 提示失败不影响下载结果。 */ }
+                        expectedTotal = 0;
+                        break;
                     }
                     else if (package.TotalFileSize > 0 && actualLen != package.TotalFileSize)
                     {
@@ -1451,16 +1462,155 @@ namespace GeZi.DownloadEngine
             }
         }
 
-        /// <summary>收尾读文件长度：读不到时短暂重试（句柄未释放/杀软扫描），避免瞬时 -1 触发整份重下。</summary>
-        private static long TryFileLengthStable(string path)
+        internal enum FileLengthState
         {
-            long len = TryFileLength(path);
-            for (int i = 0; i < 3 && len < 0; i++)
+            Ok = 0,
+            Missing = 1,
+            Unreadable = 2,
+        }
+
+        internal struct FileLengthProbe
+        {
+            public FileLengthState State;
+            public long Length;
+            public string Error;
+        }
+
+        /// <summary>收尾读文件长度：区分「确实不存在」和「权限/IO 读不到」，读不到时短暂重试。</summary>
+        internal static FileLengthProbe ProbeFileLengthStable(string path)
+        {
+            FileLengthProbe last = new FileLengthProbe
             {
-                System.Threading.Thread.Sleep(120);
-                len = TryFileLength(path);
+                State = FileLengthState.Unreadable,
+                Length = -1,
+                Error = "无法读取文件长度",
+            };
+            for (int i = 0; i < 4; i++)
+            {
+                try
+                {
+                    var fi = new FileInfo(path);
+                    if (fi.Exists)
+                    {
+                        return new FileLengthProbe
+                        {
+                            State = FileLengthState.Ok,
+                            Length = fi.Length,
+                        };
+                    }
+
+                    // Exists=false 可能是真不存在，也可能是无权限/路径不可达；用 GetAttributes 区分。
+                    try
+                    {
+                        FileAttributes attrs = File.GetAttributes(path);
+                        if ((attrs & FileAttributes.Directory) != 0)
+                        {
+                            last = new FileLengthProbe
+                            {
+                                State = FileLengthState.Missing,
+                                Length = -1,
+                                Error = "目标路径是目录",
+                            };
+                        }
+                        else
+                        {
+                            last = new FileLengthProbe
+                            {
+                                State = FileLengthState.Unreadable,
+                                Length = -1,
+                                Error = "文件存在但无法读取长度",
+                            };
+                        }
+                    }
+                    catch (FileNotFoundException)
+                    {
+                        last = new FileLengthProbe
+                        {
+                            State = FileLengthState.Missing,
+                            Length = -1,
+                            Error = "文件不存在",
+                        };
+                    }
+                    catch (DirectoryNotFoundException)
+                    {
+                        last = new FileLengthProbe
+                        {
+                            State = FileLengthState.Missing,
+                            Length = -1,
+                            Error = "目录不存在",
+                        };
+                    }
+                    catch (UnauthorizedAccessException ex)
+                    {
+                        last = new FileLengthProbe
+                        {
+                            State = FileLengthState.Unreadable,
+                            Length = -1,
+                            Error = ex.Message,
+                        };
+                    }
+                    catch (IOException ex)
+                    {
+                        last = new FileLengthProbe
+                        {
+                            State = FileLengthState.Unreadable,
+                            Length = -1,
+                            Error = ex.Message,
+                        };
+                    }
+                }
+                catch (FileNotFoundException)
+                {
+                    last = new FileLengthProbe
+                    {
+                        State = FileLengthState.Missing,
+                        Length = -1,
+                        Error = "文件不存在",
+                    };
+                }
+                catch (DirectoryNotFoundException)
+                {
+                    last = new FileLengthProbe
+                    {
+                        State = FileLengthState.Missing,
+                        Length = -1,
+                        Error = "目录不存在",
+                    };
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    last = new FileLengthProbe
+                    {
+                        State = FileLengthState.Unreadable,
+                        Length = -1,
+                        Error = ex.Message,
+                    };
+                }
+                catch (IOException ex)
+                {
+                    last = new FileLengthProbe
+                    {
+                        State = FileLengthState.Unreadable,
+                        Length = -1,
+                        Error = ex.Message,
+                    };
+                }
+                catch (Exception ex)
+                {
+                    last = new FileLengthProbe
+                    {
+                        State = FileLengthState.Unreadable,
+                        Length = -1,
+                        Error = ex.Message,
+                    };
+                }
+
+                if (i < 3)
+                {
+                    System.Threading.Thread.Sleep(120);
+                }
             }
-            return len;
+            return last;
         }
 
         /// <summary>释放一次尝试留下的下载包，异常一律吞掉。</summary>

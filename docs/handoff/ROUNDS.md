@@ -4316,3 +4316,14 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `2278502455d996a0e4bf716a32820ef7`；部署版 FileVersion 2.5.1.0、ProductVersion `2.5.1+82d307cc88320c850e24c5572471bdff79b172ef`（构建时 HEAD 为 82d307c）；启动 10 秒进程存活，startup-error.log 仍 146073 字节未增加；反射逐家验证八家 `ownAvatar=False / otherAvatar=True`、`ownNick=False / otherNick=True`；部署目录现有档案头像域名核对：夸克 image.quark.cn、UC image.uc.cn、阿里 img.aliyundrive.com、迅雷/139/115/天翼/PikPak 为空，未发现跨家头像；启动日志无「昵称与账号档案不一致」。
 **什么没验证**：真机逐家打开登录页八张卡、当前状态八行、账号列表八家，确认昵称/头像/备注/切换/删除提示均不串家；旧版已污染且昵称不是别家显示名的档案（例如夸克档案里存了阿里真实昵称）是否会被下一次校验自动修回；八家重新登录后昵称/头像写档；迅雷/139/115/天翼/PikPak 的账号列表显示；八家矩阵与打包。
 **下一步**：真机依次切换八家账号，核对登录页卡、当前状态、账号列表三处昵称头像；对旧污染档案点一次登录/校验确认自动修复；再跑八家矩阵与打包。
+
+---
+
+## 2026-12-30 第六十九轮：P0 四项 bug/体验修复（#69/#56/#58/#71）
+
+**用户要求**：只修 bug、优化现有体验，不加新功能；修复不能引入新 bug，要全面思考。
+**改法**：① #69 `OnOpenOutDir` 取路径移入 try，`_settingsPage?.OutDirBox?.Text` 空安全，空路径回退 `EffectiveOutDir()` 并给提示；② #56 `FusionDownloader` 新增 `ProbeFileLengthStable` 区分 `Ok/Missing/Unreadable`，`Missing` 走非重试失败，`Unreadable` 保留文件、提示并按完成处理，`RetryPolicy` 对“目标文件不存在/无法读取目标文件长度”不再自动重试；③ #58 `ExportLinksFromDialog` 改用 `OwnDownloadUserAgent`/`DownloadCookie`/`OwnDownloadReferer`，`NoticePanCapacityShortfall` 按 `LinkRoutePolicy.SupportsNoSaveDirectLink(kind)` 区分免转存与转存失败提示；④ #71 `PanUrlParser` 新增 `#/list/share/{fid}` hash 路由解析。
+**备份**：tag `backup-before-p0-fixes-20261230`；bundle `C:/Users/dove/GeZiTest/backup-before-p0-fixes-20261230.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；新增 `pan.hash_subfolder`/`pan.uc_hash_subfolder`/`fusion.length_probe_*`/`retry.target_missing_not_retryable`/`export.*` 全 PASS；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `f545b7fb005cdf1c26cf9591c53101dc`，用户 config/state 未被覆盖。
+**什么没验证**：真机点「打开下载目录」（未进设置页、OutDir 为空）；真机受控文件夹/杀软/文件被占用时收尾长度读不到；四家导出直链与容量不足提示真机；issue #71 原始夸克链接真机；#63/#70 未动；四网盘矩阵与打包未跑。
+**下一步**：真机复验 #69/#56/#58/#71；确认后再做 #63 自动清理/重试与 #70 删标题（便携覆盖安装不做）。

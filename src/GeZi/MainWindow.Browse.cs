@@ -910,10 +910,22 @@ namespace GeZi
         /// <summary>在文件资源管理器中打开当前下载目录；目录不存在时先创建。</summary>
         internal void OnOpenOutDir(object sender, RoutedEventArgs e)
         {
-            string dir = (_settings.OutDir ?? "").Trim();
-            if (string.IsNullOrEmpty(dir)) dir = (_settingsPage.OutDirBox.Text ?? "").Trim();
+            string dir = "";
             try
             {
+                dir = (_settings.OutDir ?? "").Trim();
+                if (string.IsNullOrEmpty(dir)) dir = (_settingsPage?.OutDirBox?.Text ?? "").Trim();
+                if (string.IsNullOrEmpty(dir)) dir = EffectiveOutDir();
+                if (string.IsNullOrEmpty(dir))
+                {
+                    Log("未能确定下载目录，请在设置页填写后再试。");
+                    AppDialog.Show(this,
+                        "还没有设置下载目录。\n\n请先在「设置」页选择下载目录，再点「打开下载目录」。",
+                        "未设置下载目录",
+                        System.Windows.MessageBoxButton.OK,
+                        System.Windows.MessageBoxImage.Information);
+                    return;
+                }
                 if (!Directory.Exists(dir))
                 {
                     Directory.CreateDirectory(dir);

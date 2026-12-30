@@ -807,13 +807,10 @@ namespace GeZi
                 list.Add(new LinkExporter.Item { Url = it.Url, OutputPath = rel });
             }
 
-            // 🚨2026-12-08：_share.Client仅夸克/UC有⇒阿里/迅雷导出时null，UI线程NullReferenceException（取153条后崩）。
-            PanKind exportKind = ShareMode ? _share.Kind : _panAccount.ActiveKind;
-            var exportProfile = GeZi.Core.Support.PanClientProfile.For(exportKind);
-            string exportUa = exportProfile.DownloadUserAgent;
-            string exportReferer = exportProfile.Referer;
-            var shareQuark = _share.Client;
-            string exportCookie = shareQuark != null ? (shareQuark.CookieStr ?? "") : "";
+            // 2026-12-30：导出头必须与当前下载归属一致；自有夸克/UC 也要带自己的 Cookie。
+            string exportUa = OwnDownloadUserAgent;
+            string exportReferer = OwnDownloadReferer;
+            string exportCookie = DownloadCookie ?? "";
 
             string text = LinkExporter.Build(list, exportUa,
                 exportCookie, exportReferer, format,
@@ -983,9 +980,18 @@ namespace GeZi
             }
             if (need <= 0 || need <= free) return;
 
-            Log("网盘剩余空间可能不足：需要 " + Util.FormatSize(need)
-                + "，剩余 " + Util.FormatSize(free) + "；转存失败时会自动改用「免转存」路径。");
-            ShowIslandNotice("网盘空间不足，将尝试免转存");
+            if (LinkRoutePolicy.SupportsNoSaveDirectLink(kind))
+            {
+                Log("网盘剩余空间可能不足：需要 " + Util.FormatSize(need)
+                    + "，剩余 " + Util.FormatSize(free) + "；将尝试免转存路径。");
+                ShowIslandNotice("网盘空间不足，将尝试免转存");
+            }
+            else
+            {
+                Log("网盘剩余空间可能不足：需要 " + Util.FormatSize(need)
+                    + "，剩余 " + Util.FormatSize(free) + "；转存可能失败，请先清理网盘空间。");
+                ShowIslandNotice("网盘空间不足，转存可能失败");
+            }
         }
     }
 }

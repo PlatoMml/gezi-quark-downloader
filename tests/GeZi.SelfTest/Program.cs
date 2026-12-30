@@ -127,6 +127,7 @@ namespace GeZi.SelfTest
         Run("auto_retry_policy", TestAutoRetryPolicy);
         Run("share_probe_classify", TestShareProbeClassify);
         Run("link_route_policy", TestLinkRoutePolicy);
+        Run("link_exporter", TestLinkExporter);
         Run("log_classify", TestLogClassify);
         Run("download_policy", TestDownloadPolicy);
         Run("resume_route_policy", TestResumeRoutePolicy);
@@ -137,6 +138,7 @@ namespace GeZi.SelfTest
         Run("link_fetch_gateway", TestLinkFetchGateway);
         Run("link_pick", TestLinkPick);
         Run("link_age_preswitch", TestLinkAgePreswitch);
+        Run("fusion_file_length_probe", TestFusionFileLengthProbe);
         Run("pack_redact", TestPackRedactor);
         Run("h2_connections", TestH2Connections);
         Run("adaptive_tuning", TestAdaptiveTuning);
@@ -778,6 +780,20 @@ namespace GeZi.SelfTest
             var sub = PanUrlParser.Parse(
                 "https://pan.quark.cn/s/abc123xyz/0123456789abcdef0123456789abcdef");
             Check("pan.subfolder", sub != null && sub.StartFid == "0123456789abcdef0123456789abcdef");
+
+            // 2026-12-30：夸克/UC hash 路由 /s/{id}#/list/share/{fid}
+            var hashSub = PanUrlParser.Parse(
+                "https://pan.quark.cn/s/241968039f73#/list/share/016b9bf3094d4cc0af177aacbf4d8251");
+            Check("pan.hash_subfolder",
+                hashSub != null && hashSub.Kind == PanKind.Quark
+                && hashSub.ShareId == "241968039f73"
+                && hashSub.StartFid == "016b9bf3094d4cc0af177aacbf4d8251");
+            var ucHashSub = PanUrlParser.Parse(
+                "https://drive.uc.cn/s/ucshare001#/list/share/0123456789abcdef0123456789abcdef");
+            Check("pan.uc_hash_subfolder",
+                ucHashSub != null && ucHashSub.Kind == PanKind.Uc
+                && ucHashSub.ShareId == "ucshare001"
+                && ucHashSub.StartFid == "0123456789abcdef0123456789abcdef");
 
             // 伪装域名须拒（quark.cn.evil.com）
             var spoof = PanUrlParser.Parse("https://quark.cn.evil.com/s/abc123");
@@ -2565,6 +2581,10 @@ namespace GeZi.SelfTest
             Check("retry.not_exists_not_retryable",
                 !GeZi.Core.Support.RetryPolicy.IsRetryableFailure("该文件在网盘上已不存在。"),
                 "文件已被删绝不能自动重试");
+            Check("retry.target_missing_not_retryable",
+                !GeZi.Core.Support.RetryPolicy.IsRetryableFailure(
+                    "下载完成但目标文件不存在（可能被移动/删除，或磁盘已离线）。"),
+                "收尾目标文件不存在绝不能自动重试（否则会整份重下）");
             Check("retry.cancelled_not_retryable",
                 !GeZi.Core.Support.RetryPolicy.IsRetryableFailure("已取消一个任务。"),
                 "主动取消绝不能自动重试");
@@ -5858,6 +5878,46 @@ namespace GeZi.SelfTest
         }
 
 
+        private static void TestFusionFileLengthProbe()
+        {
+            string root = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+                "gezi_probe_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                string file = Path.Combine(root, "ok.bin");
+                File.WriteAllBytes(file, new byte[123]);
+                var ok = GeZi.DownloadEngine.FusionDownloader.ProbeFileLengthStable(file);
+                Check("fusion.length_probe_ok",
+                    ok.State == GeZi.DownloadEngine.FusionDownloader.FileLengthState.Ok
+                    && ok.Length == 123,
+                    "存在文件应读到准确长度");
+
+                string missing = Path.Combine(root, "missing.bin");
+                var miss = GeZi.DownloadEngine.FusionDownloader.ProbeFileLengthStable(missing);
+                Check("fusion.length_probe_missing",
+                    miss.State == GeZi.DownloadEngine.FusionDownloader.FileLengthState.Missing,
+                    "不存在文件应判 Missing，不能当 Unreadable");
+
+                string dir = Path.Combine(root, "dir");
+                Directory.CreateDirectory(dir);
+                var dirProbe = GeZi.DownloadEngine.FusionDownloader.ProbeFileLengthStable(dir);
+                Check("fusion.length_probe_directory_missing",
+                    dirProbe.State == GeZi.DownloadEngine.FusionDownloader.FileLengthState.Missing,
+                    "目标路径是目录时应判 Missing，不能按完成处理");
+
+                var badPath = GeZi.DownloadEngine.FusionDownloader.ProbeFileLengthStable("bad\0path");
+                Check("fusion.length_probe_unreadable",
+                    badPath.State == GeZi.DownloadEngine.FusionDownloader.FileLengthState.Unreadable,
+                    "非法/不可读路径应判 Unreadable，不能当 Missing");
+            }
+            finally
+            {
+                try { Directory.Delete(root, true); } catch { }
+            }
+        }
+
+
         private static void TestResumeGuard()
         {
             // 标识变≠换文件，须本地指纹（总长|网盘|fid）定。
@@ -6233,6 +6293,34 @@ namespace GeZi.SelfTest
                 LinkRoutePolicy.DecideRefresh(true, (int)PanKind.Aliyun)
                     == LinkRefreshRoute.PanProviderShare,
                 "阿里分享续传走 provider 分享取链");
+        }
+
+        /// <summary>导出直链：空 Cookie 不能生成空头，有 Cookie 必须保留。</summary>
+        private static void TestLinkExporter()
+        {
+            var items = new List<GeZi.Services.LinkExporter.Item>
+            {
+                new GeZi.Services.LinkExporter.Item
+                {
+                    Url = "https://example.com/a.bin",
+                    OutputPath = "a.bin",
+                },
+            };
+            string aria = GeZi.Services.LinkExporter.Build(items, "UA", "", "https://pan.quark.cn/",
+                GeZi.Services.LinkExporter.Format.Aria2);
+            Check("export.aria2_no_empty_cookie",
+                aria.IndexOf("Cookie: ", StringComparison.Ordinal) < 0,
+                "空 Cookie 不应生成空的 Cookie 头");
+            string curl = GeZi.Services.LinkExporter.Build(items, "UA", "", "https://pan.quark.cn/",
+                GeZi.Services.LinkExporter.Format.Curl);
+            Check("export.curl_no_empty_cookie",
+                curl.IndexOf(" -b \"\"", StringComparison.Ordinal) < 0,
+                "空 Cookie 不应生成空的 -b 参数");
+            string withCookie = GeZi.Services.LinkExporter.Build(items, "UA", "abc=1", "https://pan.quark.cn/",
+                GeZi.Services.LinkExporter.Format.Aria2);
+            Check("export.aria2_cookie",
+                withCookie.IndexOf("Cookie: abc=1", StringComparison.Ordinal) >= 0,
+                "有 Cookie 时必须保留 Cookie 头");
         }
 
         /// <summary>日志分级判据（2026-12-05）：这套规则原来埋在 WPF 的 MainWindow 里， 自检引用不到 —— 等于「哪一行进哪个视图」从来没被断言覆盖。</summary>

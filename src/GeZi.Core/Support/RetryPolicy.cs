@@ -93,6 +93,8 @@ namespace GeZi.Core.Support
             if (message.IndexOf("没有权限", StringComparison.Ordinal) >= 0) return false;
             if (message.IndexOf("无权限", StringComparison.Ordinal) >= 0) return false;
             if (message.IndexOf("已不存在", StringComparison.Ordinal) >= 0) return false;
+            if (message.IndexOf("目标文件不存在", StringComparison.Ordinal) >= 0) return false;
+            if (message.IndexOf("无法读取目标文件长度", StringComparison.Ordinal) >= 0) return false;
             if (message.IndexOf("任务为空", StringComparison.Ordinal) >= 0) return false;
             if (message.IndexOf("下载地址为空", StringComparison.Ordinal) >= 0) return false;
             if (message.IndexOf("目标路径为空", StringComparison.Ordinal) >= 0) return false;

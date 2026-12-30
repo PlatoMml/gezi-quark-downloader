@@ -66,6 +66,10 @@ namespace GeZi.Providers.Shared
         private static readonly Regex StartFid =
             new Regex(@"/s/[A-Za-z0-9_-]{4,64}/([A-Za-z0-9]{16,64})", RegexOptions.Compiled);
 
+        // 夸克/UC 的 hash 路由：/s/{id}#/list/share/{fid}
+        private static readonly Regex HashStartFid =
+            new Regex(@"#/list/share/([A-Za-z0-9]{16,64})(?:[/?#]|$)", RegexOptions.Compiled);
+
         // ---- 提取码 ----
         // 链接里的 ?pwd=xxxx
         private static readonly Regex PasscodeQuery =
@@ -151,6 +155,8 @@ namespace GeZi.Providers.Shared
 
             // 子目录 fid（只有夸克/UC 用得上；其它网盘忽略）
             var fm = StartFid.Match(uri.AbsoluteUri);
+            if (!fm.Success)
+                fm = HashStartFid.Match(uri.AbsoluteUri);
             if (fm.Success)
                 result.StartFid = fm.Groups[1].Value;
 
