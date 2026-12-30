@@ -4304,3 +4304,15 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `a28280afe916873157ce5ff16dc1f5dd`；部署版 FileVersion 2.5.1.0、ProductVersion `2.5.1+b771e71e5beca51735fca8f00e35b0d76fe91250`（构建时 HEAD 为 b771e71）；启动 10 秒进程存活，startup-error.log 仍 146073 字节未增加；启动日志夸克校验 973ms，天翼只校验一次、PikPak 只跑一轮校验（内部刷新重试 3 次），不再出现整轮全量校验跑两遍（本轮未实际手动登录）。
 **什么没验证**：真机逐家内嵌登录耗时是否明显下降（夸克/UC/阿里/迅雷/C139/115/天翼/PikPak）；预校验接管后目录加载/容量刷新/续期是否正常；迅雷重建客户端后 401 续期与 captcha 刷新；阿里/PikPak 轮换令牌落盘与重启；UC/C139/115/天翼接管后账号卡/头像/账号库；WebView2 登录窗初始化/清浏览数据/300ms 延迟；八家网盘矩阵；打包。
 **下一步**：真机逐家登录记录「登录成功」到主界面可用的耗时；若仍慢，优先查 WebView2 登录窗初始化与 PikPak 内部刷新重试；再跑八家矩阵与打包。
+
+---
+
+## 2026-12-30 第六十八轮：补齐八家网盘账号串家隔离（上一轮只显式防了夸克/UC/阿里）
+
+**用户质疑**：夸克登录后仍可能多一次账号信息请求，是不是当初修名字串了只修了夸克，明明有八个网盘。
+**核查结论**：上一轮确实改了共享代码，但串家防护 `IsAvatarFromOtherPan`/`IsNickFromOtherPan` 只显式覆盖夸克/UC/阿里三家，迅雷/139/115/天翼/PikPak 五家没有统一防护；这是疏漏。夸克多一次账号信息请求是夸克特有路径：只有夸克 `account/info` 被 WAF 拦、需要走 OpenSSL 桥补昵称头像，其余七家不走这条桥，不是“只修夸克”。
+**改法**：`AccountStore` 新增八家统一判据 `IsAvatarFromOtherPan`（按八家头像域名表判断）与 `IsNickFromOtherPan`（昵称等于别家网盘显示名即判污染）；在 `AccountStore.Save`/`UpdateAvatar`/`UpdateNickByCookie`/`LoadFromRepository`、`AccountMirror.MirrorUpsert`/`MirrorSetAvatar`、`PanAccountName`/`PanLiveNick`/`ActivePanNick`、`SyncLoginPageState`（新增 `_loginNickKind`）、`ValidateOnePanAsync`/`ValidateAfterActivateAsync`、`ApplyLoginAsync`/`ApplyProviderLoginAsync`、`ResolveAccountInfoAsync` 全部接入；账号列表 `AccountsDialog` 的名称/副标题/头像/改名/删除提示也过滤串家资料，污染档案回退备注或 Key。
+**备份**：tag `backup-before-eight-pan-account-isolation-20261230`；bundle `backup/gezi-before-eight-pan-account-isolation-20261230.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `2278502455d996a0e4bf716a32820ef7`；部署版 FileVersion 2.5.1.0、ProductVersion `2.5.1+82d307cc88320c850e24c5572471bdff79b172ef`（构建时 HEAD 为 82d307c）；启动 10 秒进程存活，startup-error.log 仍 146073 字节未增加；反射逐家验证八家 `ownAvatar=False / otherAvatar=True`、`ownNick=False / otherNick=True`；部署目录现有档案头像域名核对：夸克 image.quark.cn、UC image.uc.cn、阿里 img.aliyundrive.com、迅雷/139/115/天翼/PikPak 为空，未发现跨家头像；启动日志无「昵称与账号档案不一致」。
+**什么没验证**：真机逐家打开登录页八张卡、当前状态八行、账号列表八家，确认昵称/头像/备注/切换/删除提示均不串家；旧版已污染且昵称不是别家显示名的档案（例如夸克档案里存了阿里真实昵称）是否会被下一次校验自动修回；八家重新登录后昵称/头像写档；迅雷/139/115/天翼/PikPak 的账号列表显示；八家矩阵与打包。
+**下一步**：真机依次切换八家账号，核对登录页卡、当前状态、账号列表三处昵称头像；对旧污染档案点一次登录/校验确认自动修复；再跑八家矩阵与打包。
