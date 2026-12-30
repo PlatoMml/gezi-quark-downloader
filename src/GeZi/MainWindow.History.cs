@@ -367,10 +367,16 @@ namespace GeZi
                         else if (raw.StartsWith("xlrt:", StringComparison.Ordinal))
                             token = "";
                         if (string.IsNullOrWhiteSpace(token)) return null;
+                        string webRt = !string.IsNullOrEmpty(recRt)
+                            ? recRt : _settings.XunleiWebRefreshToken;
+                        string dev = !string.IsNullOrEmpty(recDev)
+                            ? recDev : _settings.XunleiDeviceId;
+                        string cap = !string.IsNullOrEmpty(recCap)
+                            ? recCap : _settings.XunleiCaptchaToken;
                         return AttachXunleiCaptcha(
-                            new XunleiClient(token, _settings.XunleiCaptchaToken, null,
-                                _settings.XunleiDeviceId,
-                                null, _settings.XunleiRefreshToken, _settings.XunleiWebRefreshToken,
+                            new XunleiClient(token, cap, null,
+                                dev,
+                                null, _settings.XunleiRefreshToken, webRt,
                                 EnsureXunleiAppDeviceId()));
                     }
                 case PanKind.C139:

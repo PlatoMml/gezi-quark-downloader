@@ -4265,3 +4265,18 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 d9301823e039cfba67bcb99dc39c4acb；部署版 FileVersion 2.5.1.0、ProductVersion 2.5.1+4389494507a7e38e9e66f0fe4fd7da5d968148f3；启动 8 秒进程存活，startup-error.log 字节数未增加（仍为 146073）。
 **什么没验证**：真机确认统计阶段「正在统计文件…」和下载阶段「已加入下载队列」灵动岛恢复、取链阶段「下载中 N · 直链准备 X/Y」不再出现；真机续传 10 条时是否全部显示为等待取链行、是否归入同一个「下载任务N」组、取链成功的 3 条是否原地接回、失败的是否标 Skipped；重启后续传全部任务；占位行定位/播放/删除隐藏；上千文件流式加载；八家网盘矩阵；打包未运行。
 **下一步**：真机用 10 条未完成任务续传，确认任务页显示 10 行且同一组、3 条下载中 + 7 条等待取链；确认统计/下载灵动岛恢复、取链进度不再出现；再跑八家矩阵与打包。
+
+---
+
+## 2026-12-30 第六十五轮：迅雷自有分享免转存取链 + 续期令牌/账号库/设备号一致性 + OpenSSL CA 中文路径
+
+**用户要求**：不做「迅雷免转存文案/入口」，不要加啰嗦文案；认真改根因，全面思考，改出可长期用的代码。
+**改法**：
+1. **迅雷自有分享 `file_restore_own`**：`XunleiClient.GetShareDownloadLinksAsync` 识别 `file_restore_own` / `error_code 9`，跳过转存，按分享原 fid 调 `FetchFileDetailAsync` 取直链（分享详情与自有盘详情 file_id 相同）；`StoredId`/`StoredFileId`/`ReusedStoredId` 留空，不登记清理，避免误删原文件；新增 `IsRestoreOwnError`；自检用 mock HTTP 400 + 自有详情验证。
+2. **迅雷续期一致性**：`PanCredential` 增加 `XunleiRefreshToken`/`XunleiWebRefreshToken`；`BuildCredential` 从 settings / `xlrec` / `xlrt:` 填；`PanProviderRegistry.Create` 传入；`TokenRenewed` 回调同步账号库；`PersistProviderTokenFrom` 始终镜像；`ApplyProviderLoginAsync` 返回 bool、按刷新来源传设备号 override、`xlrec` 的 recDev/recCap/xlSub 落盘、`_settings.XunleiPanToken = xunleiToken`、账号库存 `xlrec` 打包记录；`RunXunleiAutoRenewAsync` 区分 fromWeb、按来源选设备号、以真实落地结果判定成功；`TryAutoRenewXunleiCredential` 从账号库 `xlrec` 恢复 refresh_token；`XunleiCaptchaFetcher.ResetCooldown` 同时清 120 秒缓存；`ParseOtherPanAsync` 遇 401 触发迅雷续期；`History`/`PanState` 解析 `xlrec`。
+3. **中文路径 OpenSSL CA**：`EnsureCaBundle` 增加 ProgramData 候选；写完后用 `GetShortPathNameW` 转 8.3 短路径，仍非 ASCII 就换候选目录；`GEZI_CA_BUNDLE` 也转 ASCII；`SSL_CTX_load_verify_locations` 仍 ANSI，但传入路径保证 ASCII。
+4. **H1/H2 不改**：按第五十八轮设计，未知 host 首次真实分片请求试 H2，H1 缓存后不再探 H2，不额外发探测请求；本轮不违背「不疯狂握手/轮询」。
+**备份**：tag `backup-before-xunlei-own-renew-fix-20261230`；bundle `backup/gezi-before-xunlei-own-renew-fix-20261230.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（新增 `xl.own_link_ok`/`xl.own_no_stored`/`xl.own_restore_attempted`/`xl.own_detail_by_share_fid`/`xl.own_no_cleanup`/`xl.restore_own_error_detect`/`xl.restore_own_error_code_detect`/`xl.restore_other_error_reject`/`xl.cred_refresh_wired`/`xl.cred_web_refresh_wired`/`xunlei.record_roundtrip`/`xunlei.record_clean` 全 PASS）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `55bd98e09d7085db08adb9405a2b3b5c`；部署版 FileVersion 2.5.1.0、ProductVersion `2.5.1+7c0a1e4d15c3565eabaa540b1ca033645a91f602`（构建时 HEAD 仍为 7c0a1e4）；启动 8 秒进程存活，startup-error.log 仍 146073 字节未增加；反射验证 `EnsureCaBundle` 返回 ASCII 路径、中文 `GEZI_CA_BUNDLE` 会回退 ASCII 路径；本机 8.3 短路径不可用（`ToAsciiPath` 对中文路径返回原值），因此 ProgramData 候选是必要的。
+**什么没验证**：真机用用户自己的迅雷分享端到端验证 `file_restore_own` 回退（需要真实账号/分享）；续期失败时的 `GeZi.log` 与真机续期；英文系统 + 中文用户名下 UC/夸克 OpenSSL CA 真机；H1/H2 真机/抓包；2.5.1 界面「下载失败」弹窗与占位行清理；八家网盘矩阵；打包；ProductVersion 带新提交哈希（当前构建时 HEAD 仍为 7c0a1e4）。
+**下一步**：真机用用户自己的迅雷分享验证自有文件直接取链；续期失败时抓 `GeZi.log` 的续期/captcha/device 行；中文用户名环境验证 UC/夸克 OpenSSL；再跑八家矩阵与打包。

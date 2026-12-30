@@ -510,6 +510,10 @@ namespace GeZi
                 // 失败常见：令牌过期（401）。
                 if (shareRef.Kind == PanKind.Aliyun)
                     TryAutoRenewAliyunCredential("解析失败：" + ex.Message);
+                else if (shareRef.Kind == PanKind.Xunlei
+                    && ex is QuarkApiException
+                    && ((QuarkApiException)ex).HttpStatus == 401)
+                    TryAutoRenewXunleiCredential("解析失败：HTTP 401");
             }
             finally
             {

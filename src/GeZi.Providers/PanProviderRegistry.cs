@@ -45,6 +45,12 @@ namespace GeZi.Providers
         /// <summary>2026-12-27：迅雷 App 体系（安卓协议）设备号（32 位 hex）——App 路线 captcha_sign 用。</summary>
         public string XunleiAppDeviceId { get; set; } = "";
 
+        /// <summary>迅雷账号登录（安卓 OAuth）的 refresh_token；请求层 401 自动续期用。</summary>
+        public string XunleiRefreshToken { get; set; } = "";
+
+        /// <summary>迅雷网页登录的 refresh_token；请求层 401 自动续期用。</summary>
+        public string XunleiWebRefreshToken { get; set; } = "";
+
         /// <summary>移动 139 网页 Cookie（含 authorization 或 auth_token+ORCHES-I-ACCOUNT-ENCRYPT）。</summary>
         public string C139Cookie { get; set; } = "";
 
@@ -69,6 +75,8 @@ namespace GeZi.Providers
                     || !string.IsNullOrEmpty(RefreshToken)
                     || !string.IsNullOrEmpty(AccessToken)
                     || !string.IsNullOrEmpty(PanToken)
+                    || !string.IsNullOrEmpty(XunleiRefreshToken)
+                    || !string.IsNullOrEmpty(XunleiWebRefreshToken)
                     || !string.IsNullOrEmpty(C139Cookie)
                     || !string.IsNullOrEmpty(Pan115Cookie)
                     || !string.IsNullOrEmpty(TianyiCookie)
@@ -106,7 +114,8 @@ namespace GeZi.Providers
 
                 case PanKind.Xunlei:
                     return new XunleiClient(cred.PanToken, cred.CaptchaToken, null, cred.DeviceId,
-                        null, null, null, cred.XunleiAppDeviceId);
+                        null, cred.XunleiRefreshToken, cred.XunleiWebRefreshToken,
+                        cred.XunleiAppDeviceId);
 
                 case PanKind.Quark:
                     // 夸克复用已验证的 QuarkClient，用适配器接入统一接口（不重写网络逻辑）。

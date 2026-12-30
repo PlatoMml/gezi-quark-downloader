@@ -59,8 +59,12 @@ namespace GeZi.Core.Support
                 string overridePath = Environment.GetEnvironmentVariable("GEZI_CA_BUNDLE");
                 if (!string.IsNullOrWhiteSpace(overridePath) && File.Exists(overridePath))
                 {
-                    _caBundlePath = overridePath;
-                    return overridePath;
+                    string asciiOverride = ToAsciiPath(overridePath);
+                    if (IsAscii(asciiOverride))
+                    {
+                        _caBundlePath = asciiOverride;
+                        return asciiOverride;
+                    }
                 }
 
                 var sb = new StringBuilder();
@@ -73,14 +77,27 @@ namespace GeZi.Core.Support
                 if (sb.Length == 0)
                     throw new IOException("无法从 Windows 证书存储导出 CA 证书");
 
-                // 优先 LocalAppData（可写、跟随用户）；便携版/受限环境回退到 exe 目录或 temp。
+                // 优先 LocalAppData（可写、跟随用户）；便携版/受限环境回退到 exe 目录、temp，
+                // 最后尝试 ProgramData（路径通常为纯 ASCII，避开中文用户名）。
                 // 任何一个目录都写不进去时才失败 —— 绝不降级成“无校验”。
-                string[] dirs =
+                var dirs = new List<string>();
+                try
                 {
-                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GeZi"),
-                    Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "GeZi"),
-                    Path.Combine(Path.GetTempPath(), "GeZi"),
-                };
+                    dirs.Add(Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GeZi"));
+                }
+                catch { /* 单个候选目录构造失败不影响其余候选。 */ }
+                try { dirs.Add(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "GeZi")); }
+                catch { /* 同上：取不到程序目录就跳过。 */ }
+                try { dirs.Add(Path.Combine(Path.GetTempPath(), "GeZi")); }
+                catch { /* 同上：取不到 temp 就跳过。 */ }
+                try
+                {
+                    string common = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+                    if (!string.IsNullOrEmpty(common))
+                        dirs.Add(Path.Combine(common, "GeZi"));
+                }
+                catch { /* 同上：取不到 ProgramData 就跳过。 */ }
 
                 Exception last = null;
                 foreach (string dir in dirs)
@@ -106,8 +123,18 @@ namespace GeZi.Core.Support
                             try { File.Delete(tmp); } catch { }
                         }
 
-                        _caBundlePath = path;
-                        return path;
+                        // SSL_CTX_load_verify_locations 是 ANSI P/Invoke；中文用户名/目录在
+                        // 非中文 ANSI 代码页下会被转成 '?' 导致加载失败。先取 8.3 短路径，
+                        // 拿不到短路径就换下一个候选目录（ProgramData 通常是纯 ASCII）。
+                        string asciiPath = ToAsciiPath(path);
+                        if (!IsAscii(asciiPath))
+                        {
+                            last = new IOException("CA bundle 路径含非 ASCII 字符且无法取得短路径: " + path);
+                            continue;
+                        }
+
+                        _caBundlePath = asciiPath;
+                        return asciiPath;
                     }
                     catch (Exception ex)
                     {
@@ -117,8 +144,44 @@ namespace GeZi.Core.Support
                     }
                 }
 
-                throw new IOException("无法写入 CA bundle（已尝试 LocalAppData / exe 目录 / temp）", last);
+                throw new IOException("无法写入可用的 CA bundle（已尝试 LocalAppData / exe 目录 / temp / ProgramData）", last);
             }
+        }
+
+        /// <summary>路径是否只含 ASCII 字符（ANSI P/Invoke 能原样传递）。</summary>
+        private static bool IsAscii(string path)
+        {
+            if (string.IsNullOrEmpty(path))
+                return true;
+            for (int i = 0; i < path.Length; i++)
+            {
+                if (path[i] > 0x7F)
+                    return false;
+            }
+            return true;
+        }
+
+        /// <summary>把含中文/非 ASCII 的路径转成 8.3 短路径；取不到就原样返回。</summary>
+        private static string ToAsciiPath(string path)
+        {
+            if (string.IsNullOrEmpty(path) || IsAscii(path))
+                return path;
+            try
+            {
+                var sb = new StringBuilder(1024);
+                uint n = Native.GetShortPathName(path, sb, (uint)sb.Capacity);
+                if (n > 0 && n < sb.Capacity)
+                {
+                    string shortPath = sb.ToString();
+                    if (IsAscii(shortPath) && File.Exists(shortPath))
+                        return shortPath;
+                }
+            }
+            catch
+            {
+                // 短路径只是兼容手段；失败时由调用方换 ASCII 候选目录。
+            }
+            return path;
         }
 
         private static void AppendStore(StringBuilder sb, HashSet<string> seen,
@@ -540,6 +603,10 @@ namespace GeZi.Core.Support
             [DllImport(SslDll, CallingConvention = CallingConvention.Cdecl)]
             public static extern void SSL_CTX_set_verify(IntPtr ctx, int mode, IntPtr callback);
 
+            [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+            public static extern uint GetShortPathName(string lpszLongPath, StringBuilder lpszShortPath, uint cchBuffer);
+
+            // caFile 必须是 ANSI 可表示的路径；EnsureCaBundle 会先转 8.3 短路径或换 ASCII 目录。
             [DllImport(SslDll, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
             public static extern int SSL_CTX_load_verify_locations(IntPtr ctx, string caFile, string caPath);
 

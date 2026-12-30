@@ -75,6 +75,9 @@ namespace GeZi
                                 _settings.XunleiRefreshToken = refresh;
                         }
                         SettingsStore.Save(_settings);
+                        // 2026-12-30：账号库优先于 settings；只写 settings 会让账号库停在旧
+                        // access_token，下次启动仍拿旧 token 校验。这里同步写回账号库。
+                        MirrorXunleiSecret(access);
                         LogDetail("迅雷令牌已在请求中自动续期并保存");
                     }
                     catch (Exception ex)

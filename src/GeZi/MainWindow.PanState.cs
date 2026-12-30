@@ -655,13 +655,37 @@ namespace GeZi
                     }
                     break;
                 case PanKind.Xunlei:
-                    // xlrec:/xlrt: 是打包记录/刷新令牌，不能直接当 pan_token 写。
-                    if (!cred.StartsWith("xlrec:", StringComparison.Ordinal)
-                        && !cred.StartsWith("xlrt:", StringComparison.Ordinal)
-                        && !string.Equals(_settings.XunleiPanToken, cred, StringComparison.Ordinal))
                     {
-                        _settings.XunleiPanToken = cred;
-                        changed = true;
+                        string at, rt, sub, dev, cap;
+                        if (XunleiProtocol.TryParseRecord(cred, out at, out rt, out sub, out dev, out cap))
+                        {
+                            if (!string.IsNullOrEmpty(at) && !string.Equals(_settings.XunleiPanToken, at, StringComparison.Ordinal))
+                            { _settings.XunleiPanToken = at; changed = true; }
+                            if (!string.IsNullOrEmpty(rt) && !string.Equals(_settings.XunleiWebRefreshToken, rt, StringComparison.Ordinal))
+                            { _settings.XunleiWebRefreshToken = rt; changed = true; }
+                            if (!string.IsNullOrEmpty(sub) && !string.Equals(_settings.XunleiWebSub, sub, StringComparison.Ordinal))
+                            { _settings.XunleiWebSub = sub; changed = true; }
+                            if (!string.IsNullOrEmpty(dev) && !string.Equals(_settings.XunleiWebDeviceId, dev, StringComparison.Ordinal))
+                            { _settings.XunleiWebDeviceId = dev; changed = true; }
+                            if (!string.IsNullOrEmpty(cap) && !string.Equals(_settings.XunleiCaptchaToken, cap, StringComparison.Ordinal))
+                            { _settings.XunleiCaptchaToken = cap; changed = true; }
+                        }
+                        else if (cred.StartsWith("xlrt:", StringComparison.Ordinal))
+                        {
+                            string xlrt = cred.Substring(5);
+                            if (!string.IsNullOrEmpty(xlrt))
+                            {
+                                if (string.Equals(xlrt, _settings.XunleiWebRefreshToken, StringComparison.Ordinal))
+                                { /* 已是当前网页 refresh_token */ }
+                                else if (!string.Equals(_settings.XunleiRefreshToken, xlrt, StringComparison.Ordinal))
+                                { _settings.XunleiRefreshToken = xlrt; changed = true; }
+                            }
+                        }
+                        else if (!string.Equals(_settings.XunleiPanToken, cred, StringComparison.Ordinal))
+                        {
+                            _settings.XunleiPanToken = cred;
+                            changed = true;
+                        }
                     }
                     break;
                 case PanKind.C139:

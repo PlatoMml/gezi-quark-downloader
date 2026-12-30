@@ -130,20 +130,23 @@ namespace GeZi
                     if (x == null)
                         return;
                     string cur = x.PanToken ?? "";
-                    if (!string.IsNullOrEmpty(cur) && cur != _settings.XunleiPanToken)
+                    if (string.IsNullOrEmpty(cur))
+                        return;
+                    bool changed = cur != _settings.XunleiPanToken;
+                    if (changed)
                     {
                         _settings.XunleiPanToken = cur;
                         SettingsStore.Save(_settings);
-                        // 2026-12-26：更新后的 pan_token 同步写账号库（否则重启/切号读账号库旧值 → 续期时好时坏）。
-                        try
-                        {
-                            AccountMirror.MirrorSecret(PanKind.Xunlei, PrimaryKeyOf(PanKind.Xunlei),
-                                GeZi.Core.Support.AccountIdentity.Fingerprint(cur, _settings.XunleiWebSub),
-                                cur);
-                        }
-                        catch { /* 账号库同步失败不影响本次刷新；下次轮换或登录会再写。 */ }
-                        LogDetail("迅雷 pan_token 已更新，已保存。");
                     }
+                    // 2026-12-30：无论 settings 是否已由 TokenRenewed 回调更新，都要把最新
+                    // access_token 写回账号库；否则账号库停在旧值，下次启动仍拿旧 token 校验。
+                    try
+                    {
+                        MirrorXunleiSecret(cur);
+                    }
+                    catch { /* 账号库同步失败不影响本次刷新；下次轮换或登录会再写。 */ }
+                    if (changed)
+                        LogDetail("迅雷 pan_token 已更新，已保存。");
                 }
                 else if (kind == PanKind.PikPak)
                 {
@@ -187,6 +190,31 @@ namespace GeZi
             {
                 // refresh_token/pan_token轮换仅此落盘；Save吞异常只记LastError⇒重启旧令牌。
             }
+        }
+
+        /// <summary>迅雷账号库记录：把 access_token 与网页 refresh_token/设备号一起打包，避免账号库只剩短期 token。</summary>
+        private string XunleiArchiveSecret(string accessToken, string deviceId = null)
+        {
+            if (string.IsNullOrEmpty(accessToken))
+                return "";
+            string dev = !string.IsNullOrEmpty(deviceId) ? deviceId : _settings.XunleiWebDeviceId;
+            if (string.IsNullOrEmpty(_settings.XunleiWebRefreshToken)
+                && string.IsNullOrEmpty(_settings.XunleiWebSub)
+                && string.IsNullOrEmpty(dev)
+                && string.IsNullOrEmpty(_settings.XunleiCaptchaToken))
+                return accessToken;
+            return XunleiProtocol.BuildRecord(accessToken, _settings.XunleiWebRefreshToken,
+                _settings.XunleiWebSub, dev, _settings.XunleiCaptchaToken);
+        }
+
+        /// <summary>把迅雷最新 access_token（必要时连同 refresh_token）写回账号库主账号。</summary>
+        private void MirrorXunleiSecret(string accessToken)
+        {
+            if (string.IsNullOrEmpty(accessToken))
+                return;
+            string secret = XunleiArchiveSecret(accessToken);
+            AccountMirror.MirrorSecret(PanKind.Xunlei, PrimaryKeyOf(PanKind.Xunlei),
+                GeZi.Core.Support.AccountIdentity.Fingerprint(secret, _settings.XunleiWebSub), secret);
         }
 
         /// <summary>当前阿里/迅雷账号的**凭证原文**（阿里是 refresh_token，迅雷是 pan_token）。</summary>
@@ -258,6 +286,10 @@ namespace GeZi
                 DeviceId = !string.IsNullOrEmpty(_settings.XunleiWebDeviceId)
                     ? _settings.XunleiWebDeviceId
                     : (_settings.XunleiDeviceId ?? ""),
+                // 2026-12-30：请求层 401 自动续期需要两套 refresh_token；此前注册表建客户端时
+                // 这两个参数恒为 null，导致 CreateProviderFor 路径遇 401 只能失败。
+                XunleiRefreshToken = _settings.XunleiRefreshToken ?? "",
+                XunleiWebRefreshToken = _settings.XunleiWebRefreshToken ?? "",
                 // 2026-12-27：App 路线 captcha_sign 必须用 32 位 hex 安卓设备号。
                 XunleiAppDeviceId = EnsureXunleiAppDeviceId(),
                 C139Cookie = _settings.C139Cookie ?? "",
@@ -299,8 +331,25 @@ namespace GeZi
                         {
                             if (!string.IsNullOrEmpty(at))
                                 cred.PanToken = at;
+                            if (!string.IsNullOrEmpty(rt))
+                                cred.XunleiWebRefreshToken = rt;
+                            if (!string.IsNullOrEmpty(dev))
+                                cred.DeviceId = dev;
+                            if (!string.IsNullOrEmpty(cap))
+                                cred.CaptchaToken = cap;
                         }
-                        else if (!secret.StartsWith("xlrt:", StringComparison.Ordinal))
+                        else if (secret.StartsWith("xlrt:", StringComparison.Ordinal))
+                        {
+                            string xlrt = secret.Substring(5);
+                            if (!string.IsNullOrEmpty(xlrt))
+                            {
+                                if (string.Equals(xlrt, _settings.XunleiWebRefreshToken, StringComparison.Ordinal))
+                                    cred.XunleiWebRefreshToken = xlrt;
+                                else
+                                    cred.XunleiRefreshToken = xlrt;
+                            }
+                        }
+                        else
                         {
                             cred.PanToken = secret;
                         }

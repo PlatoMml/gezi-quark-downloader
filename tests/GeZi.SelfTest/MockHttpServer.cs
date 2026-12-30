@@ -40,6 +40,7 @@ namespace GeZi.SelfTest
         internal sealed class MockResponse
         {
             public string Body = "";
+            public int StatusCode = 200;
             public List<KeyValuePair<string, string>> Headers =
                 new List<KeyValuePair<string, string>>();
 
@@ -48,6 +49,12 @@ namespace GeZi.SelfTest
             public MockResponse(string body)
             {
                 Body = body ?? "";
+            }
+
+            public MockResponse WithStatus(int statusCode)
+            {
+                StatusCode = statusCode;
+                return this;
             }
 
             public MockResponse WithHeader(string name, string value)
@@ -200,7 +207,9 @@ namespace GeZi.SelfTest
         {
             byte[] payload = Encoding.UTF8.GetBytes(resp.Body ?? "");
             var sb = new StringBuilder();
-            sb.Append("HTTP/1.1 200 OK\r\n");
+            string reason = resp.StatusCode == 200 ? "OK"
+                : (resp.StatusCode == 400 ? "Bad Request" : "Error");
+            sb.Append("HTTP/1.1 ").Append(resp.StatusCode).Append(" ").Append(reason).Append("\r\n");
             sb.Append("Content-Type: application/json; charset=utf-8\r\n");
             sb.Append("Content-Length: ").Append(payload.Length).Append("\r\n");
             foreach (var h in resp.Headers)

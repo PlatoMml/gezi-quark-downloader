@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using GeZi.Core.Api;
@@ -91,6 +92,8 @@ namespace GeZi.SelfTest
                 Run("pan_contract_uc", TestUcContract);
                 Run("pan_contract_aliyun", TestAliyunContract);
                 Run("pan_contract_xunlei", TestXunleiContract);
+                Run("xunlei_own_share_fallback", TestXunleiOwnShareFallback);
+                Run("xunlei_credential_wiring", TestXunleiCredentialWiring);
             Run("xunlei_captcha_retry", TestXunleiCaptchaRetry);
                 Run("webview2_runtime", TestWebView2Runtime);
                 Run("uc_cookie_plausible", TestUcCookiePlausible);
@@ -1334,6 +1337,99 @@ namespace GeZi.SelfTest
             }
         }
 
+        /// <summary>迅雷自己的分享：restore 返回 file_restore_own 时，按原 fid 直接取直链，不产生转存副本。</summary>
+        private static void TestXunleiOwnShareFallback()
+        {
+            using (var server = new MockHttpServer(req =>
+            {
+                string path = req.Path ?? "";
+                bool isPost = string.Equals(req.Method, "POST", StringComparison.OrdinalIgnoreCase);
+
+                if (isPost && path.IndexOf("/drive/v1/share/restore", StringComparison.Ordinal) >= 0)
+                    return new MockHttpServer.MockResponse(
+                        "{\"error\":\"file_restore_own\",\"error_code\":9,"
+                        + "\"error_description\":\"不允许转存自己的文件或文件夹\"}")
+                        .WithStatus(400);
+
+                if (isPost && path.IndexOf("/drive/v1/files", StringComparison.Ordinal) >= 0)
+                    return new MockHttpServer.MockResponse(
+                        "{\"file\":{\"id\":\"tmpdir\",\"name\":\"GeZi\",\"kind\":\"drive#folder\"}}");
+
+                if (path.IndexOf("/drive/v1/files", StringComparison.Ordinal) >= 0
+                    && path.IndexOf("/drive/v1/files/", StringComparison.Ordinal) < 0)
+                    return new MockHttpServer.MockResponse("{\"files\":[]}");
+
+                if (path.IndexOf("/drive/v1/files/", StringComparison.Ordinal) >= 0)
+                    return new MockHttpServer.MockResponse(
+                        "{\"id\":\"x1\",\"name\":\"自己的文件.mp4\",\"size\":123,"
+                        + "\"web_content_link\":\"https://lixian.xunlei.test/own.mp4?sig=o\"}");
+
+                if (path.IndexOf("/drive/v1/share", StringComparison.Ordinal) >= 0)
+                    return new MockHttpServer.MockResponse(
+                        "{\"share_status\":\"OK\",\"pass_code_token\":\"PCTOK\",\"files\":["
+                        + "{\"id\":\"x1\",\"name\":\"自己的文件.mp4\",\"size\":123,\"kind\":\"drive#file\"}]}");
+
+                return new MockHttpServer.MockResponse("{\"error\":\"unexpected\"}");
+            }))
+            {
+                using (var xl = new XunleiClient("PANTOK", "CAPTOK", server.BaseUrl, "DEV1"))
+                {
+                    var shareRef = new PanShareRef { Kind = PanKind.Xunlei, ShareId = "XLSHARE" };
+                    var files = xl.ListShareAsync(shareRef, null).GetAwaiter().GetResult();
+                    var onlyFiles = new List<PanFileEntry>();
+                    foreach (var f in files)
+                    {
+                        if (!f.IsDir) onlyFiles.Add(f);
+                    }
+
+                    var links = xl.GetShareDownloadLinksAsync(shareRef, onlyFiles).GetAwaiter().GetResult();
+                    Check("xl.own_link_ok", links != null && links.Count == 1
+                        && links[0].DownloadUrl == "https://lixian.xunlei.test/own.mp4?sig=o");
+                    Check("xl.own_no_stored", links != null && links.Count == 1
+                        && string.IsNullOrEmpty(links[0].StoredId)
+                        && string.IsNullOrEmpty(links[0].StoredFileId));
+
+                    var reqs = server.Requests;
+                    Check("xl.own_restore_attempted",
+                        reqs.Exists(r => r.Path.Contains("/drive/v1/share/restore")));
+                    Check("xl.own_detail_by_share_fid",
+                        reqs.Exists(r => r.Path.Contains("/drive/v1/files/x1")));
+                    Check("xl.own_no_cleanup",
+                        !reqs.Exists(r => r.Path.Contains("batchDelete")));
+                }
+
+                Check("xl.restore_own_error_detect",
+                    XunleiClient.IsRestoreOwnError(new QuarkApiException(
+                        "迅雷云盘接口返回 HTTP 400：{\"error\":\"file_restore_own\",\"error_code\":9}")));
+                Check("xl.restore_own_error_code_detect",
+                    XunleiClient.IsRestoreOwnError(new QuarkApiException(
+                        "迅雷云盘接口返回 HTTP 400：{\"error_code\": 9}")));
+                Check("xl.restore_other_error_reject",
+                    !XunleiClient.IsRestoreOwnError(new QuarkApiException(
+                        "迅雷云盘接口返回 HTTP 400：{\"error\":\"other\"}")));
+            }
+        }
+
+        /// <summary>注册表建迅雷客户端时必须把两套 refresh_token 传进去，否则请求层 401 自动续期失效。</summary>
+        private static void TestXunleiCredentialWiring()
+        {
+            var cred = new PanCredential
+            {
+                PanToken = "AT",
+                XunleiRefreshToken = "RT",
+                XunleiWebRefreshToken = "WRT",
+                DeviceId = "DEV",
+            };
+            using (var xl = (XunleiClient)PanProviderRegistry.Create(PanKind.Xunlei, cred))
+            {
+                var flags = BindingFlags.NonPublic | BindingFlags.Instance;
+                var rt = typeof(XunleiClient).GetField("_refreshToken", flags);
+                var wrt = typeof(XunleiClient).GetField("_webRefreshToken", flags);
+                Check("xl.cred_refresh_wired", rt != null && (string)rt.GetValue(xl) == "RT");
+                Check("xl.cred_web_refresh_wired", wrt != null && (string)wrt.GetValue(xl) == "WRT");
+            }
+        }
+
         /// <summary>WebView2 运行时检测：只验证「检测本身不抛异常、返回值自洽」。</summary>
         private static void TestWebView2Runtime()
         {
@@ -1617,6 +1713,15 @@ namespace GeZi.SelfTest
             Check("xunlei.body_has_protocol", (string)body1["protocolVersion"] == "301");
             Check("xunlei.body_sequence_fresh",
                 (string)body1["sequenceNo"] != (string)body2["sequenceNo"]);
+
+            // xlrec 打包/拆包：账号库存 access + refresh + sub/dev/cap，不能丢字段
+            string rec = XunleiProtocol.BuildRecord("AT", "RT", "SUB", "DEV", "CAP");
+            string rAt, rRt, rSub, rDev, rCap;
+            Check("xunlei.record_roundtrip",
+                XunleiProtocol.TryParseRecord(rec, out rAt, out rRt, out rSub, out rDev, out rCap)
+                && rAt == "AT" && rRt == "RT" && rSub == "SUB" && rDev == "DEV" && rCap == "CAP");
+            Check("xunlei.record_clean",
+                XunleiProtocol.BuildRecord("A|T", "R\nT", null, null, null) == "xlrec:AT|RT|||");
 
             // 手机号校验
             Check("xunlei.mobile_ok", XunleiLoginService.IsMobile("13072297517"));

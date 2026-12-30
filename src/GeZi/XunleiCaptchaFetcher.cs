@@ -46,6 +46,10 @@ namespace GeZi
             {
                 _cooldownUntilUtc = DateTime.MinValue;
                 _failStreak = 0;
+                // 2026-12-30：手动续期只清冷却不够；120 秒缓存里的旧 captcha/device
+                // 仍会被复用，导致「手动点续期还是失败，重启后成功」。一并清掉。
+                _cached = (null, null, null);
+                _cachedUntilUtc = DateTime.MinValue;
             }
         }
 

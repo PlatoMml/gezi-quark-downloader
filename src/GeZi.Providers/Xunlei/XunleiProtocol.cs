@@ -23,6 +23,18 @@ namespace GeZi.Providers.Xunlei
                 && text.StartsWith(RecordPrefix, StringComparison.Ordinal);
         }
 
+        /// <summary>把网页登录拿到的 5 个字段打包成一条记录（空字段保留占位）。</summary>
+        public static string BuildRecord(string accessToken, string refreshToken,
+            string sub, string deviceId, string captchaToken)
+        {
+            return RecordPrefix
+                + Clean(accessToken) + "|"
+                + Clean(refreshToken) + "|"
+                + Clean(sub) + "|"
+                + Clean(deviceId) + "|"
+                + Clean(captchaToken);
+        }
+
         /// <summary>拆开打包记录。不是记录（例如用户手动粘贴的裸 token）时返回 false， 由调用方按裸 token 处理。</summary>
         public static bool TryParseRecord(string text, out string accessToken,
             out string refreshToken, out string sub, out string deviceId, out string captchaToken)

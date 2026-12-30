@@ -484,6 +484,7 @@ namespace GeZi.Providers.Xunlei
                     try
                     {
                         bool reused = false;
+                        bool ownFile = false;
                         string storedId = null;
                         string lookup = (f.Name ?? "") + "|" + (f.Size > 0 ? f.Size : 0);
                         if (!string.IsNullOrEmpty(f.Name) && existingByName.TryGetValue(lookup, out storedId))
@@ -505,18 +506,34 @@ namespace GeZi.Providers.Xunlei
                         }
                         if (string.IsNullOrEmpty(storedId))
                         {
-                            storedId = await RestoreShareFileAsync(shareRef, pct, f, tempFolderId,
-                                cancel).ConfigureAwait(false);
-                            if (!string.IsNullOrEmpty(storedId))
-                                trash.Add(storedId);
+                            try
+                            {
+                                storedId = await RestoreShareFileAsync(shareRef, pct, f, tempFolderId,
+                                    cancel).ConfigureAwait(false);
+                                if (!string.IsNullOrEmpty(storedId))
+                                    trash.Add(storedId);
+                            }
+                            catch (QuarkApiException rex) when (IsRestoreOwnError(rex))
+                            {
+                                // 迅雷不允许把自己的分享转存回自己的网盘；分享详情与自有盘详情
+                                // 的 file_id 相同，直接按原 fid 取直链即可，不产生转存副本。
+                                ownFile = true;
+                                Diag("[迅雷] 分享文件属于当前账号，跳过转存直接取直链：" + f.Name);
+                            }
                         }
-                        if (string.IsNullOrEmpty(storedId))
+                        if (!ownFile && string.IsNullOrEmpty(storedId))
                         {
                             lastErr = string.Format("「{0}」转存后未返回文件 ID", f.Name);
                             continue;
                         }
+                        string detailId = ownFile ? f.Fid : storedId;
+                        if (string.IsNullOrEmpty(detailId))
+                        {
+                            lastErr = string.Format("「{0}」取直链失败：文件 ID 为空", f.Name);
+                            continue;
+                        }
 
-                        var res = await FetchFileDetailAsync(storedId, cancel).ConfigureAwait(false);
+                        var res = await FetchFileDetailAsync(detailId, cancel).ConfigureAwait(false);
 
                         string url = ExtractDownloadUrl(res);
                         if (string.IsNullOrEmpty(url))
@@ -535,11 +552,12 @@ namespace GeZi.Providers.Xunlei
                             Sha1 = f.Sha1,
                             Sha256 = f.Sha256,
                             // 复用的副本不归本任务清理（可能还有别的任务在用）；ReusedStoredId 供上层写回 SavedFid。
-                            StoredId = reused ? null : storedId,
-                            StoredFileId = storedId,
-                            ReusedStoredId = reused ? storedId : null,
+                            // 自有分享没有转存副本，StoredId/StoredFileId 都留空，避免上层误删原文件。
+                            StoredId = (ownFile || reused) ? null : storedId,
+                            StoredFileId = ownFile ? null : storedId,
+                            ReusedStoredId = (!ownFile && reused) ? storedId : null,
                         });
-                        if (!reused)
+                        if (!ownFile && !reused)
                             handedOffIds.Add(storedId);
                     }
                     catch (OperationCanceledException)
@@ -850,6 +868,19 @@ namespace GeZi.Providers.Xunlei
             if (links.Count < files.Count && firstErr != null)
                 Report("[取链] 迅雷 " + (files.Count - links.Count) + "/" + files.Count + " 个文件没拿到直链：" + firstErr);
             return links;
+        }
+
+        /// <summary>迅雷拒绝「转存自己的文件」时的错误判据（HTTP 400 + file_restore_own / error_code 9）。</summary>
+        internal static bool IsRestoreOwnError(Exception ex)
+        {
+            var api = ex as QuarkApiException;
+            if (api == null)
+                return false;
+            string msg = api.Message ?? "";
+            if (msg.IndexOf("file_restore_own", StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+            return msg.IndexOf("\"error_code\":9", StringComparison.Ordinal) >= 0
+                || msg.IndexOf("\"error_code\": 9", StringComparison.Ordinal) >= 0;
         }
 
         /// <summary>从文件详情里挖出直链。优先 links["application/octet-stream"].url（原始文件/VIP 链），再回退 web_content_link（普通用户限速链）、medias[].link.url、download_url。</summary>

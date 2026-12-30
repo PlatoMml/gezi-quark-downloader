@@ -605,8 +605,9 @@ namespace GeZi
         /// <param name="credential">阿里 = rt:&lt;refresh_token&gt; 或 at:&lt;access_token&gt;（可无前缀，按 refresh_token）； 迅雷 = pan_token；139 / 115网盘 / 天翼 =…</param>
         /// <param name="notifyFailure">失败时是否弹窗告知原因。</param>
         /// <param name="deferBrowse">true = 只切指针，目录加载/容量刷新交给调用方在锁外做。</param>
-        private async Task ApplyProviderLoginAsync(PanKind kind, string credential,
-            bool notifyFailure = false, string profileKey = null, bool deferBrowse = false)
+        private async Task<bool> ApplyProviderLoginAsync(PanKind kind, string credential,
+            bool notifyFailure = false, string profileKey = null, bool deferBrowse = false,
+            string xunleiDeviceOverride = null)
         {
             // 2026-12-06启动分段计时（Detail）。
             var swLogin = Stopwatch.StartNew();
@@ -614,7 +615,7 @@ namespace GeZi
             if (!LinkRoutePolicy.IsProviderKind(kind))
             {
                 Log("内部错误：ApplyProviderLoginAsync 只处理 provider 通道网盘（非夸克/UC）。");
-                return;
+                return false;
             }
 
             // 新凭证⇒仅作废本家实测。
@@ -638,14 +639,18 @@ namespace GeZi
             }
 
             IPanProvider provider = null;
+            bool landed = false;
             try
             {
                 // xlrec:at|rt|sub|dev|cap；device_id随机⇒captcha_required。
                 string xunleiToken = credential;
                 // ⚠️XunleiWebDeviceId；XunleiDeviceId=账号登录⇒400 captcha_required。
-                string xunleiDeviceId = !string.IsNullOrEmpty(_settings.XunleiWebDeviceId)
-                    ? _settings.XunleiWebDeviceId
-                    : _settings.XunleiDeviceId;
+                // 续期时按实际刷新来源传入 override，避免账号 refresh_token 配网页设备号。
+                string xunleiDeviceId = !string.IsNullOrEmpty(xunleiDeviceOverride)
+                    ? xunleiDeviceOverride
+                    : (!string.IsNullOrEmpty(_settings.XunleiWebDeviceId)
+                        ? _settings.XunleiWebDeviceId
+                        : _settings.XunleiDeviceId);
                 string xunleiCaptcha = _settings.XunleiCaptchaToken;
                 string xlRt = null, xlSub = null;
                 string recAt, recDev, recCap;
@@ -654,8 +659,18 @@ namespace GeZi
                         out recAt, out xlRt, out xlSub, out recDev, out recCap))
                 {
                     xunleiToken = recAt;
-                    if (!string.IsNullOrEmpty(recDev)) xunleiDeviceId = recDev;
-                    if (!string.IsNullOrEmpty(recCap)) xunleiCaptcha = recCap;
+                    if (!string.IsNullOrEmpty(recDev))
+                    {
+                        xunleiDeviceId = recDev;
+                        _settings.XunleiWebDeviceId = recDev;
+                    }
+                    if (!string.IsNullOrEmpty(recCap))
+                    {
+                        xunleiCaptcha = recCap;
+                        _settings.XunleiCaptchaToken = recCap;
+                    }
+                    if (!string.IsNullOrEmpty(xlSub))
+                        _settings.XunleiWebSub = xlSub;
 
                     // 🚨🚨2026-11-01：xlrec含rt，旧版弃xlRt⇒XunleiWebRefreshToken恒空⇒只能试账号登录那套（OAuth不同）⇒必败。
                     // 日志：仅「登录成功:迅雷用户」，无「迅雷令牌续期成功」，16:03:41/16:04:10相隔29秒重登⇒必须存rt。
@@ -668,7 +683,8 @@ namespace GeZi
                     && credential.StartsWith("xlrt:", StringComparison.Ordinal))
                 {
                     string rt = credential.Substring(5);
-                    bool isWeb = string.Equals(rt, _settings.XunleiWebRefreshToken, StringComparison.Ordinal);
+                    bool isWeb = !string.IsNullOrEmpty(_settings.XunleiWebRefreshToken)
+                        && string.Equals(rt, _settings.XunleiWebRefreshToken, StringComparison.Ordinal);
                     try
                     {
                         using (var refresher = new XunleiLoginService(xunleiDeviceId))
@@ -896,7 +912,7 @@ namespace GeZi
                                 panName + " 校验未完成", MessageBoxButton.OK, MessageBoxImage.Information);
                         }
                     }
-                    return;
+                    return false;
                 }
 
                 // 换账号：旧夸克客户端/provider入缓存；同kind被替换者销毁。
@@ -927,7 +943,7 @@ namespace GeZi
                         }
                         break;
                     case PanKind.Xunlei:
-                        _settings.XunleiPanToken = credential;
+                        _settings.XunleiPanToken = xunleiToken;
                         break;
                     case PanKind.C139:
                         _settings.C139Cookie = credential;
@@ -969,8 +985,15 @@ namespace GeZi
                 // 2026-12-22：刚登录成功就是实测可用，记下来让启动校验跳过重复请求。
                 _panAccount.PanLive[kind] = true;
                 _panAccount.PanNeedRenew.Remove(kind);
+                landed = true;
                 // 头像：阿里/v2/user/get、迅雷/drive/v1/about；空串回退首字。
                 _settings.AvatarUrl = provider.AvatarUrl ?? "";
+
+                // 2026-12-30：迅雷账号库存打包记录（access + 网页 refresh + sub/dev/cap），
+                // 避免账号库只剩 2 小时 access_token；BuildCredential 会拆开还原。
+                // 须在算 accountId/acctKey 之前打包，否则账号库记录里拿不到 sub/设备号。
+                if (kind == PanKind.Xunlei)
+                    credentialForArchive = XunleiArchiveSecret(xunleiToken, xunleiDeviceId);
 
                 // 🚨🚨2026-11-03：迅雷AccountName恒空⇒acctKey回退「迅雷用户」重复4份（-8715cdad/-9e173f7f/-03064786）⇒须以设备号参与Key。
                 // 🚨2026-11-22：身份优先账号id——阿里user_id（provider.AccountId）、迅雷xlrec的sub；设备号属登录方式级，仅兜底。
@@ -988,7 +1011,6 @@ namespace GeZi
                     if (kind == PanKind.Aliyun && !string.IsNullOrEmpty(profileKey))
                         WebView2Runtime.RegisterAccountProfile("aliyun", accountId, profileKey);
                 }
-
                 string acctKey = provider.AccountName;
                 if (string.IsNullOrEmpty(acctKey))
                 {
@@ -1077,6 +1099,7 @@ namespace GeZi
                         "登录失败", MessageBoxButton.OK, MessageBoxImage.Warning);
                 }
             }
+            return landed;
         }
 
         /// <summary>登录已失效的统一提示（心跳发现 / 手动刷新发现 都走这里）。</summary>
