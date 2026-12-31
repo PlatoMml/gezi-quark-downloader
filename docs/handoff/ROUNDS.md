@@ -4342,3 +4342,19 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1398 PASS / 0 FAIL，新增 `error_text.*`、`linkpick.saved_fid_folder`、`linkpick.cleanup_id`、`provider_http.retry_429/no_retry_401/retry_network`、`h1_timeout.*`、`chunk.read_timeout_race`、`h1_timeout_race.*` 全 PASS）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `0fbe4abb075a302ee07046b53062cd0a`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖。
 **什么没验证**：真机 H1 host 读超时/退役/换连接与速度；真机八家账号的转存/换链/续传/清理/容量降级/401 续期/429 退避；真机通用弹窗与迅雷 `share_upgrade_to_vip_super_size` 实际日志；阿里换链/续传不再重复转存；自动清理关闭时一键清理中转；139/115/天翼/PikPak 新重试层真机；八家矩阵与打包未跑。
 **下一步**：真机复验 H1 长任务、八家分享转存/续传/清理与迅雷会员大小限制弹窗；确认后跑八家矩阵与打包。
+
+---
+
+## 2026-12-31 第七十一轮：修复启动登录慢（迅雷验证码延后 + 校验批次隔离）
+
+**用户要求**：修复登录慢，但不能破坏刚修好的续传成功与账号稳定。
+**根因**：启动自动登录选中迅雷时，401 续期成功后 `/drive/v1/about` 要求验证码；隐藏 WebView2 取码最长 25 秒，启动只等 20 秒；`ValidateAsync` 验证码失败后又用 `ListOwnDirAsync` 二次触发 `/drive/v1/files` 验证码；八家会话校验每批 3 家 `Task.WhenAll`，迅雷卡在批次里拖住其他家；登录成功后目录与容量串行等待。
+**改法**：
+1. `XunleiClient` 新增 `DeferCaptcha`/`CaptchaDeferred`；启动快速校验遇到验证码抛 `XunleiCaptchaDeferredException`，`ValidateAsync` 直接按登录有效返回，不申请 captcha、不二次列目录；`SendWithCaptchaAsync` 预取设备号也跳过；`TryRenewTokenAsync` 使用客户端 `_authBase`（默认值不变，便于 mock 验证）。
+2. `ApplyProviderLoginAsync` 新增 `startupFast`；启动自动登录传 true；迅雷验证码延后时目录/容量改后台 `LoadStartupXunleiBrowseAsync`，不阻塞 `StartupLoginTask` 与续传询问；`LoadDirAsync` 新增 `background` 参数，后台加载不置灰下载按钮；写配置/档案前从 `provider.PanToken` 取最新令牌，避免 401 续期后旧令牌覆盖。
+3. `ValidatePanSessionsAsync` 把迅雷从批次中拆出放最后，其他家先校验并刷新界面，再单独校验迅雷。
+4. 自检新增 `xunlei_captcha_defer` 5 项、`xunlei_captcha_defer_401` 7 项。
+**备份**：tag `backup-before-login-captcha-fix-20261231`；bundle `C:/Users/dove/GeZiTest/backup-before-login-captcha-fix-20261231.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1410 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `ec22224dd8a62adee0cc23e986094a4e`；部署版启动 8 秒进程存活，startup-error.log 仍 146073 字节未增加；本次启动配置选中夸克，`quark.校验 1021ms`、20:42:25 登录成功；迅雷后台校验约 1 秒取到 captcha（20:42:26），没有 20 秒超时；其他家校验在 20:42:30 前完成。
+**什么没验证**：真机迅雷作为启动自动登录目标时的快速路径（本次配置选中夸克，未触发 `DeferCaptcha` 真机路径；已用 mock 自检覆盖 401 续期后验证码延后）；真机迅雷后台目录加载/容量刷新；真机续传 10 条与重启后续传是否仍全部成功；八家真实账号登录/切换/续期；隐藏 WebView2 冷启动 20 秒根因（未改取码器）；夸克容量 49.69 GB / 10.00 GB 异常；打包未跑。
+**下一步**：真机把当前网盘切到迅雷后重启，确认启动登录 1-2 秒内完成、目录后台加载、续传弹窗及时；再跑续传与八家矩阵。

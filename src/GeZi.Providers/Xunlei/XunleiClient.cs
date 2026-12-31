@@ -25,6 +25,12 @@ namespace GeZi.Providers.Xunlei
         /// <summary>网页路线取验证码的钩子（由 UI 层注入）。</summary>
         public Func<string, Task<(string captcha, string deviceId, string altDeviceId)>> CaptchaRefresher;
 
+        /// <summary>启动快速校验：遇到验证码先按登录有效处理，不打开隐藏 WebView2；验证码延后到列目录/取链时再取。</summary>
+        public bool DeferCaptcha { get; set; }
+
+        /// <summary>最近一次校验是否因验证码被延后（供上层决定是否后台加载目录/容量）。</summary>
+        public bool CaptchaDeferred { get; private set; }
+
         private string _panToken;
         private string _captchaToken;
 
@@ -943,6 +949,7 @@ namespace GeZi.Providers.Xunlei
                 return (false, "");
             }
             LoginState = PanLoginState.Unknown("正在校验登录态");
+            CaptchaDeferred = false;
             try
             {
                 var res = await GetJsonAsync(_apiBase + "/drive/v1/about",
@@ -989,6 +996,14 @@ namespace GeZi.Providers.Xunlei
                 _lastError = "校验超时（网络慢或连不上 pan.xunlei.com），请稍后重试";
                 LoginState = PanLoginState.NetworkUnreachable(_lastError);
                 return (false, "");
+            }
+            catch (XunleiCaptchaDeferredException)
+            {
+                _lastError = "";
+                if (string.IsNullOrEmpty(_accountName))
+                    _accountName = "迅雷用户";
+                LoginState = PanLoginState.Ok(_accountName);
+                return (true, _accountName);
             }
             catch (Exception ex)
             {

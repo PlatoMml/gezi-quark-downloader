@@ -78,7 +78,7 @@ namespace GeZi.Providers.Xunlei
                 string appDev = XunleiProtocol.IsIdentifier(_appDeviceId)
                     ? _appDeviceId
                     : (XunleiProtocol.IsIdentifier(_deviceId) ? _deviceId : XunleiProtocol.NewIdentifier());
-                using (var svc = new XunleiLoginService(appDev))
+                using (var svc = new XunleiLoginService(appDev, _authBase))
                 {
                     XunleiLoginResult r = null;
                     bool fromWeb = false;
@@ -129,7 +129,7 @@ namespace GeZi.Providers.Xunlei
 
             // 设备号空⇒首撞 "device_id is empty"（非 captcha_required，
             // 进不了换盾流程）⇒先取 captcha 并带回设备号。
-            if (string.IsNullOrEmpty(_deviceId) && CaptchaRefresher != null)
+            if (string.IsNullOrEmpty(_deviceId) && CaptchaRefresher != null && !DeferCaptcha)
             {
                 try
                 {
@@ -169,6 +169,13 @@ namespace GeZi.Providers.Xunlei
                 + "；当前 captcha=" + Mask(_captchaToken)
                 + " clientId=" + Mask(ResolveClientId())
                 + " deviceId=" + Mask(_deviceId));
+
+            if (DeferCaptcha)
+            {
+                CaptchaDeferred = true;
+                Diag("[迅雷] 启动校验遇到验证码，先按登录有效处理（验证码延后）");
+                throw new XunleiCaptchaDeferredException();
+            }
 
             // 首选网页：仅网页 captcha 认网页 pan_token。
             // 须同换网页 deviceid（wdi10.<64hex>），否则 device not match。
@@ -675,5 +682,10 @@ namespace GeZi.Providers.Xunlei
                 return "";
             return s.Length <= max ? s : s.Substring(0, max) + "…";
         }
+    }
+
+    /// <summary>启动快速校验遇到验证码时抛出；由 ValidateAsync 捕获并按登录有效处理。</summary>
+    internal sealed class XunleiCaptchaDeferredException : Exception
+    {
     }
 }

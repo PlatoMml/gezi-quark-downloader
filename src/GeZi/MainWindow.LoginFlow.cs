@@ -637,14 +637,23 @@ namespace GeZi
             return "Cookie 已失效，请重新登录";
         }
 
+        /// <summary>启动快速登录后后台补加载迅雷目录与容量；不阻塞登录任务与续传询问。</summary>
+        private async Task LoadStartupXunleiBrowseAsync()
+        {
+            try { await LoadDirAsync("0", background: true).ConfigureAwait(true); } catch { /* LoadDirAsync 自己记日志并更新空态；这里只兜底观察异常。 */ }
+            try { await RefreshCapacityAsync().ConfigureAwait(true); } catch { /* RefreshCapacityAsync 自己吞异常并保留旧容量；这里只兜底观察异常。 */ }
+        }
+
         /// <summary>校验并启用一个 **provider 通道网盘**账号（阿里 / 迅雷 / 139 / 115网盘 / 天翼 / PikPak）。</summary>
         /// <param name="kind">接受全部 provider 通道网盘（阿里 / 迅雷 / 139 / 115网盘 / 天翼 / PikPak）。</param>
         /// <param name="credential">阿里 = rt:&lt;refresh_token&gt; 或 at:&lt;access_token&gt;（可无前缀，按 refresh_token）； 迅雷 = pan_token；139 / 115网盘 / 天翼 =…</param>
         /// <param name="notifyFailure">失败时是否弹窗告知原因。</param>
         /// <param name="deferBrowse">true = 只切指针，目录加载/容量刷新交给调用方在锁外做。</param>
+        /// <param name="startupFast">true = 启动自动登录：迅雷遇到验证码先按登录有效处理，目录/容量后台加载，避免卡住启动。</param>
         private async Task<bool> ApplyProviderLoginAsync(PanKind kind, string credential,
             bool notifyFailure = false, string profileKey = null, bool deferBrowse = false,
-            string xunleiDeviceOverride = null, LoginCapture prevalidated = null)
+            string xunleiDeviceOverride = null, LoginCapture prevalidated = null,
+            bool startupFast = false)
         {
             // 2026-12-06启动分段计时（Detail）。
             var swLogin = Stopwatch.StartNew();
@@ -758,6 +767,7 @@ namespace GeZi
 
                 bool valid;
                 string nick;
+                bool xunleiCaptchaDeferred = false;
                 if (prevalidated != null && prevalidated.Prevalidated && prevalidated.Provider != null)
                 {
                     // 2026-12-30：登录窗已经用同一个 provider 做过真实校验；直接接管实例，
@@ -796,10 +806,11 @@ namespace GeZi
                     }
                     else if (kind == PanKind.Xunlei)
                     {
-                        provider = AttachXunleiCaptcha(
-                            new XunleiClient(xunleiToken, xunleiCaptcha, null, xunleiDeviceId,
-                                null, _settings.XunleiRefreshToken, _settings.XunleiWebRefreshToken,
-                                EnsureXunleiAppDeviceId()));
+                        var xunleiClient = new XunleiClient(xunleiToken, xunleiCaptcha, null, xunleiDeviceId,
+                            null, _settings.XunleiRefreshToken, _settings.XunleiWebRefreshToken,
+                            EnsureXunleiAppDeviceId());
+                        xunleiClient.DeferCaptcha = startupFast;
+                        provider = AttachXunleiCaptcha(xunleiClient);
                     }
                     else
                     {
@@ -822,6 +833,12 @@ namespace GeZi
                     var r = await provider.ValidateAsync().ConfigureAwait(true);
                     valid = r.Item1;
                     nick = r.Item2;
+                    var xunleiValidated = provider as XunleiClient;
+                    if (xunleiValidated != null)
+                    {
+                        xunleiCaptchaDeferred = xunleiValidated.CaptchaDeferred;
+                        xunleiValidated.DeferCaptcha = false;
+                    }
                     // 2026-12-06打点：校验。
                     LogDetail("[耗时] provider.校验 " + swLogin.ElapsedMilliseconds + "ms");
                     swLogin.Restart();
@@ -889,13 +906,16 @@ namespace GeZi
                                 _settings.XunleiPanToken = renewed.AccessToken;
 
                                 try { provider.Dispose(); } catch { /* 换新令牌前先释放旧 provider；Dispose 失败不影响下面 new XunleiClient 接管，旧实例已不再被引用。 */ }
-                                provider = AttachXunleiCaptcha(
-                                    new XunleiClient(renewed.AccessToken, _settings.XunleiCaptchaToken,
-                                        null, xunleiDeviceId, null, null, null,
-                                        _settings.XunleiDeviceId));
+                                var renewedClient = new XunleiClient(renewed.AccessToken, _settings.XunleiCaptchaToken,
+                                    null, xunleiDeviceId, null, null, null,
+                                    _settings.XunleiDeviceId);
+                                renewedClient.DeferCaptcha = startupFast;
+                                provider = AttachXunleiCaptcha(renewedClient);
                                 var again = await provider.ValidateAsync().ConfigureAwait(true);
                                 valid = again.Item1;
                                 nick = again.Item2;
+                                xunleiCaptchaDeferred = renewedClient.CaptchaDeferred;
+                                renewedClient.DeferCaptcha = false;
                                 Log(valid ? "迅雷令牌续期成功。" : "迅雷令牌续期后仍无效：" + provider.LastError);
                             }
                             else
@@ -987,6 +1007,14 @@ namespace GeZi
                         }
                     }
                     return false;
+                }
+
+                // 请求层 401 自动续期会更新 provider 内的 pan_token；写配置/档案前取最新值，避免把旧令牌写回去。
+                if (kind == PanKind.Xunlei)
+                {
+                    var xunleiCurrent = provider as XunleiClient;
+                    if (xunleiCurrent != null && !string.IsNullOrEmpty(xunleiCurrent.PanToken))
+                        xunleiToken = xunleiCurrent.PanToken;
                 }
 
                 // 换账号：旧夸克客户端/provider入缓存；同kind被替换者销毁。
@@ -1150,15 +1178,20 @@ namespace GeZi
                         : "阿里设备会话未建立，网盘列表可能打不开");
                 }
 
+                bool deferXunleiBrowse = startupFast && kind == PanKind.Xunlei && xunleiCaptchaDeferred;
                 if (!ShareMode && !deferBrowse)
                 {
                     ResetNav();
-                    await LoadDirAsync("0");
+                    if (deferXunleiBrowse)
+                        _ = LoadStartupXunleiBrowseAsync();
+                    else
+                        await LoadDirAsync("0");
                 }
 
-                if (!deferBrowse)
+                if (!deferBrowse && !deferXunleiBrowse)
                     await RefreshCapacityAsync();
-                LogDetail("[耗时] provider.容量+目录 " + swLogin.ElapsedMilliseconds + "ms");
+                LogDetail("[耗时] provider.容量+目录 " + swLogin.ElapsedMilliseconds + "ms"
+                    + (deferXunleiBrowse ? "（迅雷验证码延后，后台加载）" : ""));
             }
             catch (Exception ex)
             {

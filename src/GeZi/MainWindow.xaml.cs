@@ -1004,7 +1004,7 @@ namespace GeZi
                     LogDetail("正在校验登录态…");
                     // 续传前等它（EnsureClientForResumeAsync）。
                     _panAccount.StartupLoginTask = GeZi.Core.Support.LinkRoutePolicy.IsProviderKind(pick)
-                        ? ApplyProviderLoginAsync(pick, cred)
+                        ? ApplyProviderLoginAsync(pick, cred, startupFast: true)
                         : ApplyLoginAsync(cred, pick);
 
                     // 校验期置灰下载，完成解禁。

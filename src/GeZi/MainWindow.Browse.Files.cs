@@ -641,9 +641,10 @@ namespace GeZi
         }
 
         /// <param name="forceRefresh">true = **跳过目录缓存**，强制向网盘重新请求。</param>
-        private async Task LoadDirAsync(string fid, bool forceRefresh = false)
+        private async Task LoadDirAsync(string fid, bool forceRefresh = false, bool background = false)
         {
-            SetBusy(true);
+            if (!background)
+                SetBusy(true);
             // 先置加载态，免SetBusy前闪空。
             _loadingDir = true;
             UpdateEmptyStates();
@@ -692,7 +693,8 @@ namespace GeZi
             finally
             {
                 _loadingDir = false;
-                SetBusy(false);
+                if (!background)
+                    SetBusy(false);
                 // _files.CollectionChanged已触发UpdateEmptyStates；失败空集补收加载态。
                 UpdateEmptyStates();
             }

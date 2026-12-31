@@ -96,6 +96,8 @@ namespace GeZi.SelfTest
                 Run("xunlei_own_share_fallback", TestXunleiOwnShareFallback);
                 Run("xunlei_credential_wiring", TestXunleiCredentialWiring);
             Run("xunlei_captcha_retry", TestXunleiCaptchaRetry);
+            Run("xunlei_captcha_defer", TestXunleiDeferCaptcha);
+            Run("xunlei_captcha_defer_401", TestXunleiDeferCaptchaAfter401);
                 Run("webview2_runtime", TestWebView2Runtime);
                 Run("uc_cookie_plausible", TestUcCookiePlausible);
                 Run("pan_login_state", TestPanLoginState);
@@ -1211,6 +1213,97 @@ namespace GeZi.SelfTest
                 Check("xl.captcha_init_appclient", initReq != null
                     && initReq.Header("X-Client-Id") == XunleiConstants.AppClientId,
                     initReq == null ? "no init request" : initReq.Header("X-Client-Id"));
+            }
+        }
+
+        /// <summary>启动快速校验：遇到验证码只发一次 about，不申请 captcha，直接按登录有效返回。</summary>
+        private static void TestXunleiDeferCaptcha()
+        {
+            int panCalls = 0;
+            using (var server = new MockHttpServer(req =>
+            {
+                string path = req.Path ?? "";
+                if (path.IndexOf("/v1/shield/captcha/init", StringComparison.Ordinal) >= 0)
+                    return new MockHttpServer.MockResponse("{\"captcha_token\":\"FRESH-CAP\"}");
+                if (path.IndexOf("/drive/v1/about", StringComparison.Ordinal) >= 0)
+                {
+                    panCalls++;
+                    return new MockHttpServer.MockResponse(
+                        "{\"error\":\"captcha_required\",\"error_code\":3}");
+                }
+                return new MockHttpServer.MockResponse("{\"error\":\"unexpected\"}");
+            }))
+            {
+                using (var xl = new XunleiClient("PANTOK", null, server.BaseUrl, "dev1", server.BaseUrl))
+                {
+                    xl.DeferCaptcha = true;
+                    var (ok, nick) = xl.ValidateAsync().GetAwaiter().GetResult();
+                    Check("xl.defer_captcha_ok", ok, "ok=" + ok + " err=" + xl.LastError);
+                    Check("xl.defer_captcha_flag", xl.CaptchaDeferred);
+                    Check("xl.defer_captcha_nick", nick == "迅雷用户", nick ?? "null");
+                    xl.DeferCaptcha = false;
+                }
+                Check("xl.defer_captcha_one_call", panCalls == 1, "panCalls=" + panCalls);
+                var initReq = server.Requests.Find(r =>
+                    r.Path.IndexOf("/v1/shield/captcha/init", StringComparison.Ordinal) >= 0);
+                Check("xl.defer_captcha_no_init", initReq == null,
+                    initReq == null ? "" : initReq.Path);
+            }
+        }
+
+        /// <summary>启动快速校验：401 续期成功后遇到验证码，不申请 captcha，直接按登录有效返回，且新令牌已更新。</summary>
+        private static void TestXunleiDeferCaptchaAfter401()
+        {
+            int aboutCalls = 0;
+            int authCalls = 0;
+            using (var server = new MockHttpServer(req =>
+            {
+                string path = req.Path ?? "";
+                if (path.IndexOf("/v1/auth/token", StringComparison.Ordinal) >= 0)
+                {
+                    authCalls++;
+                    return new MockHttpServer.MockResponse(
+                        "{\"access_token\":\"NEW-TOKEN\",\"refresh_token\":\"NEW-RT\"}");
+                }
+                if (path.IndexOf("/v1/shield/captcha/init", StringComparison.Ordinal) >= 0)
+                    return new MockHttpServer.MockResponse("{\"captcha_token\":\"FRESH-CAP\"}");
+                if (path.IndexOf("/drive/v1/about", StringComparison.Ordinal) >= 0)
+                {
+                    aboutCalls++;
+                    if (aboutCalls == 1)
+                        return new MockHttpServer.MockResponse("{\"error\":\"unauthorized\"}")
+                            .WithStatus(401);
+                    return new MockHttpServer.MockResponse(
+                        "{\"error\":\"captcha_required\",\"error_code\":3}");
+                }
+                return new MockHttpServer.MockResponse("{\"error\":\"unexpected\"}");
+            }))
+            {
+                string renewedAccess = null;
+                string renewedRefresh = null;
+                using (var xl = new XunleiClient("OLD-TOKEN", null, server.BaseUrl, "dev1", server.BaseUrl,
+                    refreshToken: "RT-OLD"))
+                {
+                    xl.TokenRenewed = (access, refresh, fromWeb) =>
+                    {
+                        renewedAccess = access;
+                        renewedRefresh = refresh;
+                    };
+                    xl.DeferCaptcha = true;
+                    var (ok, nick) = xl.ValidateAsync().GetAwaiter().GetResult();
+                    Check("xl.defer_401_ok", ok, "ok=" + ok + " err=" + xl.LastError);
+                    Check("xl.defer_401_flag", xl.CaptchaDeferred);
+                    Check("xl.defer_401_token", xl.PanToken == "NEW-TOKEN", xl.PanToken ?? "null");
+                    Check("xl.defer_401_callback", renewedAccess == "NEW-TOKEN" && renewedRefresh == "NEW-RT",
+                        (renewedAccess ?? "null") + "/" + (renewedRefresh ?? "null"));
+                    xl.DeferCaptcha = false;
+                }
+                Check("xl.defer_401_about_calls", aboutCalls == 2, "aboutCalls=" + aboutCalls);
+                Check("xl.defer_401_auth_calls", authCalls == 1, "authCalls=" + authCalls);
+                var initReq = server.Requests.Find(r =>
+                    r.Path.IndexOf("/v1/shield/captcha/init", StringComparison.Ordinal) >= 0);
+                Check("xl.defer_401_no_init", initReq == null,
+                    initReq == null ? "" : initReq.Path);
             }
         }
 

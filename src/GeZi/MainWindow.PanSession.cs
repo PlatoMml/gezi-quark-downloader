@@ -570,8 +570,12 @@ namespace GeZi
                     }
                     ordered.Add(kind);
                 }
+                bool xunleiLast = false;
                 if (!onlyKind.HasValue)
                 {
+                    // 迅雷验证码可能慢；单独放最后，避免它卡住其他家的批次与状态刷新。
+                    if (ordered.Remove(PanKind.Xunlei))
+                        xunleiLast = true;
                     PanKind active = _panAccount.ActiveKind;
                     int lastBrowse = _settings.LastBrowsePanKind;
                     ordered.Sort((a, b) =>
@@ -588,6 +592,13 @@ namespace GeZi
                     for (int j = i; j < ordered.Count && j < i + batchSize; j++)
                         tasks.Add(ValidateOnePanAsync(ordered[j]));
                     await Task.WhenAll(tasks).ConfigureAwait(true);
+                }
+                if (xunleiLast)
+                {
+                    // 其他家先出结果；迅雷慢也不影响它们显示。
+                    RefreshPanCards();
+                    RefreshPanStateList(force: true);
+                    await ValidateOnePanAsync(PanKind.Xunlei).ConfigureAwait(true);
                 }
             }
             finally
