@@ -34,11 +34,14 @@ namespace GeZi.Providers.Xunlei
         private string _panToken;
         private string _captchaToken;
 
-        /// <summary>账号登录的 refresh_token（用于请求层 401 自动续期；没有则为空）。</summary>
-        private readonly string _refreshToken;
+        /// <summary>账号登录的 refresh_token（用于请求层 401 自动续期；刷新后会轮换）。</summary>
+        private string _refreshToken;
 
         /// <summary>网页登录的 refresh_token（同上；与账号登录是两套 OAuth 客户端）。</summary>
-        private readonly string _webRefreshToken;
+        private string _webRefreshToken;
+
+        /// <summary>最近一次请求层续期前的旧 pan_token（宿主据此把新令牌写回对应账号行）。</summary>
+        public string LastRenewedOldPanToken { get; private set; } = "";
 
         /// <summary>请求层自动续期只做一次：新 token 仍 401 就直接失败，避免风暴。</summary>
         private bool _tokenRenewTried;
@@ -89,12 +92,19 @@ namespace GeZi.Providers.Xunlei
             _apiBase = string.IsNullOrEmpty(apiBase) ? XunleiConstants.ApiBase : apiBase.TrimEnd('/');
             _authBase = string.IsNullOrEmpty(authBase) ? XunleiConstants.AuthBase : authBase.TrimEnd('/');
             // 实测：缺 device_id 报 "device_id is empty"。
-            _deviceId = deviceId ?? "";
+            // 2026-12-31：网页设备号保留原样（wdi10.<64hex> 是网页登录签发 captcha 的那份）；
+            // 32 位 hex 统一小写；App 路线在请求前会换成 _appDeviceId。
+            string normalizedDev = XunleiProtocol.NormalizeDeviceId(deviceId);
+            _deviceId = !string.IsNullOrEmpty(deviceId) && deviceId.IndexOf('.') > 0
+                ? deviceId
+                : (normalizedDev ?? (deviceId ?? ""));
             _appDeviceId = appDeviceId ?? "";
             // 2026-12-28：App 路线 captcha_sign 必须 32 位 hex 设备号；缺省/网页设备号时生成一个，
             // 避免回退到 wdi10.… 被服务端 400 invalid captcha_sign。
             if (!XunleiProtocol.IsIdentifier(_appDeviceId) && !XunleiProtocol.IsIdentifier(_deviceId))
                 _appDeviceId = XunleiProtocol.NewIdentifier();
+            if (string.IsNullOrEmpty(_deviceId) && XunleiProtocol.IsIdentifier(_appDeviceId))
+                _deviceId = _appDeviceId;
 
             _handler = new HttpClientHandler
             {
@@ -209,7 +219,7 @@ namespace GeZi.Providers.Xunlei
                     { "page_token", pageToken ?? "" },
                     // 缺 device_id 报 "device_id is empty"
                     { XunleiConstants.DeviceIdParam, _deviceId },
-                    { XunleiConstants.ClientIdParam, XunleiConstants.ClientId },
+                    { XunleiConstants.ClientIdParam, ResolveClientId() },
                 };
 
                 string url;
@@ -300,7 +310,7 @@ namespace GeZi.Providers.Xunlei
                     { "limit", "1" },
                     { "page_token", "" },
                     { XunleiConstants.DeviceIdParam, _deviceId },
-                    { XunleiConstants.ClientIdParam, XunleiConstants.ClientId },
+                    { XunleiConstants.ClientIdParam, ResolveClientId() },
                 };
 
                 object res = await GetJsonAsync(_apiBase + XunleiConstants.ShareRootPath, query, cancel)
@@ -381,7 +391,7 @@ namespace GeZi.Providers.Xunlei
                     { "limit", "1" },
                     { "page_token", "" },
                     { XunleiConstants.DeviceIdParam, _deviceId },
-                    { XunleiConstants.ClientIdParam, XunleiConstants.ClientId },
+                    { XunleiConstants.ClientIdParam, ResolveClientId() },
                 };
                 var res = await GetJsonAsync(_apiBase + XunleiConstants.ShareRootPath,
                     query, cancel).ConfigureAwait(false);
@@ -644,7 +654,7 @@ namespace GeZi.Providers.Xunlei
                     { "limit", "100" },
                     { "page_token", "" },
                     { XunleiConstants.DeviceIdParam, _deviceId },
-                    { XunleiConstants.ClientIdParam, XunleiConstants.ClientId },
+                    { XunleiConstants.ClientIdParam, ResolveClientId() },
                 };
                 var res = await GetJsonAsync(_apiBase + XunleiConstants.FilesPath, query, cancel)
                     .ConfigureAwait(false);

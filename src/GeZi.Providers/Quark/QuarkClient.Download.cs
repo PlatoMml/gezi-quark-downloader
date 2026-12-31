@@ -420,7 +420,7 @@ namespace GeZi.Providers.Quark
                     if (string.IsNullOrEmpty(fresh))
                         return false;
                     _session.SetCookie(UcConstants.CookiePuus, fresh);
-                    RaiseCookieChanged();
+                    RaiseCookieChanged(current);
                     return true;
                 }
                 catch
@@ -450,7 +450,7 @@ namespace GeZi.Providers.Quark
                     string newPus = tmp.GetCookieValue(UcConstants.CookiePus);
                     if (!string.IsNullOrEmpty(newPus) && !string.Equals(newPus, pus, StringComparison.Ordinal))
                         _session.SetCookie(UcConstants.CookiePus, newPus);
-                    RaiseCookieChanged();
+                    RaiseCookieChanged(current);
                     return true;
                 }
             }
@@ -466,9 +466,19 @@ namespace GeZi.Providers.Quark
         }
 
         /// <summary>通知订阅方「会话 Cookie 变了」。</summary>
-        private void RaiseCookieChanged()
+        private void RaiseCookieChanged(string oldCookie)
         {
             try { CookieChanged?.Invoke(); } catch { /* 续期已成功、新 Cookie 已在内存；订阅方的落盘异常不能反过来炸掉续期流程（落盘失败应在订阅方留痕）。 */ }
+            try
+            {
+                var sink = CookieRotatedSink;
+                if (sink != null)
+                    sink(Kind, oldCookie ?? "", CookieStr ?? "");
+            }
+            catch
+            {
+                // 宿主落盘失败不影响已续期的会话
+            }
         }
 
         /// <summary>从 Cookie 串里去掉指定名字的项（对应 YunX 的 withoutPuus）。</summary>
@@ -525,6 +535,9 @@ namespace GeZi.Providers.Quark
 
         /// <summary>会话 Cookie 被自动续期后触发（__puus 刷新、__pus 轮换）。</summary>
         public event Action CookieChanged;
+
+        /// <summary>2026-12-31：全局 Cookie 轮换出口（旧 Cookie, 新 Cookie）——宿主据此写回「本次请求所用 Cookie 所属的那一行」。</summary>
+        public static Action<PanKind, string, string> CookieRotatedSink;
 
         /// <summary>连续失败几次才判定登录失效。</summary>
         private const int KeepAliveFailThreshold = 2;

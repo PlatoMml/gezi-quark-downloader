@@ -268,7 +268,10 @@ namespace GeZi.Providers.Xunlei
                 return null;
             }
 
-            string dev = string.IsNullOrEmpty(deviceId) ? _deviceId : deviceId;
+            // 网页设备号可能是 wdi10.<64hex> / div101.<64hex>；YunX 用 Cookie 归一后的 32 位 hex。
+            string dev = XunleiProtocol.NormalizeDeviceId(deviceId);
+            if (string.IsNullOrEmpty(dev))
+                dev = string.IsNullOrEmpty(deviceId) ? _deviceId : deviceId;
 
             using (var req = new HttpRequestMessage(HttpMethod.Post,
                 _authBase + "/v1/auth/token"))

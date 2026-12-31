@@ -192,28 +192,59 @@ namespace GeZi
             }
         }
 
-        /// <summary>迅雷账号库记录：把 access_token 与网页 refresh_token/设备号一起打包，避免账号库只剩短期 token。</summary>
+        /// <summary>迅雷账号库记录：把 access_token、网页/账号两套 refresh_token、设备号一起打包，避免账号库只剩短期 token。</summary>
         private string XunleiArchiveSecret(string accessToken, string deviceId = null)
         {
             if (string.IsNullOrEmpty(accessToken))
                 return "";
             string dev = !string.IsNullOrEmpty(deviceId) ? deviceId : _settings.XunleiWebDeviceId;
             if (string.IsNullOrEmpty(_settings.XunleiWebRefreshToken)
+                && string.IsNullOrEmpty(_settings.XunleiRefreshToken)
                 && string.IsNullOrEmpty(_settings.XunleiWebSub)
                 && string.IsNullOrEmpty(dev)
                 && string.IsNullOrEmpty(_settings.XunleiCaptchaToken))
                 return accessToken;
             return XunleiProtocol.BuildRecord(accessToken, _settings.XunleiWebRefreshToken,
-                _settings.XunleiWebSub, dev, _settings.XunleiCaptchaToken);
+                _settings.XunleiWebSub, dev, _settings.XunleiCaptchaToken,
+                _settings.XunleiRefreshToken);
         }
 
-        /// <summary>把迅雷最新 access_token（必要时连同 refresh_token）写回账号库主账号。</summary>
-        private void MirrorXunleiSecret(string accessToken)
+        /// <summary>把迅雷最新 access_token（必要时连同 refresh_token）写回账号库；传 accountKey 时只写那一行。</summary>
+        private void MirrorXunleiSecret(string accessToken, string accountKey = null,
+            string newWebRefresh = null, string newAppRefresh = null)
         {
             if (string.IsNullOrEmpty(accessToken))
                 return;
+            if (!string.IsNullOrEmpty(accountKey))
+            {
+                try
+                {
+                    var p = AccountStore.Get((int)PanKind.Xunlei, accountKey);
+                    if (p != null)
+                    {
+                        string at, rt, sub, dev, cap, appRt;
+                        XunleiProtocol.TryParseRecord(p.Cookie ?? "", out at, out rt, out sub,
+                            out dev, out cap, out appRt);
+                        if (!string.IsNullOrEmpty(newWebRefresh)) rt = newWebRefresh;
+                        if (!string.IsNullOrEmpty(newAppRefresh)) appRt = newAppRefresh;
+                        if (string.IsNullOrEmpty(rt)) rt = _settings.XunleiWebRefreshToken;
+                        if (string.IsNullOrEmpty(appRt)) appRt = _settings.XunleiRefreshToken;
+                        if (string.IsNullOrEmpty(dev)) dev = _settings.XunleiWebDeviceId;
+                        if (string.IsNullOrEmpty(cap)) cap = _settings.XunleiCaptchaToken;
+                        if (string.IsNullOrEmpty(sub)) sub = p.AccountId;
+                        string updated = XunleiProtocol.BuildRecord(accessToken, rt, sub, dev, cap, appRt);
+                        AccountStore.Save(accountKey, p.Nick, updated, (int)PanKind.Xunlei, p.AccountId);
+                        return;
+                    }
+                }
+                catch
+                {
+                    // 行读不到时退回主账号写回
+                }
+            }
             string secret = XunleiArchiveSecret(accessToken);
-            AccountMirror.MirrorSecret(PanKind.Xunlei, PrimaryKeyOf(PanKind.Xunlei),
+            string key = !string.IsNullOrEmpty(accountKey) ? accountKey : PrimaryKeyOf(PanKind.Xunlei);
+            AccountMirror.MirrorSecret(PanKind.Xunlei, key,
                 GeZi.Core.Support.AccountIdentity.Fingerprint(secret, _settings.XunleiWebSub), secret);
         }
 
@@ -282,10 +313,12 @@ namespace GeZi
                 AliyunDevicePrivateKey = _settings.AliyunDevicePrivateKey ?? "",
                 PanToken = _settings.XunleiPanToken ?? "",
                 CaptchaToken = _settings.XunleiCaptchaToken ?? "",
-                // deviceid优先网页，次选账号登录。
-                DeviceId = !string.IsNullOrEmpty(_settings.XunleiWebDeviceId)
-                    ? _settings.XunleiWebDeviceId
-                    : (_settings.XunleiDeviceId ?? ""),
+                // 2026-12-31：App token 用账号设备号，网页 token 用网页设备号（两套设备号不能混）。
+                DeviceId = XunleiProtocol.IsAppToken(_settings.XunleiPanToken)
+                    ? EnsureXunleiAppDeviceId()
+                    : (!string.IsNullOrEmpty(_settings.XunleiWebDeviceId)
+                        ? _settings.XunleiWebDeviceId
+                        : (_settings.XunleiDeviceId ?? "")),
                 // 2026-12-30：请求层 401 自动续期需要两套 refresh_token；此前注册表建客户端时
                 // 这两个参数恒为 null，导致 CreateProviderFor 路径遇 401 只能失败。
                 XunleiRefreshToken = _settings.XunleiRefreshToken ?? "",
@@ -326,13 +359,15 @@ namespace GeZi
                     break;
                 case PanKind.Xunlei:
                     {
-                        string at, rt, sub, dev, cap;
-                        if (XunleiProtocol.TryParseRecord(secret, out at, out rt, out sub, out dev, out cap))
+                        string at, rt, sub, dev, cap, appRt;
+                        if (XunleiProtocol.TryParseRecord(secret, out at, out rt, out sub, out dev, out cap, out appRt))
                         {
                             if (!string.IsNullOrEmpty(at))
                                 cred.PanToken = at;
                             if (!string.IsNullOrEmpty(rt))
                                 cred.XunleiWebRefreshToken = rt;
+                            if (!string.IsNullOrEmpty(appRt))
+                                cred.XunleiRefreshToken = appRt;
                             if (!string.IsNullOrEmpty(dev))
                                 cred.DeviceId = dev;
                             if (!string.IsNullOrEmpty(cap))

@@ -464,35 +464,27 @@ namespace GeZi
 
             // 侧栏与内容区初始对齐。
             UpdateAccountCard(null, 0, 0);
-            // 2026-12-26：天翼服务端轮换 Cookie（Set-Cookie）后写回配置与账号库，否则旧 Cookie 很快作废。
-            GeZi.Providers.Tianyi.TianyiClient.CookieUpdated = cookie =>
+            // 2026-12-31：八网盘凭证轮换统一落盘——只写回「本次请求所用凭证所属的那一行」，
+            // 非当前账号续期不覆盖配置/主账号（借鉴 YunX cookieSink / updateTokens）。
+            GeZi.Providers.Quark.QuarkClient.CookieRotatedSink = (kind, oldCookie, newCookie) =>
             {
-                try
-                {
-                    if (_settings == null || string.IsNullOrEmpty(cookie))
-                        return;
-                    Dispatcher.BeginInvoke(new Action(() =>
-                    {
-                        try
-                        {
-                            if (string.Equals(_settings.TianyiCookie, cookie, StringComparison.Ordinal))
-                                return;
-                            _settings.TianyiCookie = cookie;
-                            SettingsStore.Save(_settings);
-                            AccountMirror.MirrorSecret(PanKind.Tianyi, PrimaryKeyOf(PanKind.Tianyi),
-                                GeZi.Core.Support.AccountIdentity.Fingerprint(cookie), cookie);
-                            LogDetail("天翼云盘 Cookie 已随服务端轮换更新并保存。");
-                        }
-                        catch (Exception ex)
-                        {
-                            LogDetail("天翼 Cookie 写回失败：" + ex.Message);
-                        }
-                    }));
-                }
-                catch
-                {
-                    // 回调只做落盘，失败不影响请求
-                }
+                try { PersistCookieRotation(kind, oldCookie, newCookie); }
+                catch (Exception ex) { LogDetail("夸克/UC Cookie 轮换写回失败：" + ex.Message); }
+            };
+            GeZi.Providers.Tianyi.TianyiClient.CookieUpdated = (oldCookie, newCookie) =>
+            {
+                try { PersistCookieRotation(PanKind.Tianyi, oldCookie, newCookie); }
+                catch (Exception ex) { LogDetail("天翼 Cookie 轮换写回失败：" + ex.Message); }
+            };
+            GeZi.Providers.Aliyun.AliyunClient.TokenRenewed = (oldRt, newRt) =>
+            {
+                try { PersistAliyunTokenRotation(oldRt, newRt); }
+                catch (Exception ex) { LogDetail("阿里令牌轮换写回失败：" + ex.Message); }
+            };
+            GeZi.Providers.PikPak.PikPakClient.TokenRenewed = (oldToken, newToken) =>
+            {
+                try { PersistPikPakTokenRotation(oldToken, newToken); }
+                catch (Exception ex) { LogDetail("PikPak 令牌轮换写回失败：" + ex.Message); }
             };
             // 2026-12-26：PikPak 请求网络异常时探测并提示（代理规则把 mypikpak 走了直连 / 代理未开）。
             AttachPikPakNetworkDiagnostics();

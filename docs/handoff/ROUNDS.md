@@ -4358,3 +4358,15 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1410 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `ec22224dd8a62adee0cc23e986094a4e`；部署版启动 8 秒进程存活，startup-error.log 仍 146073 字节未增加；本次启动配置选中夸克，`quark.校验 1021ms`、20:42:25 登录成功；迅雷后台校验约 1 秒取到 captcha（20:42:26），没有 20 秒超时；其他家校验在 20:42:30 前完成。
 **什么没验证**：真机迅雷作为启动自动登录目标时的快速路径（本次配置选中夸克，未触发 `DeferCaptcha` 真机路径；已用 mock 自检覆盖 401 续期后验证码延后）；真机迅雷后台目录加载/容量刷新；真机续传 10 条与重启后续传是否仍全部成功；八家真实账号登录/切换/续期；隐藏 WebView2 冷启动 20 秒根因（未改取码器）；夸克容量 49.69 GB / 10.00 GB 异常；打包未跑。
 **下一步**：真机把当前网盘切到迅雷后重启，确认启动登录 1-2 秒内完成、目录后台加载、续传弹窗及时；再跑续传与八家矩阵。
+
+---
+
+## 2026-12-31 第七十二轮：修复迅雷续期一直失败（旧凭据遮挡 + 两套 OAuth 混用）+ 八网盘账号优化
+
+**现象**：启动校验迅雷 401/续期报「刷新迅雷网页令牌失败（HTTP 400）：invalid refresh token」；账号库与配置里明明有更新的令牌，程序却一直拿过期令牌；八网盘账号状态、Cookie/token 轮换回写、多账号隔离不统一。
+**根因**：① `ChainedSecretVault` 先读 Windows 凭据管理器；`xlrec` 长 1762 字符（UTF-16 3524 字节）超过凭据管理器 2400 字节上限，`Set` 失败后旧短值（过期裸 token）一直留在链首，盖住 DPAPI 里的新 `xlrec`；启动 `ActivateFromCredentialAsync` 又把旧值写回配置，导致 401 与旧 refresh_token 续期失败。② 迅雷网页 token 与账号 token 是两套 OAuth，旧代码按顺序试 App→Web，且网页 token 配 App captcha 被判 `client_id not match`；网页设备号 `wdi10.<64hex>` 又被 App 设备号覆盖。③ 八网盘账号状态未持久化、Cookie/token 轮换只写配置不写对应账号行、非主账号续期可能覆盖主账号。
+**改法**：`ChainedSecretVault.TryGet` 改为后写后端优先（DPAPI 在链尾），`Set` 对写不进的后端删除旧值；`XunleiClient` 按 pan_token JWT aud 选择 OAuth 与 captcha 路线（App token→纯 HTTP App captcha；网页 token→网页路线），网页设备号保留 `wdi10...` 不再被 App 设备号覆盖；新增 `XunleiTokenRenewer` 全局串行刷新 + 同旧 refresh_token 结果复用（成功 30 分钟/失败 10 秒），`xlrec` 第 6 段保存账号 refresh_token；`AccountProfile.State` 持久化、`AccountStore` 增加按旧凭证找行/更新/标状态，`AccountMirror` 镜像写改用已初始化仓库避免锁内迁移死锁；夸克/UC/天翼/阿里/PikPak 轮换回调统一写回对应账号行（`MainWindow.AccountRotation.cs`），阿里/PikPak 刷新加全局 `RefreshGate` 与结果缓存；账号列表显示「登录已失效 · 请重新登录」。
+**备份**：tag `backup-before-xunlei-renew-yunx-account-20261231`；bundle `C:/Users/dove/GeZiTest/backup-before-xunlei-renew-yunx-account-20261231.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1446 PASS / 0 FAIL，新增 `vault.chain.prefer_new`/`vault.chain.set_clears_stale`、`xl.webcap.*`、`xl.appcap.*`、`xl.singleflight.*`、`xl.authtype.*`、`xl.rec6.*`、`account_repo.state_saved`/`reopen_state`）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `7157011d63a50516b3b5e58c635ed813`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机启动：旧 Windows 凭据条目已清除（`credman=False`），链式保险箱读到 DPAPI 新 `xlrec`（1762 字符，seg0 哈希 `15185968`），配置 `XunleiPanToken` 已恢复为有效令牌；迅雷 `/drive/v1/files` 与 `/drive/v1/about` 经网页路线换盾后均成功，不再出现 401/续期失败；八家账号库与凭据管理器核对：夸克/UC/阿里/115/天翼/PikPak 两边一致，迅雷/139 仅 DPAPI（凭据管理器已清旧值）。
+**什么没验证**：当前 `XunleiWebRefreshToken` 已被上一轮并发刷新消耗（服务端返回 invalid refresh token），需用户重新登录迅雷一次才能验证「新 refresh_token 续期成功」；真机迅雷目录/容量/取链/续传 10 条与重启后续传；八家账号切换/登录/续期/删除主账号补位/备注头像/串家防护真机；阿里/PikPak 轮换落盘真机；H1/H2、八家矩阵、打包仍未验证。
+**下一步**：请用户重新登录迅雷一次，再点「续期」验证新 refresh_token 能成功并落盘；随后跑迅雷目录/容量/取链/续传回归与八家账号矩阵，最后打包。

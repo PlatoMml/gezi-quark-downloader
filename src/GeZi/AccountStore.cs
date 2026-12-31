@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text;
 using System.Xml.Serialization;
 using GeZi.Core.Api;
+using GeZi.Core.Accounts;
 using GeZi.Core.Support;
 using GeZi.Providers;
 using GeZi.Providers.Quark;
@@ -55,6 +56,10 @@ namespace GeZi
         /// <summary>档案里有加密凭据，但本机解不开（换了电脑 / 换了 Windows 用户 / 系统重装）。</summary>
         [XmlIgnore]
         public bool CredentialUnreadable { get; set; }
+
+        /// <summary>账号可用状态（账号库持久化；旧 XML 档案默认 Ok）。</summary>
+        [XmlIgnore]
+        public AccountState State { get; set; } = AccountState.Ok;
 
         /// <summary>界面上实际显示的名字：有备注用备注，否则用昵称。</summary>
         [XmlIgnore]
@@ -282,7 +287,12 @@ namespace GeZi
                 {
                     string path = ProfilePath(panKind, key);
                     if (!File.Exists(path))
+                    {
+                        // 2026-12-31：XML 不在时账号库可能仍有这一行，直接改库。
+                        try { AccountMirror.MirrorSetAvatar((PanKind)panKind, key, avatarUrl); }
+                        catch { /* 头像回填失败不影响主流程 */ }
                         return;
+                    }
                     var p = LoadRaw(path);
                     if (p == null || string.Equals(p.AvatarUrl, avatarUrl, StringComparison.Ordinal))
                         return;
@@ -823,6 +833,7 @@ namespace GeZi
                         AvatarUrl = avatar,
                         AccountId = r.AccountId,
                         LastUsedUtc = r.LastUsedUtc,
+                        State = r.State,
                         // 有引用读不出（换机/凭据清）：标记并提示重登，
                         // 勿当「本来无凭证」。
                         CredentialUnreadable = string.IsNullOrEmpty(secret) && !string.IsNullOrEmpty(r.SecretRef),
@@ -1000,14 +1011,15 @@ namespace GeZi
             try
             {
                 string dir = KindDirPath(panKind);
-                if (!Directory.Exists(dir)) return "";
-
-                foreach (var f in Directory.GetFiles(dir, "*.xml"))
+                if (Directory.Exists(dir))
                 {
-                    var p = LoadRaw(f);
-                    if (p == null || string.IsNullOrEmpty(p.Key)) continue;
-                    if (StableCookieFingerprint(SecretProtector.Unprotect(p.Cookie)) == fp)
-                        return p.Key;
+                    foreach (var f in Directory.GetFiles(dir, "*.xml"))
+                    {
+                        var p = LoadRaw(f);
+                        if (p == null || string.IsNullOrEmpty(p.Key)) continue;
+                        if (StableCookieFingerprint(SecretProtector.Unprotect(p.Cookie)) == fp)
+                            return p.Key;
+                    }
                 }
             }
             catch
@@ -1015,7 +1027,103 @@ namespace GeZi
                 // 认不出当没找到，调用方不写档案
             }
 
+            // 2026-12-31：账号库优先（XML 可能已不存在/被迁移）；按库里的密钥指纹反查。
+            try
+            {
+                var repo = AccountMirror.Repository;
+                if (repo != null)
+                {
+                    foreach (var r in repo.List((PanKind)panKind))
+                    {
+                        if (r == null || string.IsNullOrEmpty(r.Key)) continue;
+                        string secret = repo.ReadSecret((PanKind)panKind, r.Key);
+                        if (!string.IsNullOrEmpty(secret) && StableCookieFingerprint(secret) == fp)
+                            return r.Key;
+                    }
+                }
+            }
+            catch
+            {
+                // 库不可用按没找到处理
+            }
+
             return "";
+        }
+
+        /// <summary>按凭证片段（旧 access_token / refresh_token）反查它属于本家哪一行；找不到返回空串。</summary>
+        public static string FindKeyByCredential(int panKind, string credentialFragment)
+        {
+            if (string.IsNullOrEmpty(credentialFragment))
+                return "";
+            try
+            {
+                foreach (var p in LoadAll((PanKind)panKind))
+                {
+                    if (p == null || string.IsNullOrEmpty(p.Key) || string.IsNullOrEmpty(p.Cookie))
+                        continue;
+                    if (p.Cookie.IndexOf(credentialFragment, StringComparison.Ordinal) >= 0)
+                        return p.Key;
+                }
+            }
+            catch
+            {
+                // 查不到由调用方兜底
+            }
+            return "";
+        }
+
+        /// <summary>把迅雷某一行（按旧 pan_token 定位）的 access_token / refresh_token 轮换写回；找不到返回 false。</summary>
+        public static bool UpdateXunleiSecretByOldPan(string oldPanToken, string newAccess,
+            string newRefresh, bool fromWeb)
+        {
+            if (string.IsNullOrEmpty(oldPanToken))
+                return false;
+            try
+            {
+                foreach (var p in LoadAll(PanKind.Xunlei))
+                {
+                    if (p == null || string.IsNullOrEmpty(p.Key) || string.IsNullOrEmpty(p.Cookie))
+                        continue;
+                    string at, rt, sub, dev, cap, appRt;
+                    if (!XunleiProtocol.TryParseRecord(p.Cookie, out at, out rt, out sub,
+                            out dev, out cap, out appRt))
+                        continue;
+                    if (!string.Equals(at, oldPanToken, StringComparison.Ordinal))
+                        continue;
+                    if (!string.IsNullOrEmpty(newAccess))
+                        at = newAccess;
+                    if (fromWeb)
+                    {
+                        if (!string.IsNullOrEmpty(newRefresh))
+                            rt = newRefresh;
+                    }
+                    else
+                    {
+                        if (!string.IsNullOrEmpty(newRefresh))
+                            appRt = newRefresh;
+                    }
+                    string updated = XunleiProtocol.BuildRecord(at, rt, sub, dev, cap, appRt);
+                    Save(p.Key, p.Nick, updated, (int)PanKind.Xunlei, p.AccountId);
+                    return true;
+                }
+            }
+            catch
+            {
+                // 写回失败由调用方走主账号兜底
+            }
+            return false;
+        }
+
+        /// <summary>标记账号可用状态（账号库持久化；界面账号列表据此显示「登录已失效」）。</summary>
+        public static void MarkState(int panKind, string key, AccountState state)
+        {
+            if (string.IsNullOrEmpty(key))
+                return;
+            try { AccountMirror.MirrorSetState((PanKind)panKind, key, state); }
+            catch
+            {
+                // 状态标记失败不影响主流程
+            }
         }
 
         /// <summary>按（网盘, 标识）取一个档案（含已解密的 cookie）。</summary>
@@ -1074,6 +1182,8 @@ namespace GeZi
                         }
                     }
                     catch (Exception ex) { LogRemoveFailure(panKind, key, ex); }
+                    // 2026-12-31：带来源路径删除时也要清账号库记录与密钥，否则库里还留着幽灵账号。
+                    AccountMirror.MirrorRemove((PanKind)panKind, key);
                 }
                 if (wasPrimary)
                 {
@@ -1232,21 +1342,22 @@ namespace GeZi
                 try
                 {
                     string kindDir = KindDirPath(panKind);
-                    if (!Directory.Exists(kindDir))
-                        return;
-                    foreach (var f in Directory.GetFiles(kindDir, "*.xml"))
+                    if (Directory.Exists(kindDir))
                     {
-                        var o = LoadRaw(f);
-                        if (o == null || string.IsNullOrEmpty(o.Key))
-                            continue;
-                        bool want = string.Equals(o.Key, key, StringComparison.OrdinalIgnoreCase);
-                        if (o.IsPrimary == want)
-                            continue;
-                        o.IsPrimary = want;
-                        WriteRaw(f, o);
+                        foreach (var f in Directory.GetFiles(kindDir, "*.xml"))
+                        {
+                            var o = LoadRaw(f);
+                            if (o == null || string.IsNullOrEmpty(o.Key))
+                                continue;
+                            bool want = string.Equals(o.Key, key, StringComparison.OrdinalIgnoreCase);
+                            if (o.IsPrimary == want)
+                                continue;
+                            o.IsPrimary = want;
+                            WriteRaw(f, o);
+                        }
                     }
 
-                    // 镜像：库主账号标记同切。
+                    // 镜像：库主账号标记同切（XML 不存在时也要切，账号库才是读路径）。
                     AccountMirror.MirrorSetPrimary((PanKind)panKind, key);
                 }
                 catch (Exception ex)
@@ -1287,7 +1398,16 @@ namespace GeZi
                     string path = ProfilePath(panKind, key);
                     var p = LoadRaw(path);
                     if (p == null)
+                    {
+                        // 2026-12-31：XML 不在时账号库可能仍有这一行，直接改库。
+                        var repo = AccountMirror.InitializedRepository;
+                        if (repo != null && repo.Find((PanKind)panKind, key) != null)
+                        {
+                            AccountMirror.MirrorSetRemark((PanKind)panKind, key, (remark ?? "").Trim());
+                            return true;
+                        }
                         return false;
+                    }
                     p.Remark = (remark ?? "").Trim();
                     WriteRaw(path, p);
                     // 账号库优先读取，备注同样要镜像过去。

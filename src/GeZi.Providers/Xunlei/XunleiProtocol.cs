@@ -27,23 +27,43 @@ namespace GeZi.Providers.Xunlei
         public static string BuildRecord(string accessToken, string refreshToken,
             string sub, string deviceId, string captchaToken)
         {
-            return RecordPrefix
+            return BuildRecord(accessToken, refreshToken, sub, deviceId, captchaToken, "");
+        }
+
+        /// <summary>把网页/账号登录的字段打包成一条记录；第 6 段是账号登录的 refresh_token（旧记录没有该段）。</summary>
+        public static string BuildRecord(string accessToken, string refreshToken,
+            string sub, string deviceId, string captchaToken, string appRefreshToken)
+        {
+            string head = RecordPrefix
                 + Clean(accessToken) + "|"
                 + Clean(refreshToken) + "|"
                 + Clean(sub) + "|"
                 + Clean(deviceId) + "|"
                 + Clean(captchaToken);
+            string app = Clean(appRefreshToken);
+            return app.Length == 0 ? head : head + "|" + app;
         }
 
         /// <summary>拆开打包记录。不是记录（例如用户手动粘贴的裸 token）时返回 false， 由调用方按裸 token 处理。</summary>
         public static bool TryParseRecord(string text, out string accessToken,
             out string refreshToken, out string sub, out string deviceId, out string captchaToken)
         {
+            string ignored;
+            return TryParseRecord(text, out accessToken, out refreshToken, out sub,
+                out deviceId, out captchaToken, out ignored);
+        }
+
+        /// <summary>拆开打包记录（含第 6 段账号登录 refresh_token；旧记录该段为空）。</summary>
+        public static bool TryParseRecord(string text, out string accessToken,
+            out string refreshToken, out string sub, out string deviceId, out string captchaToken,
+            out string appRefreshToken)
+        {
             accessToken = "";
             refreshToken = "";
             sub = "";
             deviceId = "";
             captchaToken = "";
+            appRefreshToken = "";
 
             if (!IsRecord(text))
                 return false;
@@ -55,7 +75,70 @@ namespace GeZi.Providers.Xunlei
             if (parts.Length > 2) sub = parts[2];
             if (parts.Length > 3) deviceId = parts[3];
             if (parts.Length > 4) captchaToken = parts[4];
+            if (parts.Length > 5) appRefreshToken = parts[5];
             return true;
+        }
+
+        /// <summary>把网页设备号（wdi10.&lt;64hex&gt; / div101.&lt;64hex&gt;）或 App 设备号归一成 32 位小写 hex；认不出返回 null。</summary>
+        public static string NormalizeDeviceId(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+                return null;
+            string d = value.Trim();
+            if (d.Length == 0)
+                return null;
+            int dot = d.IndexOf('.');
+            if (dot > 0 && d.Length > 32)
+                d = d.Substring(dot + 1);
+            if (d.Length > 32)
+                d = d.Substring(0, 32);
+            d = d.ToLowerInvariant();
+            return IsIdentifier(d) ? d : null;
+        }
+
+        /// <summary>从 access_token 的 JWT payload 里取 aud（client_id）；不是 JWT 或没有 aud 返回空串。</summary>
+        public static string ReadJwtAudience(string token)
+        {
+            try
+            {
+                string t = token ?? "";
+                int d1 = t.IndexOf('.');
+                if (d1 < 0) return "";
+                int d2 = t.IndexOf('.', d1 + 1);
+                if (d2 < 0) return "";
+                string payload = t.Substring(d1 + 1, d2 - d1 - 1)
+                    .Replace('-', '+').Replace('_', '/');
+                int pad = payload.Length % 4;
+                if (pad == 2) payload += "==";
+                else if (pad == 3) payload += "=";
+                string json = Encoding.UTF8.GetString(Convert.FromBase64String(payload));
+                var obj = PanJson.Deserialize(json);
+                string aud = PanJson.AsString(PanJson.Get(obj, "aud"));
+                if (!string.IsNullOrEmpty(aud))
+                    return aud;
+                var arr = PanJson.AsArray(PanJson.Get(obj, "aud"));
+                if (arr != null && arr.Length > 0)
+                    return PanJson.AsString(arr[0]) ?? "";
+            }
+            catch
+            {
+                // 非 JWT / 编码异常：调用方按未知处理。
+            }
+            return "";
+        }
+
+        /// <summary>当前 pan_token 是否网页登录签发（aud = 网页 client_id）。</summary>
+        public static bool IsWebToken(string token)
+        {
+            return string.Equals(ReadJwtAudience(token), XunleiConstants.WebClientId,
+                StringComparison.Ordinal);
+        }
+
+        /// <summary>当前 pan_token 是否账号登录签发（aud = App client_id）。</summary>
+        public static bool IsAppToken(string token)
+        {
+            return string.Equals(ReadJwtAudience(token), XunleiConstants.AppClientId,
+                StringComparison.Ordinal);
         }
 
         /// <summary>去掉会破坏打包格式的字符（换行与分隔符本身）。</summary>

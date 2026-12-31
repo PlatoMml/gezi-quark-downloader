@@ -511,6 +511,7 @@ namespace GeZi
             texts.Children.Add(nameLine);
             string sub;
             if (acc.CredentialUnreadable) sub = "凭据已失效 · 请重新登录";
+            else if (acc.State == AccountState.NeedsRelogin) sub = "登录已失效 · 请重新登录";
             else if (isCurrent) sub = "主账号";   // 「使用中」已经在名字旁边了，这里不重复
             else if (isPrimary) sub = "主账号";   // 这家网盘下次切过去就用它
             else if (acc.LastUsedUtc > DateTime.MinValue)
@@ -615,9 +616,9 @@ namespace GeZi
                 try
                 {
                     if (LinkRoutePolicy.IsProviderKind(accKind))
-                        await ApplyProviderLoginAsync(accKind, acc.Cookie, true);
+                        await ApplyProviderLoginAsync(accKind, acc.Cookie, true, accountKey: acc.Key);
                     else
-                        await ApplyLoginAsync(acc.Cookie, accKind);
+                        await ApplyLoginAsync(acc.Cookie, accKind, accountKey: acc.Key);
                 }
                 catch (Exception ex)
                 {

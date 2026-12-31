@@ -6,6 +6,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Net.Http;
 using System.Reflection;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using GeZi.Core.Api;
@@ -98,6 +99,11 @@ namespace GeZi.SelfTest
             Run("xunlei_captcha_retry", TestXunleiCaptchaRetry);
             Run("xunlei_captcha_defer", TestXunleiDeferCaptcha);
             Run("xunlei_captcha_defer_401", TestXunleiDeferCaptchaAfter401);
+            Run("xunlei_app_captcha_device", TestXunleiAppCaptchaDevice);
+            Run("xunlei_web_captcha_route", TestXunleiWebCaptchaRoute);
+            Run("xunlei_refresh_single_flight", TestXunleiRefreshSingleFlight);
+            Run("xunlei_refresh_auth_type", TestXunleiRefreshAuthType);
+            Run("xunlei_record_app_refresh", TestXunleiRecordAppRefresh);
                 Run("webview2_runtime", TestWebView2Runtime);
                 Run("uc_cookie_plausible", TestUcCookiePlausible);
                 Run("pan_login_state", TestPanLoginState);
@@ -1305,6 +1311,262 @@ namespace GeZi.SelfTest
                 Check("xl.defer_401_no_init", initReq == null,
                     initReq == null ? "" : initReq.Path);
             }
+        }
+
+        private static string FakeJwt(string aud, string sub)
+        {
+            string B64(string text)
+            {
+                return Convert.ToBase64String(Encoding.UTF8.GetBytes(text))
+                    .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            }
+            return B64("{\"alg\":\"none\"}") + "."
+                + B64("{\"aud\":\"" + aud + "\",\"sub\":\"" + sub + "\"}") + ".sig";
+        }
+
+        /// <summary>App token 的 pan 请求与 captcha/init 必须用同一个 32 位 hex 设备号。</summary>
+        private static void TestXunleiAppCaptchaDevice()
+        {
+            string appDev = "0123456789abcdef0123456789abcdef";
+            string webDev = "wdi10." + new string('a', 64);
+            string jwt = FakeJwt(XunleiConstants.AppClientId, "12345");
+            int aboutCalls = 0;
+
+            using (var server = new MockHttpServer(req =>
+            {
+                string path = req.Path ?? "";
+                if (path.IndexOf("/v1/shield/captcha/init", StringComparison.Ordinal) >= 0)
+                    return new MockHttpServer.MockResponse("{\"captcha_token\":\"FRESH-CAP\"}");
+                if (path.IndexOf("/drive/v1/about", StringComparison.Ordinal) >= 0)
+                {
+                    aboutCalls++;
+                    if (aboutCalls == 1)
+                        return new MockHttpServer.MockResponse(
+                            "{\"error\":\"captcha_required\",\"error_code\":3}");
+                    if (req.Header("x-captcha-token") != "FRESH-CAP")
+                        return new MockHttpServer.MockResponse("{\"error\":\"captcha_invalid\"}");
+                    return new MockHttpServer.MockResponse("{\"nick_name\":\"迅雷用户\"}");
+                }
+                return new MockHttpServer.MockResponse("{\"error\":\"unexpected\"}");
+            }))
+            {
+                using (var xl = new XunleiClient(jwt, null, server.BaseUrl, webDev, server.BaseUrl,
+                    null, null, appDev))
+                {
+                    var (ok, nick) = xl.ValidateAsync().GetAwaiter().GetResult();
+                    Check("xl.appcap.ok", ok, "ok=" + ok + " err=" + xl.LastError);
+                    Check("xl.appcap.nick", nick == "迅雷用户", nick ?? "null");
+                }
+
+                var initReq = server.Requests.Find(r =>
+                    r.Path.IndexOf("/v1/shield/captcha/init", StringComparison.Ordinal) >= 0);
+                Check("xl.appcap.init_device_body", initReq != null
+                    && initReq.Body.Contains("\"device_id\":\"" + appDev + "\""),
+                    initReq == null ? "no init" : initReq.Body);
+                Check("xl.appcap.init_device_header", initReq != null
+                    && initReq.Header("X-Device-Id") == appDev,
+                    initReq == null ? "no init" : initReq.Header("X-Device-Id"));
+
+                var aboutReqs = server.Requests.FindAll(r =>
+                    r.Path.IndexOf("/drive/v1/about", StringComparison.Ordinal) >= 0);
+                Check("xl.appcap.pan_device_header", aboutReqs.Count >= 2
+                    && aboutReqs.TrueForAll(r => r.Header("X-Device-Id") == appDev),
+                    aboutReqs.Count == 0 ? "no about" : aboutReqs[0].Header("X-Device-Id"));
+                Check("xl.appcap.pan_device_query", aboutReqs.Count >= 2
+                    && aboutReqs.TrueForAll(r => r.Path.Contains("device_id=" + appDev)),
+                    aboutReqs.Count == 0 ? "no about" : aboutReqs[0].Path);
+                Check("xl.appcap.pan_client_query", aboutReqs.Count >= 2
+                    && aboutReqs.TrueForAll(r => r.Path.Contains("client_id=" + XunleiConstants.AppClientId)),
+                    aboutReqs.Count == 0 ? "no about" : aboutReqs[0].Path);
+            }
+        }
+
+        /// <summary>网页 token 必须走网页验证码路线；App captcha 会被判 client_id not match。</summary>
+        private static void TestXunleiWebCaptchaRoute()
+        {
+            string webDev = "wdi10." + new string('d', 64);
+            string webJwt = FakeJwt(XunleiConstants.WebClientId, "12345");
+            int aboutCalls = 0;
+
+            using (var server = new MockHttpServer(req =>
+            {
+                string path = req.Path ?? "";
+                if (path.IndexOf("/v1/shield/captcha/init", StringComparison.Ordinal) >= 0)
+                    return new MockHttpServer.MockResponse("{\"captcha_token\":\"APP-CAP\"}");
+                if (path.IndexOf("/drive/v1/about", StringComparison.Ordinal) >= 0)
+                {
+                    aboutCalls++;
+                    if (aboutCalls == 1)
+                        return new MockHttpServer.MockResponse(
+                            "{\"error\":\"captcha_required\",\"error_code\":3}");
+                    if (req.Header("x-captcha-token") != "WEB-CAP")
+                        return new MockHttpServer.MockResponse(
+                            "{\"error\":\"captcha_invalid\",\"detail\":\"client_id not match\"}");
+                    return new MockHttpServer.MockResponse("{\"nick_name\":\"迅雷用户\"}");
+                }
+                return new MockHttpServer.MockResponse("{\"error\":\"unexpected\"}");
+            }))
+            {
+                using (var xl = new XunleiClient(webJwt, null, server.BaseUrl, webDev, server.BaseUrl,
+                    null, "WEB-RT", "0123456789abcdef0123456789abcdef"))
+                {
+                    xl.CaptchaRefresher = clientId =>
+                        Task.FromResult((clientId == XunleiConstants.WebClientId ? "WEB-CAP" : "", webDev, ""));
+                    var (ok, nick) = xl.ValidateAsync().GetAwaiter().GetResult();
+                    Check("xl.webcap.ok", ok, "ok=" + ok + " err=" + xl.LastError);
+                    Check("xl.webcap.nick", nick == "迅雷用户", nick ?? "null");
+                }
+
+                Check("xl.webcap.no_app_init", server.Requests.TrueForAll(r =>
+                    r.Path.IndexOf("/v1/shield/captcha/init", StringComparison.Ordinal) < 0));
+                var aboutReqs = server.Requests.FindAll(r =>
+                    r.Path.IndexOf("/drive/v1/about", StringComparison.Ordinal) >= 0);
+                Check("xl.webcap.header", aboutReqs.Count >= 2
+                    && aboutReqs[aboutReqs.Count - 1].Header("x-captcha-token") == "WEB-CAP");
+                Check("xl.webcap.device", aboutReqs.Count >= 2
+                    && aboutReqs[aboutReqs.Count - 1].Header("X-Device-Id") == webDev);
+            }
+        }
+
+        /// <summary>同一旧 refresh_token 的并发 401 只发一次刷新请求，两个客户端都拿到新令牌。</summary>
+        private static void TestXunleiRefreshSingleFlight()
+        {
+            XunleiTokenRenewer.ResetCache();
+            string appDev = "0123456789abcdef0123456789abcdef";
+            string jwt = FakeJwt(XunleiConstants.AppClientId, "12345");
+            int authCalls = 0;
+
+            using (var server = new MockHttpServer(req =>
+            {
+                string path = req.Path ?? "";
+                if (path.IndexOf("/v1/auth/token", StringComparison.Ordinal) >= 0)
+                {
+                    Interlocked.Increment(ref authCalls);
+                    Thread.Sleep(80);
+                    return new MockHttpServer.MockResponse(
+                        "{\"access_token\":\"NEW-TOKEN\",\"refresh_token\":\"NEW-RT\"}");
+                }
+                if (path.IndexOf("/drive/v1/about", StringComparison.Ordinal) >= 0)
+                {
+                    if (req.Header("Authorization") == "Bearer " + jwt)
+                        return new MockHttpServer.MockResponse("{\"error\":\"unauthorized\"}")
+                            .WithStatus(401);
+                    return new MockHttpServer.MockResponse("{\"nick_name\":\"迅雷用户\"}");
+                }
+                return new MockHttpServer.MockResponse("{\"error\":\"unexpected\"}");
+            }))
+            {
+                using (var a = new XunleiClient(jwt, null, server.BaseUrl, appDev, server.BaseUrl,
+                    "RT-OLD", null, appDev))
+                using (var b = new XunleiClient(jwt, null, server.BaseUrl, appDev, server.BaseUrl,
+                    "RT-OLD", null, appDev))
+                {
+                    var t1 = Task.Run(() => a.ValidateAsync());
+                    var t2 = Task.Run(() => b.ValidateAsync());
+                    Task.WaitAll(new Task[] { t1, t2 }, 15000);
+                    Check("xl.singleflight.a_ok", t1.IsCompleted && t1.Result.Item1,
+                        "err=" + a.LastError);
+                    Check("xl.singleflight.b_ok", t2.IsCompleted && t2.Result.Item1,
+                        "err=" + b.LastError);
+                    Check("xl.singleflight.auth_once", authCalls == 1, "authCalls=" + authCalls);
+                    Check("xl.singleflight.a_token", a.PanToken == "NEW-TOKEN", a.PanToken);
+                    Check("xl.singleflight.b_token", b.PanToken == "NEW-TOKEN", b.PanToken);
+                }
+            }
+            XunleiTokenRenewer.ResetCache();
+        }
+
+        /// <summary>网页 token 只用网页 OAuth 刷新，账号 token 只用账号 OAuth 刷新。</summary>
+        private static void TestXunleiRefreshAuthType()
+        {
+            XunleiTokenRenewer.ResetCache();
+            string appDev = "0123456789abcdef0123456789abcdef";
+            string webDev = "wdi10." + new string('b', 64);
+            string webJwt = FakeJwt(XunleiConstants.WebClientId, "12345");
+            string appJwt = FakeJwt(XunleiConstants.AppClientId, "12345");
+
+            using (var server = new MockHttpServer(req =>
+            {
+                string path = req.Path ?? "";
+                if (path.IndexOf("/v1/auth/token", StringComparison.Ordinal) >= 0)
+                    return new MockHttpServer.MockResponse(
+                        "{\"access_token\":\"NEW-TOKEN\",\"refresh_token\":\"NEW-RT\"}");
+                return new MockHttpServer.MockResponse("{\"error\":\"unexpected\"}");
+            }))
+            {
+                var webOutcome = XunleiTokenRenewer.RenewAsync(new XunleiRefreshRequest
+                {
+                    PanToken = webJwt,
+                    AppRefreshToken = "APP-RT",
+                    WebRefreshToken = "WEB-RT",
+                    AppDeviceId = appDev,
+                    WebDeviceId = webDev,
+                    AuthBase = server.BaseUrl,
+                }).GetAwaiter().GetResult();
+                Check("xl.authtype.web_ok", webOutcome != null && webOutcome.Ok && webOutcome.FromWeb,
+                    webOutcome == null ? "null" : webOutcome.Error);
+                Check("xl.authtype.web_rt", webOutcome != null && webOutcome.RefreshToken == "NEW-RT",
+                    webOutcome == null ? "null" : webOutcome.RefreshToken);
+
+                var appOutcome = XunleiTokenRenewer.RenewAsync(new XunleiRefreshRequest
+                {
+                    PanToken = appJwt,
+                    AppRefreshToken = "APP-RT",
+                    WebRefreshToken = "WEB-RT",
+                    AppDeviceId = appDev,
+                    WebDeviceId = webDev,
+                    AuthBase = server.BaseUrl,
+                }).GetAwaiter().GetResult();
+                Check("xl.authtype.app_ok", appOutcome != null && appOutcome.Ok && !appOutcome.FromWeb,
+                    appOutcome == null ? "null" : appOutcome.Error);
+
+                var authReqs = server.Requests.FindAll(r =>
+                    r.Path.IndexOf("/v1/auth/token", StringComparison.Ordinal) >= 0);
+                Check("xl.authtype.two_calls", authReqs.Count == 2, "calls=" + authReqs.Count);
+                if (authReqs.Count >= 2)
+                {
+                    var webReq = authReqs[0];
+                    var appReq = authReqs[1];
+                    Check("xl.authtype.web_json", webReq.Body.Contains("\"client_id\":\""
+                        + XunleiConstants.WebClientId + "\"")
+                        && webReq.Body.Contains("\"refresh_token\":\"WEB-RT\"")
+                        && webReq.Body.IndexOf("client_secret", StringComparison.Ordinal) < 0,
+                        webReq.Body);
+                    Check("xl.authtype.web_device", webReq.Header("X-Device-Id") == new string('b', 32),
+                        webReq.Header("X-Device-Id"));
+                    Check("xl.authtype.app_form", appReq.Body.Contains("client_id="
+                        + XunleiConstants.AppClientId)
+                        && appReq.Body.Contains("refresh_token=APP-RT"),
+                        appReq.Body);
+                    Check("xl.authtype.app_device", appReq.Header("X-Device-Id") == appDev,
+                        appReq.Header("X-Device-Id"));
+                }
+            }
+            XunleiTokenRenewer.ResetCache();
+        }
+
+        /// <summary>打包记录第 6 段账号 refresh_token、设备号归一与 JWT aud 解析。</summary>
+        private static void TestXunleiRecordAppRefresh()
+        {
+            string rec = XunleiProtocol.BuildRecord("AT", "WRT", "SUB", "DEV", "CAP", "ART");
+            string at, rt, sub, dev, cap, appRt;
+            Check("xl.rec6.parse", XunleiProtocol.TryParseRecord(rec, out at, out rt, out sub,
+                out dev, out cap, out appRt)
+                && at == "AT" && rt == "WRT" && sub == "SUB" && dev == "DEV"
+                && cap == "CAP" && appRt == "ART", rec);
+            Check("xl.rec5.compat", XunleiProtocol.TryParseRecord(
+                XunleiProtocol.BuildRecord("AT", "WRT", "SUB", "DEV", "CAP"),
+                out at, out rt, out sub, out dev, out cap)
+                && at == "AT" && rt == "WRT" && sub == "SUB" && dev == "DEV" && cap == "CAP");
+            Check("xl.device.normalize_web",
+                XunleiProtocol.NormalizeDeviceId("wdi10." + new string('c', 64)) == new string('c', 32));
+            Check("xl.device.normalize_hex",
+                XunleiProtocol.NormalizeDeviceId(new string('D', 32)) == new string('d', 32));
+            Check("xl.device.normalize_bad", XunleiProtocol.NormalizeDeviceId("not-a-device") == null);
+            Check("xl.jwt.aud_web", XunleiProtocol.IsWebToken(
+                FakeJwt(XunleiConstants.WebClientId, "1")));
+            Check("xl.jwt.aud_app", XunleiProtocol.IsAppToken(
+                FakeJwt(XunleiConstants.AppClientId, "1")));
         }
 
         /// <summary>迅雷契约测试：验证 x-captcha-token 与 Authorization 头， 以及从 web_content_link / medias[].link.url 两处取直链的能力。</summary>
@@ -8066,6 +8328,12 @@ namespace GeZi.SelfTest
                     string rotated = repo.ReadSecret(PanKind.Quark, "u1") ?? "";
                     Check("account_repo.rotate", rotated.IndexOf("zzz", StringComparison.Ordinal) >= 0);
 
+                    var stateRec = repo.Find(PanKind.Quark, "u2");
+                    stateRec.State = AccountState.NeedsRelogin;
+                    repo.Upsert(stateRec, null);
+                    Check("account_repo.state_saved",
+                        repo.Find(PanKind.Quark, "u2").State == AccountState.NeedsRelogin);
+
                     repo.Remove(PanKind.Quark, "u1");
                     Check("account_repo.remove", repo.Count == 1 && repo.Find(PanKind.Quark, "u1") == null);
                     Check("account_repo.remove_secret", repo.ReadSecret(PanKind.Quark, "u1") == null);
@@ -8075,6 +8343,8 @@ namespace GeZi.SelfTest
                 {
                     Check("account_repo.reopen", repo2.Count == 1 && repo2.Find(PanKind.Quark, "u2") != null);
                     Check("account_repo.reopen_secret", repo2.ReadSecret(PanKind.Quark, "u2") == ucCookie);
+                    Check("account_repo.reopen_state",
+                        repo2.Find(PanKind.Quark, "u2").State == AccountState.NeedsRelogin);
                 }
             }
             finally
@@ -8166,6 +8436,15 @@ namespace GeZi.SelfTest
                 chain.Delete(reference);
                 Check("vault.chain.delete", !dpapi.TryGet(reference, out got));
 
+                // 旧凭据管理器条目（写不进新长凭证）不能盖住 DPAPI 里的新值。
+                var stale = new StaleVault("旧短凭证");
+                var chain2 = new ChainedSecretVault(new ISecretVault[] { stale, dpapi });
+                Check("vault.chain.prefer_new", dpapi.Set(reference, "新长凭证")
+                    && chain2.TryGet(reference, out got) && got == "新长凭证");
+                Check("vault.chain.set_clears_stale", chain2.Set(reference, "再新长凭证")
+                    && stale.Cleared && chain2.TryGet(reference, out got) && got == "再新长凭证");
+                chain2.Delete(reference);
+
                 // 只验超长被拒，不写用户凭据管理器
                 var credman = new WindowsCredentialVault();
                 Check("vault.credman.oversize_rejected",
@@ -8190,6 +8469,22 @@ namespace GeZi.SelfTest
             public bool TryGet(string reference, out string secret) { secret = null; return false; }
             public bool Set(string reference, string secret) { return false; }
             public void Delete(string reference) { }
+        }
+
+        /// <summary>模拟 Windows 凭据管理器：旧短值还在，新长值写不进去。</summary>
+        private sealed class StaleVault : ISecretVault
+        {
+            private string _value;
+            public bool Cleared;
+            public StaleVault(string stale) { _value = stale; }
+            public string Name { get { return "stale"; } }
+            public bool TryGet(string reference, out string secret)
+            {
+                secret = _value;
+                return !string.IsNullOrEmpty(_value);
+            }
+            public bool Set(string reference, string secret) { return false; }
+            public void Delete(string reference) { _value = null; Cleared = true; }
         }
 
         /// <summary>更新包附件名的识别规则（2026-11-15）。</summary>

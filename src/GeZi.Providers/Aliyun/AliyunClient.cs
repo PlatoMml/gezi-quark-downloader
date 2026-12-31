@@ -39,10 +39,6 @@ namespace GeZi.Providers.Aliyun
         private string _avatarUrl = "";
         private DateTime _accessTokenExpiresAt = DateTime.MinValue;
 
-        /// <summary>换 access_token 的互斥闸门。</summary>
-        private readonly System.Threading.SemaphoreSlim _tokenGate =
-            new System.Threading.SemaphoreSlim(1, 1);
-
         /// <summary>网页直接给出的短期 access_token。</summary>
         private readonly string _webAccessToken;
 
@@ -194,6 +190,9 @@ namespace GeZi.Providers.Aliyun
 
         /// <summary>设备身份（device_id + 私钥）**首次生成**时的回调。</summary>
         public static Action<string, string> DeviceIdentityCreated { get; set; }
+
+        /// <summary>2026-12-31：refresh_token 轮换回调（旧 refresh_token, 新 refresh_token），宿主据此立刻落盘并写回对应账号行。</summary>
+        public static Action<string, string> TokenRenewed { get; set; }
 
         /// <summary>当前 refresh_token（用于持久化；调用方负责加密）。</summary>
         /// <summary>当前短期 access_token（供界面/持久化读取，可能为空）。</summary>

@@ -17,6 +17,30 @@ namespace GeZi.Providers.PikPak
     /// <summary>PikPak 客户端（Bearer + 设备指纹 + captcha_sign）。</summary>
     public sealed class PikPakClient : IPanProvider, IPanLoginStateSource, IPanShareSaver, IPanLegacyTempCleaner
     {
+        private sealed class RefreshCacheEntry
+        {
+            public string AccessToken = "";
+            public string RefreshToken = "";
+            public string UserId = "";
+            public DateTime ExpiresUtc;
+        }
+
+        private static readonly SemaphoreSlim RefreshGate = new SemaphoreSlim(1, 1);
+        private static readonly Dictionary<string, RefreshCacheEntry> RefreshCache =
+            new Dictionary<string, RefreshCacheEntry>(StringComparer.Ordinal);
+
+        private static string RefreshKey(string token)
+        {
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            {
+                byte[] h = sha.ComputeHash(Encoding.UTF8.GetBytes(token ?? ""));
+                var sb = new StringBuilder(h.Length * 2);
+                foreach (byte b in h)
+                    sb.Append(b.ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
         private const string ApiBase = "https://api-drive.mypikpak.com";
         private const string UserBase = "https://user.mypikpak.com";
         private const string ClientId = "YNxT9w7GMdWvEOKa";
@@ -71,6 +95,9 @@ namespace GeZi.Providers.PikPak
 
         /// <summary>2026-12-26：PikPak 令牌诊断日志（刷新响应是否返回新 refresh_token、指纹、耗时、错误码），宿主挂到 LogDetail。</summary>
         public static Action<string> Diag;
+
+        /// <summary>2026-12-31：refresh_token 轮换回调（旧打包串, 新打包串），宿主据此立刻落盘并写回对应账号行。</summary>
+        public static Action<string, string> TokenRenewed { get; set; }
 
         private static void NotifyDiag(string msg)
         {
@@ -177,7 +204,6 @@ namespace GeZi.Providers.PikPak
         private string _nick = "";
         private string _lastError = "";
         private PanLoginState _loginState = PanLoginState.Unknown("尚未校验");
-        private readonly SemaphoreSlim _refreshGate = new SemaphoreSlim(1, 1);
         private readonly Dictionary<string, string> _shareTokens =
             new Dictionary<string, string>(StringComparer.Ordinal);
         private bool _disposed;
@@ -296,13 +322,27 @@ namespace GeZi.Providers.PikPak
 
         private async Task RefreshAsync(CancellationToken cancel)
         {
-            await _refreshGate.WaitAsync(cancel);
+            await RefreshGate.WaitAsync(cancel);
             try
             {
                 if (!string.IsNullOrEmpty(_accessToken) && DateTime.UtcNow < _accessExpiresAt)
                     return;
                 if (string.IsNullOrEmpty(_refreshToken))
                     throw new QuarkApiException("PikPak 未登录", "401");
+                string oldFull = CurrentRefreshToken;
+                RefreshCacheEntry cached;
+                if (!string.IsNullOrEmpty(oldFull)
+                    && RefreshCache.TryGetValue(RefreshKey(oldFull), out cached)
+                    && cached != null && DateTime.UtcNow < cached.ExpiresUtc)
+                {
+                    _accessToken = cached.AccessToken;
+                    if (!string.IsNullOrEmpty(cached.RefreshToken))
+                        _refreshToken = cached.RefreshToken;
+                    _accessExpiresAt = cached.ExpiresUtc;
+                    if (!string.IsNullOrEmpty(cached.UserId))
+                        _userId = cached.UserId;
+                    return;
+                }
                 string oldRt = _refreshToken;
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 var tokenBody = new Dictionary<string, object>
@@ -347,6 +387,26 @@ namespace GeZi.Providers.PikPak
                 _accessExpiresAt = DateTime.UtcNow.AddSeconds(Math.Max(60, exp - 60));
                 _userId = PanJson.AsString(PanJson.Get(obj, "sub"))
                           ?? PanJson.AsString(PanJson.Get(obj, "user_id")) ?? _userId;
+                string newFull = CurrentRefreshToken;
+                if (!string.IsNullOrEmpty(rotated)
+                    && !string.Equals(oldFull, newFull, StringComparison.Ordinal))
+                {
+                    var cb = TokenRenewed;
+                    if (cb != null)
+                    {
+                        try { cb(oldFull, newFull); } catch { /* 落盘失败不影响本次已换到的令牌 */ }
+                    }
+                }
+                if (!string.IsNullOrEmpty(oldFull))
+                {
+                    RefreshCache[RefreshKey(oldFull)] = new RefreshCacheEntry
+                    {
+                        AccessToken = _accessToken,
+                        RefreshToken = _refreshToken ?? "",
+                        UserId = _userId ?? "",
+                        ExpiresUtc = _accessExpiresAt,
+                    };
+                }
                 var respDict = PanJson.AsDict(obj);
                 string respKeys = respDict != null ? string.Join(",", respDict.Keys) : "?";
                 string rotatedState = string.IsNullOrEmpty(rotated) ? "无"
@@ -362,7 +422,7 @@ namespace GeZi.Providers.PikPak
             }
             finally
             {
-                _refreshGate.Release();
+                try { RefreshGate.Release(); } catch { /* 刷新闸门释放失败不能覆盖已换到的令牌 */ }
             }
         }
 
@@ -1013,7 +1073,6 @@ namespace GeZi.Providers.PikPak
             _disposed = true;
             _http.Dispose();
             _handler.Dispose();
-            _refreshGate.Dispose();
         }
     }
 }

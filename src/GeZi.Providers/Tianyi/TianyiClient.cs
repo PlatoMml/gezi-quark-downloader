@@ -23,8 +23,9 @@ namespace GeZi.Providers.Tianyi
         private const string RootFolder = "-11";
 
         /// <summary>2026-12-26：天翼服务端会在响应里轮换 COOKIE_LOGIN_USER/JSESSIONID（Set-Cookie），
-        /// 不写回旧 Cookie 很快 InvalidSessionKey（实测登录后 13 分钟就作废）。回调参数是合并后的新 Cookie 串。</summary>
-        public static Action<string> CookieUpdated;
+        /// 不写回旧 Cookie 很快 InvalidSessionKey（实测登录后 13 分钟就作废）。
+        /// 2026-12-31：回调带（旧 Cookie, 新 Cookie），宿主据此写回本次请求所用 Cookie 所属的那一行。</summary>
+        public static Action<string, string> CookieUpdated;
 
         private readonly HttpClient _http;
         private readonly HttpClientHandler _handler;
@@ -213,11 +214,12 @@ namespace GeZi.Providers.Tianyi
                 string merged = sb.ToString();
                 if (string.Equals(merged, _cookie, StringComparison.Ordinal))
                     return;
+                string oldCookie = _cookie;
                 _cookie = merged;
                 var cb = CookieUpdated;
                 if (cb != null)
                 {
-                    try { cb(merged); } catch { /* 落盘失败不影响本次请求 */ }
+                    try { cb(oldCookie, merged); } catch { /* 落盘失败不影响本次请求 */ }
                 }
             }
             catch

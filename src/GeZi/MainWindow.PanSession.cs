@@ -22,6 +22,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;   // RenderTargetBitmap（主题切换的双快照）
 using System.Windows.Threading;
 using GeZi.Core.Api;
+using GeZi.Core.Accounts;
 using GeZi.DownloadEngine;
 using GeZi.Core.Models;
 using GeZi.Core.Support;
@@ -630,6 +631,7 @@ namespace GeZi
                     string nick = "";
                     string avatar = "";
                     string accountKey = "";
+                    PanLoginState lastState = null;
                     if (LinkRoutePolicy.ChannelOf(kind) == LinkChannel.QuarkLike)
                     {
                         // 2026-12-26：账号库优先（凭证只在账号库、配置字段为空时旧版拿空串校验必败）。
@@ -643,6 +645,7 @@ namespace GeZi
                             nick = r.Item2;
                             avatar = c.AvatarUrl ?? "";
                             accountKey = c.AccountSig ?? "";
+                            lastState = c.LoginState;
                         }
                         catch
                         {
@@ -680,6 +683,7 @@ namespace GeZi
                             nick = r.Item2;
                             avatar = p.AvatarUrl ?? "";
                             accountKey = p.AccountId ?? "";
+                            lastState = (p as IPanLoginStateSource)?.LoginState;
                         }
                         catch
                         {
@@ -699,6 +703,9 @@ namespace GeZi
                     {
                         _panAccount.PanLive[kind] = true;
                         _panAccount.PanNeedRenew.Remove(kind);
+                        // 2026-12-31：账号状态持久化——实测通过即恢复 Ok。
+                        try { AccountStore.MarkState((int)kind, PrimaryKeyOf(kind), AccountState.Ok); }
+                        catch { /* 状态标记失败不影响登录态 */ }
                         // 通过⇒撤「已过期」红字（ShowLoginExpired）。
                         if (kind == _panAccount.ActiveKind)
                             _panAccount.LoginExpired = false;
@@ -731,6 +738,12 @@ namespace GeZi
                     {
                         // 🚨验证失败须撤在线标记。
                         _panAccount.PanLive[kind] = false;
+                        // 2026-12-31：只有服务端明确判失效才持久化 NeedsRelogin；网络/风控/未知不标。
+                        if (lastState != null && lastState.NeedsRelogin)
+                        {
+                            try { AccountStore.MarkState((int)kind, PrimaryKeyOf(kind), AccountState.NeedsRelogin); }
+                            catch { /* 状态标记失败不影响后续续期 */ }
+                        }
                         LogDetail(PanUrlParser.DisplayNameOf(kind)
                             + " 登录态实测未通过（凭证可能已过期，解析时会用保存的凭证现建客户端）。");
 

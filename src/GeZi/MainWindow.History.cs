@@ -361,8 +361,8 @@ namespace GeZi
                         // 2026-12-26：账号库优先；打包记录（xlrec:）取其中的 access_token。
                         string raw = PanCredentialFor(PanKind.Xunlei) ?? "";
                         string token = raw;
-                        string recAt, recRt, recSub, recDev, recCap;
-                        if (XunleiProtocol.TryParseRecord(raw, out recAt, out recRt, out recSub, out recDev, out recCap))
+                        string recAt, recRt, recSub, recDev, recCap, recAppRt;
+                        if (XunleiProtocol.TryParseRecord(raw, out recAt, out recRt, out recSub, out recDev, out recCap, out recAppRt))
                             token = recAt ?? "";
                         else if (raw.StartsWith("xlrt:", StringComparison.Ordinal))
                             token = "";
@@ -373,10 +373,12 @@ namespace GeZi
                             ? recDev : _settings.XunleiDeviceId;
                         string cap = !string.IsNullOrEmpty(recCap)
                             ? recCap : _settings.XunleiCaptchaToken;
+                        string appRt = !string.IsNullOrEmpty(recAppRt)
+                            ? recAppRt : _settings.XunleiRefreshToken;
                         return AttachXunleiCaptcha(
                             new XunleiClient(token, cap, null,
                                 dev,
-                                null, _settings.XunleiRefreshToken, webRt,
+                                null, appRt, webRt,
                                 EnsureXunleiAppDeviceId()));
                     }
                 case PanKind.C139:

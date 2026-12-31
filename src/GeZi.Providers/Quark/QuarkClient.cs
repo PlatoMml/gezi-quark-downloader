@@ -183,6 +183,7 @@ namespace GeZi.Providers.Quark
             if (json != null)
                 headers["Content-Type"] = "application/json;charset=UTF-8";
 
+            string cookieBefore = CookieStr;
             OpenSslTls.Response resp;
             try
             {
@@ -214,6 +215,8 @@ namespace GeZi.Providers.Quark
                     continue;
                 _session.SetCookie(c.Key, c.Value);
             }
+            if (!string.Equals(cookieBefore, CookieStr, StringComparison.Ordinal))
+                RaiseCookieChanged(cookieBefore);
 
             try
             {
@@ -271,6 +274,7 @@ namespace GeZi.Providers.Quark
                             token).ConfigureAwait(false);
 
                     // 会话层负责：补全标准浏览器请求头、节流、对 5xx/408/429 指数退避重试
+                    string cookieBefore = CookieStr;
                     using (var resp = await _session.SendWithRetryAsync(() =>
                     {
                         var req = new HttpRequestMessage(method, url);
@@ -285,6 +289,8 @@ namespace GeZi.Providers.Quark
                     }, 3, token).ConfigureAwait(false))
                     {
                         string raw = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        if (!string.Equals(cookieBefore, CookieStr, StringComparison.Ordinal))
+                            RaiseCookieChanged(cookieBefore);
                         try
                         {
                             return Deserialize(raw);

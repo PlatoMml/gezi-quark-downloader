@@ -66,18 +66,28 @@ namespace GeZi
                     {
                         if (_settings == null)
                             return;
-                        _settings.XunleiPanToken = access;
-                        if (!string.IsNullOrEmpty(refresh))
+                        string oldPan = xunlei.LastRenewedOldPanToken ?? "";
+                        bool settingsOwns = string.IsNullOrEmpty(oldPan)
+                            || string.Equals(_settings.XunleiPanToken, oldPan, StringComparison.Ordinal);
+                        if (settingsOwns)
                         {
-                            if (fromWeb)
-                                _settings.XunleiWebRefreshToken = refresh;
-                            else
-                                _settings.XunleiRefreshToken = refresh;
+                            _settings.XunleiPanToken = access;
+                            if (!string.IsNullOrEmpty(refresh))
+                            {
+                                if (fromWeb)
+                                    _settings.XunleiWebRefreshToken = refresh;
+                                else
+                                    _settings.XunleiRefreshToken = refresh;
+                            }
+                            SettingsStore.Save(_settings);
                         }
-                        SettingsStore.Save(_settings);
                         // 2026-12-30：账号库优先于 settings；只写 settings 会让账号库停在旧
                         // access_token，下次启动仍拿旧 token 校验。这里同步写回账号库。
-                        MirrorXunleiSecret(access);
+                        // 2026-12-31：按旧 pan_token 找到它所属的那一行，避免非主账号续期覆盖主账号。
+                        bool updatedRow = !string.IsNullOrEmpty(oldPan)
+                            && AccountStore.UpdateXunleiSecretByOldPan(oldPan, access, refresh, fromWeb);
+                        if (!updatedRow)
+                            MirrorXunleiSecret(access);
                         LogDetail("迅雷令牌已在请求中自动续期并保存");
                     }
                     catch (Exception ex)

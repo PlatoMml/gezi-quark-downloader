@@ -213,12 +213,14 @@ namespace GeZi
         /// <summary>拆开迅雷内嵌登录返回的打包记录，把 refresh_token / sub / device_id / captcha_token 分别存进设置，只把 access_token 交给界面与登录流程。</summary>
         private string ConsumeXunleiRecord(string record)
         {
-            string at, rt, sub, dev, cap;
-            if (!XunleiProtocol.TryParseRecord(record, out at, out rt, out sub, out dev, out cap))
+            string at, rt, sub, dev, cap, appRt;
+            if (!XunleiProtocol.TryParseRecord(record, out at, out rt, out sub, out dev, out cap, out appRt))
                 return record;
 
             if (!string.IsNullOrEmpty(rt))
                 _settings.XunleiWebRefreshToken = rt;
+            if (!string.IsNullOrEmpty(appRt))
+                _settings.XunleiRefreshToken = appRt;
             if (!string.IsNullOrEmpty(sub))
                 _settings.XunleiWebSub = sub;
             if (!string.IsNullOrEmpty(dev))

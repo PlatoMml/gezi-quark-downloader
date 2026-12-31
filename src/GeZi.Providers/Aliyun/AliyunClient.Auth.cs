@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
 using System.Text;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using GeZi.Core.Models;
@@ -18,6 +19,30 @@ namespace GeZi.Providers.Aliyun
 {
     public sealed partial class AliyunClient : IPanProvider, IPanLoginStateSource
 {
+        private sealed class RefreshCacheEntry
+        {
+            public string AccessToken = "";
+            public string RefreshToken = "";
+            public string DriveId = "";
+            public DateTime ExpiresUtc;
+        }
+
+        private static readonly SemaphoreSlim RefreshGate = new SemaphoreSlim(1, 1);
+        private static readonly Dictionary<string, RefreshCacheEntry> RefreshCache =
+            new Dictionary<string, RefreshCacheEntry>(StringComparer.Ordinal);
+
+        private static string RefreshKey(string refreshToken)
+        {
+            using (var sha = SHA256.Create())
+            {
+                byte[] h = sha.ComputeHash(Encoding.UTF8.GetBytes(refreshToken ?? ""));
+                var sb = new StringBuilder(h.Length * 2);
+                foreach (byte b in h)
+                    sb.Append(b.ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
         /// <summary>列目录 / 取直链应当使用的 drive_id：资源盘优先，取不到才回退备份盘。</summary>
         private string OwnDriveId
         {
@@ -76,15 +101,29 @@ namespace GeZi.Providers.Aliyun
                 throw new QuarkApiException("阿里云盘未登录：缺少 refresh_token。");
             }
 
-            // 并发换 token 会互相踩（refresh_token 单次有效），必须串行化。
-            await _tokenGate.WaitAsync(cancel).ConfigureAwait(false);
-            bool entered = true;
-
+            // 并发换 token 会互相踩（refresh_token 单次有效），必须全局串行化；
+            // 同一旧 refresh_token 的其它实例直接复用第一次换到的结果。
+            await RefreshGate.WaitAsync(cancel).ConfigureAwait(false);
             try
             {
                 // 双重检查：等闸门期间可能已经有别的调用换好了。
                 if (!string.IsNullOrEmpty(_accessToken) && DateTime.UtcNow < _accessTokenExpiresAt)
                     return;
+
+                string oldRefresh = _refreshToken ?? "";
+                RefreshCacheEntry cached;
+                if (!string.IsNullOrEmpty(oldRefresh)
+                    && RefreshCache.TryGetValue(RefreshKey(oldRefresh), out cached)
+                    && cached != null && DateTime.UtcNow < cached.ExpiresUtc)
+                {
+                    _accessToken = cached.AccessToken;
+                    if (!string.IsNullOrEmpty(cached.RefreshToken))
+                        _refreshToken = cached.RefreshToken;
+                    if (!string.IsNullOrEmpty(cached.DriveId))
+                        _driveId = cached.DriveId;
+                    _accessTokenExpiresAt = cached.ExpiresUtc;
+                    return;
+                }
 
                 object res = null;
                 string lastError = null;
@@ -153,6 +192,15 @@ namespace GeZi.Providers.Aliyun
                 string rotated = PanJson.AsString(PanJson.Get(res, "refresh_token"));
                 if (!string.IsNullOrEmpty(rotated))
                     _refreshToken = rotated;
+                if (!string.IsNullOrEmpty(rotated)
+                    && !string.Equals(oldRefresh, rotated, StringComparison.Ordinal))
+                {
+                    var cb = TokenRenewed;
+                    if (cb != null)
+                    {
+                        try { cb(oldRefresh, rotated); } catch { /* 落盘失败不影响本次已换到的令牌 */ }
+                    }
+                }
 
                 string driveId = PanJson.AsString(PanJson.Get(res, "default_drive_id"));
                 if (!string.IsNullOrEmpty(driveId))
@@ -163,13 +211,21 @@ namespace GeZi.Providers.Aliyun
                 _accessTokenExpiresAt = expiresIn > 300
                     ? DateTime.UtcNow.AddSeconds(expiresIn - 300)
                     : DateTime.UtcNow.AddSeconds(60);
+
+                if (!string.IsNullOrEmpty(oldRefresh))
+                {
+                    RefreshCache[RefreshKey(oldRefresh)] = new RefreshCacheEntry
+                    {
+                        AccessToken = _accessToken,
+                        RefreshToken = _refreshToken ?? "",
+                        DriveId = _driveId ?? "",
+                        ExpiresUtc = _accessTokenExpiresAt,
+                    };
+                }
             }
             finally
             {
-                if (entered)
-                {
-                    try { _tokenGate.Release(); } catch { /* 取 token 的并发闸门：Release 失败（已满 / 已释放）不能覆盖 token 已刷新成功的结果。 */ }
-                }
+                try { RefreshGate.Release(); } catch { /* 取 token 的并发闸门：Release 失败（已满 / 已释放）不能覆盖 token 已刷新成功的结果。 */ }
             }
         }
 

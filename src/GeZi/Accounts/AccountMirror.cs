@@ -27,6 +27,18 @@ namespace GeZi
             get { return Ensure(); }
         }
 
+        /// <summary>已初始化的仓库实例；未初始化返回 null（镜像写用，避免在 AccountStore 锁内触发迁移死锁）。</summary>
+        public static IAccountRepository InitializedRepository
+        {
+            get
+            {
+                lock (Gate)
+                {
+                    return _initialized ? _repo : null;
+                }
+            }
+        }
+
         /// <summary>本机账号库路径（诊断用）。</summary>
         public static string DatabasePath
         {
@@ -83,7 +95,7 @@ namespace GeZi
             if (AccountStore.IsAvatarFromOtherPan(kind, avatarUrl))
                 avatarUrl = "";
 
-            var repo = Ensure();
+            var repo = InitializedRepository;
             if (repo == null)
                 return;
 
@@ -103,7 +115,9 @@ namespace GeZi
                     SecretRef = AccountRefs.For(kind, key),
                     CreatedUtc = existing != null ? existing.CreatedUtc : DateTime.UtcNow,
                     LastUsedUtc = DateTime.UtcNow,
-                    State = AccountState.Ok,
+                    State = string.IsNullOrEmpty(secret) && existing != null
+                        ? existing.State
+                        : AccountState.Ok,
                     AvatarUrl = !string.IsNullOrEmpty(avatarUrl)
                         ? avatarUrl
                         : (existing != null ? existing.AvatarUrl : ""),
@@ -124,7 +138,7 @@ namespace GeZi
             if (string.IsNullOrEmpty(key))
                 return;
 
-            var repo = Ensure();
+            var repo = InitializedRepository;
             if (repo == null)
                 return;
 
@@ -150,7 +164,7 @@ namespace GeZi
             if (string.IsNullOrEmpty(key))
                 return;
 
-            var repo = Ensure();
+            var repo = InitializedRepository;
             if (repo == null)
                 return;
 
@@ -173,7 +187,7 @@ namespace GeZi
             if (AccountStore.IsAvatarFromOtherPan(kind, avatarUrl))
                 return;
 
-            var repo = Ensure();
+            var repo = InitializedRepository;
             if (repo == null)
                 return;
 
@@ -197,7 +211,7 @@ namespace GeZi
             if (string.IsNullOrEmpty(key))
                 return;
 
-            var repo = Ensure();
+            var repo = InitializedRepository;
             if (repo == null)
                 return;
 
@@ -215,13 +229,37 @@ namespace GeZi
             }
         }
 
+        /// <summary>只更新账号可用状态（校验成功=Ok；服务端明确判失效=NeedsRelogin）。</summary>
+        public static void MirrorSetState(PanKind kind, string key, AccountState state)
+        {
+            if (string.IsNullOrEmpty(key))
+                return;
+
+            var repo = InitializedRepository;
+            if (repo == null)
+                return;
+
+            try
+            {
+                AccountRecord record = repo.Find(kind, key);
+                if (record == null || record.State == state)
+                    return;
+                record.State = state;
+                repo.Upsert(record, null);
+            }
+            catch (Exception ex)
+            {
+                Report("镜像写账号状态失败（旧存储不受影响）", ex);
+            }
+        }
+
         /// <summary>续期/轮换后把新密钥写回账号记录 —— **这正是旧代码缺的那一步**。</summary>
         public static void MirrorSecret(PanKind kind, string key, string identity, string secret)
         {
             if (string.IsNullOrEmpty(secret))
                 return;
 
-            var repo = Ensure();
+            var repo = InitializedRepository;
             if (repo == null)
                 return;
 

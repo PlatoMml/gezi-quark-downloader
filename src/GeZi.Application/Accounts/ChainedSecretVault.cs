@@ -27,7 +27,10 @@ namespace GeZi.Services.Accounts
 
         public bool TryGet(string reference, out string secret)
         {
-            for (int i = 0; i < _vaults.Length; i++)
+            // 2026-12-31：后写入的后端优先（DPAPI 在链尾）。Windows 凭据管理器单条上限
+            // 2400 字节，xlrec 这类长凭证写不进去时会留下旧值；旧值若排在前面会一直
+            // 盖住 DPAPI 里的新凭证（迅雷启动拿过期 token → 401 → 续期失败）。
+            for (int i = _vaults.Length - 1; i >= 0; i--)
             {
                 try
                 {
@@ -52,7 +55,15 @@ namespace GeZi.Services.Accounts
                 try
                 {
                     if (_vaults[i].Set(reference, secret))
+                    {
                         any = true;
+                    }
+                    else
+                    {
+                        // 写不进去的后端必须清掉旧值，否则旧值会留在链里被读到。
+                        try { _vaults[i].Delete(reference); }
+                        catch (Exception ex) { Report(_vaults[i], reference, "删", ex); }
+                    }
                 }
                 catch (Exception ex)
                 {

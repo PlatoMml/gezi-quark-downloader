@@ -662,13 +662,15 @@ namespace GeZi
                     break;
                 case PanKind.Xunlei:
                     {
-                        string at, rt, sub, dev, cap;
-                        if (XunleiProtocol.TryParseRecord(cred, out at, out rt, out sub, out dev, out cap))
+                        string at, rt, sub, dev, cap, appRt;
+                        if (XunleiProtocol.TryParseRecord(cred, out at, out rt, out sub, out dev, out cap, out appRt))
                         {
                             if (!string.IsNullOrEmpty(at) && !string.Equals(_settings.XunleiPanToken, at, StringComparison.Ordinal))
                             { _settings.XunleiPanToken = at; changed = true; }
                             if (!string.IsNullOrEmpty(rt) && !string.Equals(_settings.XunleiWebRefreshToken, rt, StringComparison.Ordinal))
                             { _settings.XunleiWebRefreshToken = rt; changed = true; }
+                            if (!string.IsNullOrEmpty(appRt) && !string.Equals(_settings.XunleiRefreshToken, appRt, StringComparison.Ordinal))
+                            { _settings.XunleiRefreshToken = appRt; changed = true; }
                             if (!string.IsNullOrEmpty(sub) && !string.Equals(_settings.XunleiWebSub, sub, StringComparison.Ordinal))
                             { _settings.XunleiWebSub = sub; changed = true; }
                             if (!string.IsNullOrEmpty(dev) && !string.Equals(_settings.XunleiWebDeviceId, dev, StringComparison.Ordinal))
