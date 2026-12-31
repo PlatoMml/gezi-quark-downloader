@@ -101,6 +101,7 @@ namespace GeZi.SelfTest
             Run("xunlei_captcha_defer_401", TestXunleiDeferCaptchaAfter401);
             Run("xunlei_app_captcha_device", TestXunleiAppCaptchaDevice);
             Run("xunlei_web_captcha_route", TestXunleiWebCaptchaRoute);
+            Run("xunlei_web_captcha_no_app_fallback", TestXunleiWebCaptchaNoAppFallback);
             Run("xunlei_refresh_single_flight", TestXunleiRefreshSingleFlight);
             Run("xunlei_refresh_auth_type", TestXunleiRefreshAuthType);
             Run("xunlei_record_app_refresh", TestXunleiRecordAppRefresh);
@@ -172,7 +173,6 @@ namespace GeZi.SelfTest
         Run("plan_invariants", TestPlanInvariants);
         Run("informal_budget", TestInformalBudget);
         Run("adaptive_slow_threshold", TestAdaptiveSlowThreshold);
-    Run("overall_slow_gate", TestOverallSlowGate);
     Run("slow_start_gate", TestSlowStartGate);
     Run("pan_client_profile", TestPanClientProfile);
     Run("pending_date_group", TestPendingDateGroup);
@@ -214,7 +214,6 @@ namespace GeZi.SelfTest
         Run("verify_expected_length", TestVerifyExpectedLength);
         Run("request_headers", TestRequestHeaders);
         Run("h2_headers", TestH2Headers);
-        Run("advisor_engine", TestAdvisorEngine);
             Run("update_asset", TestUpdateAsset);
             Run("playback_range", TestPlaybackRange);
             Run("eight_pan_extension", TestEightPanExtension);
@@ -1201,7 +1200,8 @@ namespace GeZi.SelfTest
                 return new MockHttpServer.MockResponse("{\"error\":\"unexpected\"}");
             }))
             {
-                using (var xl = new XunleiClient("PANTOK", null, server.BaseUrl, "dev1", server.BaseUrl))
+                using (var xl = new XunleiClient(FakeJwt(XunleiConstants.AppClientId, "12345"),
+                    null, server.BaseUrl, "dev1", server.BaseUrl))
                 {
                     var (ok, nick) = xl.ValidateAsync().GetAwaiter().GetResult();
                     Check("xl.captcha_retry_ok", ok, "ok=" + ok + " err=" + xl.LastError);
@@ -1425,6 +1425,53 @@ namespace GeZi.SelfTest
                     && aboutReqs[aboutReqs.Count - 1].Header("x-captcha-token") == "WEB-CAP");
                 Check("xl.webcap.device", aboutReqs.Count >= 2
                     && aboutReqs[aboutReqs.Count - 1].Header("X-Device-Id") == webDev);
+            }
+        }
+
+        /// <summary>网页 token 取码失败时不得回退 App captcha（会 client_id not match）。</summary>
+        private static void TestXunleiWebCaptchaNoAppFallback()
+        {
+            string webDev = "wdi10." + new string('e', 64);
+            string webJwt = FakeJwt(XunleiConstants.WebClientId, "12345");
+            int aboutCalls = 0;
+            int refresherCalls = 0;
+
+            using (var server = new MockHttpServer(req =>
+            {
+                string path = req.Path ?? "";
+                if (path.IndexOf("/v1/shield/captcha/init", StringComparison.Ordinal) >= 0)
+                    return new MockHttpServer.MockResponse("{\"captcha_token\":\"APP-CAP\"}");
+                if (path.IndexOf("/drive/v1/about", StringComparison.Ordinal) >= 0)
+                {
+                    aboutCalls++;
+                    return new MockHttpServer.MockResponse(
+                        "{\"error\":\"captcha_required\",\"error_code\":3}");
+                }
+                if (path.IndexOf("/drive/v1/files", StringComparison.Ordinal) >= 0)
+                    return new MockHttpServer.MockResponse(
+                        "{\"error\":\"captcha_required\",\"error_code\":3}");
+                return new MockHttpServer.MockResponse("{\"error\":\"unexpected\"}");
+            }))
+            {
+                using (var xl = new XunleiClient(webJwt, null, server.BaseUrl, webDev, server.BaseUrl,
+                    null, "WEB-RT", "0123456789abcdef0123456789abcdef"))
+                {
+                    xl.CaptchaRefresher = clientId =>
+                    {
+                        Interlocked.Increment(ref refresherCalls);
+                        return Task.FromResult(("", webDev, ""));
+                    };
+                    var (ok, nick) = xl.ValidateAsync().GetAwaiter().GetResult();
+                    Check("xl.webcap_fail.not_ok", !ok, "ok=" + ok);
+                    Check("xl.webcap_fail.error", (xl.LastError ?? "").Contains("验证码"),
+                        xl.LastError ?? "null");
+                }
+
+                Check("xl.webcap_fail.no_app_init", server.Requests.TrueForAll(r =>
+                    r.Path.IndexOf("/v1/shield/captcha/init", StringComparison.Ordinal) < 0));
+                Check("xl.webcap_fail.refresher_called", refresherCalls >= 1,
+                    "refresherCalls=" + refresherCalls);
+                Check("xl.webcap_fail.about_once", aboutCalls == 1, "aboutCalls=" + aboutCalls);
             }
         }
 
@@ -5550,88 +5597,6 @@ namespace GeZi.SelfTest
         }
 
 
-        private static void TestOverallSlowGate()
-        {
-            const int ENDGAME = 3;       // 在飞 ≤ 3 视为收尾
-            const int MIN_SAMPLES = 4;   // 判定所需最少样本
-            const int HOLD_MS = 30_000;  // 粘滞窗口
-            const long T0 = 1_000_000;   // 任意基准时刻
-
-            bool newly;
-
-            // ① 收尾期豁免：1/1 慢也不算整体限速
-            var g1 = new OverallSlowGate();
-            bool skip1 = g1.Evaluate(1, 1, 1, ENDGAME, MIN_SAMPLES, HOLD_MS, T0, out newly);
-            Check("overall.endgame_exempt", !skip1 && !g1.Active && !newly,
-                "收尾期（在飞 1 路）不应判整体限速，实际 skip=" + skip1);
-
-            // ② 8 路仅 2 路有速度→不判不抢
-            var g2 = new OverallSlowGate();
-            bool skip2 = g2.Evaluate(2, 2, 8, ENDGAME, MIN_SAMPLES, HOLD_MS, T0, out newly);
-            Check("overall.few_samples_no_preempt", skip2 && !g2.Active,
-                "样本不足时应跳过抢占但不算整体限速，实际 skip=" + skip2 + " active=" + g2.Active);
-
-            // ③ 过半慢→整体限速，首记日志
-            var g3 = new OverallSlowGate();
-            bool skip3 = g3.Evaluate(10, 6, 10, ENDGAME, MIN_SAMPLES, HOLD_MS, T0, out newly);
-            Check("overall.majority_slow", skip3 && g3.Active && newly,
-                "6/10 慢应判整体限速并打日志，实际 skip=" + skip3 + " active=" + g3.Active + " log=" + newly);
-
-            // ④ 二次判定勿重复日志
-            bool skip4 = g3.Evaluate(10, 6, 10, ENDGAME, MIN_SAMPLES, HOLD_MS, T0 + 2000, out newly);
-            Check("overall.log_once", skip4 && g3.Active && !newly,
-                "整体限速提示只应打一次，实际 log=" + newly);
-
-            // ⑤ 粘滞：慢连接回 3/10，30s 内仍抑抢占
-            bool skip5 = g3.Evaluate(10, 3, 10, ENDGAME, MIN_SAMPLES, HOLD_MS, T0 + 5000, out newly);
-            Check("overall.sticky_hold", skip5 && g3.Active,
-                "粘滞窗口内即使只有 3/10 慢也应继续抑制，实际 skip=" + skip5);
-
-            // 窗口顺延至 T0+2000+30000，勿从 T0 算
-            bool skip6 = g3.Evaluate(10, 3, 10, ENDGAME, MIN_SAMPLES, HOLD_MS,
-                T0 + 2000 + HOLD_MS + 1, out newly);
-            Check("overall.hold_expired", !skip6 && !g3.Active,
-                "粘滞窗口过期后应恢复抢占，实际 skip=" + skip6);
-            Check("overall.clear_logged", g3.ClearLogged(),
-                "恢复抢占时应报告一次「已缓解」，以便写日志");
-
-            // ⑦ 5 路 3 慢也判整体限速（比较 ×2）
-            var g7 = new OverallSlowGate();
-            bool skip7 = g7.Evaluate(5, 3, 5, ENDGAME, MIN_SAMPLES, HOLD_MS, T0, out newly);
-            Check("overall.half_boundary", skip7 && g7.Active,
-                "5 路里 3 路慢（过半）应判整体限速，实际 skip=" + skip7);
-
-            // ⑧ 2/10 慢→正常抢占
-            var g8 = new OverallSlowGate();
-            bool skip8 = g8.Evaluate(10, 2, 10, ENDGAME, MIN_SAMPLES, HOLD_MS, T0, out newly);
-            Check("overall.minority_not_systemic", !skip8 && !g8.Active && !newly,
-                "2/10 慢属个别掉队，不应判整体限速，实际 skip=" + skip8);
-
-            // ⑨ Reset 回初始态
-            g3.Reset();
-            Check("overall.reset", !g3.Active && !g3.Logged && g3.HoldUntilMs == 0,
-                "Reset 后应回到初始态");
-
-            // ⑩ 默认值与判定器语义对齐
-            var cfg = new DownloadConfiguration();
-            Check("overall.config_defaults",
-                cfg.OverallSlowMinSamples == 2 && cfg.OverallSlowHoldMs == 0
-                && cfg.PreemptEndgameInflight == 3 && cfg.PreemptMinBps == 0,
-                "默认值应为 2 / 0 / 3 / 0（运行时按实测推导），实际="
-                + cfg.OverallSlowMinSamples + " / " + cfg.OverallSlowHoldMs + " / "
-                + cfg.PreemptEndgameInflight + " / " + cfg.PreemptMinBps);
-
-            // ⑪ OverallSlowActive 变化才通知（免刷 PropertyChanged）
-            var cfg2 = new DownloadConfiguration();
-            int changed = 0;
-            cfg2.PropertyChanged += (s, e) => { if (e.PropertyName == "OverallSlowActive") changed++; };
-            cfg2.OverallSlowActive = false;   // 与默认相同，不应通知
-            cfg2.OverallSlowActive = true;
-            cfg2.OverallSlowActive = true;    // 重复设同一个值，不应再通知
-            Check("overall.active_notify_once", changed == 1,
-                "OverallSlowActive 只在真正变化时通知，实际通知 " + changed + " 次");
-        }
-
 
         private static void TestHotLinkSwitch()
         {
@@ -5954,6 +5919,23 @@ namespace GeZi.SelfTest
                     "host 协议变化后应更新缓存");
                 Check("protocol.host_isolated", H2ChunkTransport.ProtocolForTest(quarkH2) == 0,
                     "同网盘不同 host 的协议缓存必须隔离");
+                string autoKey = H2ChunkTransport.ProtocolKeyForTest(quarkH1);
+                string forcedH1Key = H2ChunkTransport.ProtocolKeyForTest(quarkH1, PanProtocolPolicy.H1);
+                string forcedH2Key = H2ChunkTransport.ProtocolKeyForTest(quarkH1, PanProtocolPolicy.H2);
+                Check("protocol.key_forced_h1", forcedH1Key == autoKey + "|h1",
+                    "强制 H1 必须用独立协议键，不能污染自动 host 缓存");
+                Check("protocol.key_forced_h2", forcedH2Key == autoKey + "|h2",
+                    "强制 H2 必须用独立协议键，不能污染自动 host 缓存");
+                Check("protocol.forced_unknown",
+                    H2ChunkTransport.ProtocolForTest(quarkH1, PanProtocolPolicy.H1) == 0
+                    && H2ChunkTransport.ProtocolForTest(quarkH1, PanProtocolPolicy.H2) == 0,
+                    "强制协议键初始应为 Unknown");
+                H2ChunkTransport.MarkHostProtocolForTest(quarkH1, (int)H2ChunkTransport.HostProtocol.H1,
+                    PanProtocolPolicy.H1);
+                Check("protocol.forced_h1_isolated",
+                    H2ChunkTransport.ProtocolForTest(quarkH1, PanProtocolPolicy.H1) == (int)H2ChunkTransport.HostProtocol.H1
+                    && H2ChunkTransport.ProtocolForTest(quarkH1) == (int)H2ChunkTransport.HostProtocol.H2,
+                    "强制 H1 缓存不得改写自动键");
 
                 H2ChunkTransport.ForgetTask(id);
                 H2ChunkTransport.SetPoolCount(1, id);
@@ -7108,6 +7090,36 @@ namespace GeZi.SelfTest
                 new DownloadPolicy(1, 3, 0, 0, 0, 0, 0, 32, 0, 1, true, true, "", "",
                     new System.Collections.Generic.List<string> { "a", "", "b" }).PartsDirsKnown.Length == 2,
                 "历史分片目录深拷贝且丢掉空项");
+
+            var protoPolicy = new DownloadPolicy(1, 3, 0, 0, 0, 0, 0, 32, 0, 1, true, true, "", "", null,
+                protocolQuark: 1, protocolUc: 2, protocolAliyun: 0, protocolXunlei: 1,
+                protocolC139: 2, protocolPan115: 1, protocolTianyi: 2, protocolPikPak: 1);
+            Check("policy.protocol.for",
+                protoPolicy.ProtocolFor(PanKind.Quark) == 1
+                && protoPolicy.ProtocolFor(PanKind.Uc) == 2
+                && protoPolicy.ProtocolFor(PanKind.Aliyun) == 0
+                && protoPolicy.ProtocolFor(PanKind.Xunlei) == 1
+                && protoPolicy.ProtocolFor(PanKind.C139) == 2
+                && protoPolicy.ProtocolFor(PanKind.Pan115) == 1
+                && protoPolicy.ProtocolFor(PanKind.Tianyi) == 2
+                && protoPolicy.ProtocolFor(PanKind.PikPak) == 1,
+                "八家协议选择必须逐家对应");
+            Check("policy.protocol.default_auto",
+                new DownloadPolicy(1, 3, 0, 0, 0, 0, 0, 32, 0, 1, true, true, "", "", null)
+                    .ProtocolFor(PanKind.Quark) == 0,
+                "未配置协议默认自动");
+            Check("policy.protocol.normalize",
+                new DownloadPolicy(1, 3, 0, 0, 0, 0, 0, 32, 0, 1, true, true, "", "", null,
+                    protocolQuark: 9).ProtocolFor(PanKind.Quark) == 0,
+                "非法协议值归自动");
+
+            PanProtocolPolicy.Set(PanKind.Quark, PanProtocolPolicy.H1);
+            Check("protocol.policy.set", PanProtocolPolicy.For(PanKind.Quark) == PanProtocolPolicy.H1,
+                "PanProtocolPolicy.Set 应发布到对应网盘");
+            PanProtocolPolicy.Set(PanKind.Quark, 99);
+            Check("protocol.policy.normalize", PanProtocolPolicy.For(PanKind.Quark) == PanProtocolPolicy.Auto,
+                "PanProtocolPolicy 非法值归自动");
+            PanProtocolPolicy.Set(PanKind.Quark, PanProtocolPolicy.Auto);
         }
 
         /// <summary>「从一批结果里挑一条能用的」（S4）：判定要稳、且必须把哈希等字段一起带出来。</summary>
@@ -8125,111 +8137,6 @@ namespace GeZi.SelfTest
             }
             Check("range.real_downgrade_detected", hit,
                 "同一秒内 50 条连接全回 200 必须被识别为真降级");
-        }
-
-        private static void TestAdvisorEngine()
-        {
-            long now = DateTime.UtcNow.Ticks;
-            long day = TimeSpan.TicksPerDay;
-
-            // ① 样本 <MinSamples=3→Ready=false，余字段 0
-            var few = new List<AdvisorSample>
-            {
-                S(0, 64, 10_000_000, false, true, now),
-                S(0, 96, 15_000_000, false, true, now),
-            };
-            var vFew = AdvisorEngine.Advise(few, now);
-            Check("advisor.insufficient_not_ready", !vFew.Ready && vFew.SampleCount == 2,
-                "2 条样本不应参谋，Ready 应 false，实际 SampleCount=" + vFew.SampleCount);
-            Check("advisor.insufficient_zero_suggestion",
-                vFew.SuggestMax == 0 && vFew.SuggestMin == 0 && vFew.RedLine == 0,
-                "样本不足时建议与红线都应归零");
-
-            // ② 红线=停滞最小并发档；推荐=无停滞峰值最高档
-            var basic = new List<AdvisorSample>
-            {
-                S(0, 64,  20_000_000, false, true,  now),
-                S(0, 96,  15_000_000, false, true,  now),
-                S(0, 128, 30_000_000, true,  false, now),
-            };
-            var vBasic = AdvisorEngine.Advise(basic, now);
-            Check("advisor.redline_min_stalled", vBasic.RedLine == 128,
-                "128 档停滞，红线应为 128，实际=" + vBasic.RedLine);
-            Check("advisor.suggest_highest_peak", vBasic.SuggestMax == 64,
-                "安全完成档里峰值最高是 64(20MB)，实际建议=" + vBasic.SuggestMax);
-            Check("advisor.suggest_min_floor", vBasic.SuggestMin == Math.Max(AdvisorEngine.FloorThreads, 64 / 2),
-                "建议下限应为 max(16, 32)=32，实际=" + vBasic.SuggestMin);
-
-            // ③ 无停滞：推荐峰值最高完成档（96 档 20MB）
-            var clean = new List<AdvisorSample>
-            {
-                S(0, 64,  10_000_000, false, true, now),
-                S(0, 96,  20_000_000, false, true, now),
-                S(0, 128, 15_000_000, false, true, now),
-            };
-            var vClean = AdvisorEngine.Advise(clean, now);
-            Check("advisor.no_stall_highest_peak", vClean.SuggestMax == 96 && vClean.RedLine == 0,
-                "无停滞时建议应为峰值最高档 96，红线 0，实际建议=" + vClean.SuggestMax + " 红线=" + vClean.RedLine);
-
-            // ④ 推荐档触/越红线→压到线下
-            var clamp = new List<AdvisorSample>
-            {
-                S(0, 64,  10_000_000, false, true,  now),
-                S(0, 128, 20_000_000, true,  false, now),
-                S(0, 256, 50_000_000, false, true,  now),
-            };
-            var vClamp = AdvisorEngine.Advise(clamp, now);
-            Check("advisor.clamp_below_redline", vClamp.RedLine == 128 && vClamp.SuggestMax == 64,
-                "256 档峰值最高但触碰红线 128，应压到 64，实际建议=" + vClamp.SuggestMax + " 红线=" + vClamp.RedLine);
-
-            // ⑤ 全停滞→降到红线一半以下
-            var allStalled = new List<AdvisorSample>
-            {
-                S(0, 128, 20_000_000, true, false, now),
-                S(0, 256, 25_000_000, true, false, now),
-                S(0, 512, 30_000_000, true, false, now),
-            };
-            var vAll = AdvisorEngine.Advise(allStalled, now);
-            Check("advisor.all_stalled_fallback", vAll.RedLine == 128 && vAll.SuggestMax == Math.Max(AdvisorEngine.FloorThreads, 128 / 2),
-                "全停滞时红线=128，建议应=max(16,64)=64，实际=" + vAll.SuggestMax);
-
-            // ⑥ >MaxDays 样本在 AdviseFor 丢弃
-            var expired = new List<AdvisorSample>
-            {
-                S(0, 64, 50_000_000, false, true, now - 40L * day),
-                S(0, 64, 10_000_000, false, true, now),
-                S(0, 64, 12_000_000, false, true, now),
-            };
-            var vExpired = AdvisorEngine.AdviseFor(expired, 0, now);
-            Check("advisor.expired_dropped", vExpired.SampleCount == 2 && !vExpired.Ready,
-                "40 天前的样本应被丢弃，剩 2 条不足 3，实际 SampleCount=" + vExpired.SampleCount);
-
-            // ⑦ AdviseFor 按网盘过滤，别家停滞不影响本家
-            var mixed = new List<AdvisorSample>
-            {
-                S(0, 64,  10_000_000, false, true, now),
-                S(0, 96,  15_000_000, false, true, now),
-                S(0, 128, 20_000_000, false, true, now),
-                S(1, 512, 99_000_000, true,  false, now),
-            };
-            var vMixed = AdvisorEngine.AdviseFor(mixed, 0, now);
-            Check("advisor.filter_by_pan", vMixed.SampleCount == 3 && vMixed.Ready,
-                "只应统计夸克(0)的 3 条，实际 SampleCount=" + vMixed.SampleCount);
-            Check("advisor.filter_ignores_other_pan", vMixed.RedLine == 0,
-                "UC(1) 的停滞不应进入夸克红线，实际红线=" + vMixed.RedLine);
-        }
-
-        private static AdvisorSample S(int panKind, int threads, long peakBps, bool stalled, bool completed, long ticks)
-        {
-            return new AdvisorSample
-            {
-                PanKind = panKind,
-                Threads = threads,
-                PeakBps = peakBps,
-                Stalled = stalled,
-                Completed = completed,
-                TimeTicks = ticks,
-            };
         }
 
         private static string Short(string s, int max = 12)

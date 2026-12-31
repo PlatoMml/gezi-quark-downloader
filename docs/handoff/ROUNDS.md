@@ -4370,3 +4370,22 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1446 PASS / 0 FAIL，新增 `vault.chain.prefer_new`/`vault.chain.set_clears_stale`、`xl.webcap.*`、`xl.appcap.*`、`xl.singleflight.*`、`xl.authtype.*`、`xl.rec6.*`、`account_repo.state_saved`/`reopen_state`）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `7157011d63a50516b3b5e58c635ed813`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机启动：旧 Windows 凭据条目已清除（`credman=False`），链式保险箱读到 DPAPI 新 `xlrec`（1762 字符，seg0 哈希 `15185968`），配置 `XunleiPanToken` 已恢复为有效令牌；迅雷 `/drive/v1/files` 与 `/drive/v1/about` 经网页路线换盾后均成功，不再出现 401/续期失败；八家账号库与凭据管理器核对：夸克/UC/阿里/115/天翼/PikPak 两边一致，迅雷/139 仅 DPAPI（凭据管理器已清旧值）。
 **什么没验证**：当前 `XunleiWebRefreshToken` 已被上一轮并发刷新消耗（服务端返回 invalid refresh token），需用户重新登录迅雷一次才能验证「新 refresh_token 续期成功」；真机迅雷目录/容量/取链/续传 10 条与重启后续传；八家账号切换/登录/续期/删除主账号补位/备注头像/串家防护真机；阿里/PikPak 轮换落盘真机；H1/H2、八家矩阵、打包仍未验证。
 **下一步**：请用户重新登录迅雷一次，再点「续期」验证新 refresh_token 能成功并落盘；随后跑迅雷目录/容量/取链/续传回归与八家账号矩阵，最后打包。
+
+---
+
+## 2026-12-31 第七十三轮：迅雷空白修复 + 刷新重算大小 + 收藏/历史全量流式复检 + 每网盘协议选择 + 115 官方图标 + 磁盘对话框 + 死代码清理
+
+**用户要求**：修复迅雷「我的网盘」突然空白；刷新重算文件夹大小；收藏/解析历史每次打开全量流式复检（含已标失效）；每网盘 H1/H2/自动协议（默认自动）；115 用官方图标；磁盘类型对话框做好看；代码精简/减小体积；不能破坏续传与账号稳定。
+**根因（迅雷空白）**：网页 token 取码超时后旧逻辑回退 App captcha，服务端判 `client_id not match`；`LoadDirAsync` catch 无条件 `_files.Clear()`，一次失败就把列表清成空白；另外当前 `XunleiWebRefreshToken` 已失效（第七十二轮记录），网页取码页会重定向 `/login/`，取码失败后服务端空列表也会被当成空目录。
+**改法**：
+1. **迅雷**：`XunleiClient.Http` 网页 token 不再回退 App captcha；旧 captcha 被拒先 `CaptchaInvalidated` 清缓存；网页路线强制刷新重试一次（含备用设备号）；`XunleiCaptchaFetcher` 冷却封顶 120 秒、新增 `Invalidate`、导航 URL/超时日志；`WebLoginWindow` 登录校验 `DeferCaptcha=true`；`MainWindow.Browse.Files` `LoadDirAsync` 返回 `Task<bool>` + `keepOnFailure`，刷新/进入/返回/面包屑/删除失败保留旧列表并回退导航态；`OnRefresh` 清迅雷取码冷却；`ListOwnDirAsync` 根目录空列表时先尝试刷新网页登录态，失败明确报「迅雷登录已过期，请重新登录」。
+2. **刷新重算文件夹大小**：`LoadDirAsync(forceRefresh)` 成功清 `_dirSizeCache`，`ApplyDirView` 重新 `QueueDirSizeScan`。
+3. **收藏/历史全量流式复检**：`RebuildFavoritePanel(bool recheck)`/`RebuildHistoryPanel(bool recheck)`，移除 `FreshEnough` 1 小时跳过；新增 `_favoriteVerdicts`/`_historyVerdicts`、探测取消源；关闭面板取消探测；`FavoriteScroll` 加 `ScrollChanged`；每次打开 20 条流式铺行，后台全量复检逐行更新徽标，verdict 0 不落盘/不误标。
+4. **每网盘协议选择**：新增 `PanProtocolPolicy`（0 自动/1 H1/2 H2）；`Settings` 八家 `Protocol*` 字段；`DownloadPolicy.ProtocolFor`；`DownloadConfiguration.ProtocolPreference`/`ChunkRequest.ProtocolPreference` 贯穿 `ChunkDownloader`/`DownloadService.Verify`/`FusionDownloader`；`H2ChunkTransport.ProtocolKeyFor` 强制时追加 `|h1`/`|h2` 独立键，强制 H1 取池前钉 H1，强制 H2 保持 Unknown 保留首次回退 H1；每网盘弹窗加协议分段；诊断包/策略日志显示八家协议；红线 70 更新。
+5. **115 图标**：`pan115.png` 替换为官方 `https://115.com/favicon.ico` 的 64×64 PNG（蓝底白 5）。
+6. **磁盘类型对话框**：`Styles.Inputs.xaml` 新增 `DiskTypeCard` 卡片样式；`OnDiskMediaClick` 改为头部图标 + 自动检测结果 + 三张卡片（自动检测/固态/机械），保留风险确认与 `RebuildPolicy/RecreateScheduler/RefreshConcurrentBoxForDisk/RefreshPlayerHddMask`。
+7. **死代码/体积**：删除 `OverallSlowGate`、`AdvisorStore`、`AdvisorEngine`、`RecordAdvisorSample` 及 SelfTest 对应测试；删除 `zxing.xml`（676KB 文档）；删除零引用私有方法（`OnTogglePanPaste`/`OnExportCookie`/`FindQuarkShareUrl`/`OnFileListSelectAll`/`IsCompleteLocalFile`/`OnAltLogin`/`OnPan115PasswordLogin`/`OnTaskResume`/`TryBuildQuarkClientFor`/`OnGuardedSettingKeyDown`/`OnGuardedOutDirLostFocus`/`OnTaskPause`/`ScreenBoundsInDips`/`SwitchAccountAsync`/`DescribeStorageAsync`/`FirstIncompleteOffset`/`AllLinksOneHost`/`TrimIdle`/`DesiredConnectionsPerPool`/`MaxConnectionsPerPool`/`TargetStreamsPerPool`）；删除灵动岛取链进度死代码；`H2Bench` 保留。
+**备份**：tag `backup-before-xunlei-blank-refresh-protocol-20261231`；bundle `C:/Users/dove/GeZiTest/backup-before-xunlei-blank-refresh-protocol-20261231.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1437 PASS / 0 FAIL，新增 `xl.webcap_fail.*`、`protocol.key_forced_h1/h2`、`protocol.forced_unknown/h1_isolated`、`policy.protocol.*`、`protocol.policy.*`）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `e75dafbb9a6501fb625114dd98b30b9d`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；部署目录旧 `ZXing.xml` 已删；真机启动日志：策略行显示八家协议均为「自动」；迅雷网页路线导航到 `https://pan.xunlei.com/login/`（profile 登录态过期），取码超时后明确报「网页验证码获取失败」，不再回退 App captcha；`XunleiWebRefreshToken` 仍为 `invalid refresh token`（第七十二轮已记录）。
+**什么没验证**：用户重新登录迅雷后目录 6 项/刷新重算文件夹大小/取链/续传；八家协议强制 H1/H2 真机；收藏/历史 200+ 条全量复检与流式滚动；115 图标 18px 深浅主题；磁盘类型对话框真机；八家目录/续传/账号稳定；体积减少量；打包。
+**下一步**：请用户重新登录迅雷一次，验证目录/刷新/取链/续传；再跑八家协议与收藏历史真机；最后打包。

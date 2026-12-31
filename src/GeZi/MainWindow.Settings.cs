@@ -172,32 +172,128 @@ namespace GeZi
                 root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-                var hint = new TextBlock
+                var header = new StackPanel { Orientation = Orientation.Horizontal };
+                var iconHost = new Border
                 {
-                    Text = "软件自动检测：" + autoText,
-                    FontSize = 12,
-                    TextWrapping = TextWrapping.Wrap,
+                    Width = 40,
+                    Height = 40,
+                    CornerRadius = new CornerRadius(10),
                 };
-                hint.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
-                Grid.SetRow(hint, 0);
-                root.Children.Add(hint);
+                iconHost.SetResourceReference(Border.BackgroundProperty, "SurfaceSunkenBrush");
+                var iconPath = new ShapePath
+                {
+                    Data = TryFindResource("IconHardDrive") as Geometry,
+                    Width = 20,
+                    Height = 20,
+                    Stretch = Stretch.Uniform,
+                    StrokeThickness = 1.7,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round,
+                    StrokeLineJoin = PenLineJoin.Round,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                iconPath.SetResourceReference(ShapePath.StrokeProperty, "TextSecondaryBrush");
+                iconHost.Child = iconPath;
+                header.Children.Add(iconHost);
 
-                var form = new StackPanel { Margin = new Thickness(0, 16, 0, 0) };
+                var headText = new StackPanel
+                {
+                    Margin = new Thickness(12, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                var headTitle = new TextBlock
+                {
+                    Text = "磁盘类型",
+                    FontSize = 15,
+                    FontWeight = FontWeights.SemiBold,
+                };
+                headTitle.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+                var headSub = new TextBlock
+                {
+                    Text = "自动检测：" + autoText,
+                    FontSize = 12,
+                    Margin = new Thickness(0, 3, 0, 0),
+                };
+                headSub.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+                headText.Children.Add(headTitle);
+                headText.Children.Add(headSub);
+                header.Children.Add(headText);
+                Grid.SetRow(header, 0);
+                root.Children.Add(header);
+
+                var form = new StackPanel { Margin = new Thickness(0, 18, 0, 0) };
                 int cur = _settings != null ? _settings.DiskMediaOverride : 0;
                 if (cur < 0 || cur > 2) cur = 0;
                 string[] labels = { "自动检测（推荐）", "固态硬盘（SSD）", "机械硬盘（HDD）" };
-                var radioStyle = TryFindResource("AppRadioButton") as Style;
+                string[] cardTitles = { "自动检测", "固态硬盘", "机械硬盘" };
+                string[] cardSubs = { "按实际磁盘自动判断", "SSD · 高并发", "HDD · 限制并发" };
+                string[] cardIcons = { "IconScan", "IconHardDrive", "IconHardDrive" };
+                var cardStyle = TryFindResource("DiskTypeCard") as Style;
                 var radios = new List<RadioButton>();
                 for (int i = 0; i < labels.Length; i++)
                 {
                     var rb = new RadioButton
                     {
-                        Content = labels[i],
                         GroupName = "DiskMediaOverride",
-                        Margin = new Thickness(0, i == 0 ? 0 : 8, 0, 0),
                         IsChecked = cur == i,
                     };
-                    if (radioStyle != null) rb.Style = radioStyle;
+                    if (cardStyle != null) rb.Style = cardStyle;
+
+                    var content = new Grid();
+                    content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                    var iconBox = new Border
+                    {
+                        Width = 32,
+                        Height = 32,
+                        CornerRadius = new CornerRadius(8),
+                    };
+                    iconBox.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
+                    var cardIcon = new ShapePath
+                    {
+                        Data = TryFindResource(cardIcons[i]) as Geometry,
+                        Width = 16,
+                        Height = 16,
+                        Stretch = Stretch.Uniform,
+                        StrokeThickness = 1.7,
+                        StrokeStartLineCap = PenLineCap.Round,
+                        StrokeEndLineCap = PenLineCap.Round,
+                        StrokeLineJoin = PenLineJoin.Round,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    };
+                    cardIcon.SetResourceReference(ShapePath.StrokeProperty, "TextSecondaryBrush");
+                    iconBox.Child = cardIcon;
+                    Grid.SetColumn(iconBox, 0);
+                    content.Children.Add(iconBox);
+
+                    var texts = new StackPanel
+                    {
+                        Margin = new Thickness(10, 0, 0, 0),
+                        VerticalAlignment = VerticalAlignment.Center,
+                    };
+                    var cardTitle = new TextBlock
+                    {
+                        Text = cardTitles[i],
+                        FontSize = 13,
+                        FontWeight = FontWeights.SemiBold,
+                    };
+                    cardTitle.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+                    var cardSub = new TextBlock
+                    {
+                        Text = cardSubs[i],
+                        FontSize = 11.5,
+                        Margin = new Thickness(0, 2, 0, 0),
+                    };
+                    cardSub.SetResourceReference(TextBlock.ForegroundProperty, "TextTertiaryBrush");
+                    texts.Children.Add(cardTitle);
+                    texts.Children.Add(cardSub);
+                    Grid.SetColumn(texts, 1);
+                    content.Children.Add(texts);
+
+                    rb.Content = content;
                     radios.Add(rb);
                     form.Children.Add(rb);
                 }

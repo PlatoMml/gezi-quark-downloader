@@ -20,6 +20,14 @@ namespace GeZi.DownloadEngine.Planning
         public readonly int ThreadsPan115;
         public readonly int ThreadsTianyi;
         public readonly int ThreadsPikPak;
+        public readonly int ProtocolQuark;
+        public readonly int ProtocolUc;
+        public readonly int ProtocolAliyun;
+        public readonly int ProtocolXunlei;
+        public readonly int ProtocolC139;
+        public readonly int ProtocolPan115;
+        public readonly int ProtocolTianyi;
+        public readonly int ProtocolPikPak;
         public readonly int HddMaxConcurrency;
         public readonly int MaxTotalSpeedKb;
         public readonly int AltLinks;
@@ -34,7 +42,9 @@ namespace GeZi.DownloadEngine.Planning
             int hddMaxConcurrency, int maxTotalSpeedKb, int altLinks,
             bool strictVerify, bool autoClean, string outDir, string partsRoot,
             System.Collections.Generic.IEnumerable<string> partsDirsKnown,
-            int threadsC139 = 0, int threadsPan115 = 0, int threadsTianyi = 0, int threadsPikPak = 0)
+            int threadsC139 = 0, int threadsPan115 = 0, int threadsTianyi = 0, int threadsPikPak = 0,
+            int protocolQuark = 0, int protocolUc = 0, int protocolAliyun = 0, int protocolXunlei = 0,
+            int protocolC139 = 0, int protocolPan115 = 0, int protocolTianyi = 0, int protocolPikPak = 0)
         {
             Revision = revision;
             ConcurrentTasks = concurrentTasks;
@@ -47,6 +57,14 @@ namespace GeZi.DownloadEngine.Planning
             ThreadsPan115 = threadsPan115;
             ThreadsTianyi = threadsTianyi;
             ThreadsPikPak = threadsPikPak;
+            ProtocolQuark = PanProtocolPolicy.Normalize(protocolQuark);
+            ProtocolUc = PanProtocolPolicy.Normalize(protocolUc);
+            ProtocolAliyun = PanProtocolPolicy.Normalize(protocolAliyun);
+            ProtocolXunlei = PanProtocolPolicy.Normalize(protocolXunlei);
+            ProtocolC139 = PanProtocolPolicy.Normalize(protocolC139);
+            ProtocolPan115 = PanProtocolPolicy.Normalize(protocolPan115);
+            ProtocolTianyi = PanProtocolPolicy.Normalize(protocolTianyi);
+            ProtocolPikPak = PanProtocolPolicy.Normalize(protocolPikPak);
             HddMaxConcurrency = hddMaxConcurrency;
             MaxTotalSpeedKb = maxTotalSpeedKb;
             AltLinks = altLinks;
@@ -102,6 +120,22 @@ namespace GeZi.DownloadEngine.Planning
                 case PanKind.Tianyi: return ThreadsTianyi;
                 case PanKind.PikPak: return ThreadsPikPak;
                 default: return ThreadsQuark;
+            }
+        }
+
+        /// <summary>某网盘的协议选择：0=自动，1=强制 H1，2=强制 H2。</summary>
+        public int ProtocolFor(PanKind kind)
+        {
+            switch (kind)
+            {
+                case PanKind.Uc: return ProtocolUc;
+                case PanKind.Aliyun: return ProtocolAliyun;
+                case PanKind.Xunlei: return ProtocolXunlei;
+                case PanKind.C139: return ProtocolC139;
+                case PanKind.Pan115: return ProtocolPan115;
+                case PanKind.Tianyi: return ProtocolTianyi;
+                case PanKind.PikPak: return ProtocolPikPak;
+                default: return ProtocolQuark;
             }
         }
 

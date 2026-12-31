@@ -165,9 +165,12 @@ namespace GeZi
                 Child = badgeText,
             };
             badge.SetResourceReference(Border.BackgroundProperty, "DangerLightBrush");
-            // 🚨 2026-10-26 用户反馈「只显示一次，后面再打开就不显示了」：
-            // 不用再等后台探测 —— 否则每次重开面板都要重跑一遍网络才看得到红标。
-            if (it.Validity == 2 && it.ValidityVersion >= 2) badge.Visibility = Visibility.Visible;
+            // 本轮探测已有结论就用本轮结论；否则先按落盘结论摆上，等后台复检回来再更新。
+            int knownVerdict;
+            if (!string.IsNullOrEmpty(it.PwdId) && _historyVerdicts.TryGetValue(it.PwdId, out knownVerdict))
+                badge.Visibility = knownVerdict == 2 ? Visibility.Visible : Visibility.Collapsed;
+            else if (it.Validity == 2 && it.ValidityVersion >= 2)
+                badge.Visibility = Visibility.Visible;
             if (!string.IsNullOrEmpty(it.PwdId))
                 _historyBadges[it.PwdId] = badge;
 
@@ -218,7 +221,7 @@ namespace GeZi
                 try
                 {
                     HistoryStore.SetSharePinned(it.PwdId, !it.Pinned);
-                    RebuildHistoryPanel();
+                    RebuildHistoryPanel(false);
                     Log(it.Pinned ? "已取消置顶：" + it.Name : "已置顶：" + it.Name);
                 }
                 catch (Exception ex) { Log("置顶操作失败: " + ex.Message); }
@@ -230,7 +233,7 @@ namespace GeZi
                 try
                 {
                     HistoryStore.RemoveShareHistory(it.PwdId);
-                    RebuildHistoryPanel();
+                    RebuildHistoryPanel(false);
                     Log("已从解析历史里删除：" + it.Name);
                 }
                 catch (Exception ex) { Log("删除记录失败: " + ex.Message); }

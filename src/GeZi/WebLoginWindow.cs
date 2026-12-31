@@ -477,35 +477,6 @@ namespace GeZi
             await Task.Delay(300);
         }
 
-        private async Task SwitchAccountAsync()
-        {
-            var core = _web != null ? _web.CoreWebView2 : null;
-            if (core == null) return;
-
-            _status.Text = "正在清除内嵌浏览器记住的登录状态…";
-            try
-            {
-                // 清理逻辑已抽到 ClearBrowsingDataAsync（打开时与换账号共用同一份）
-                await ClearBrowsingDataAsync(core);
-
-                // 重新打开登录页（加时间戳绕开缓存）
-                string url = LoginUrlFor(_kind);
-                core.Navigate(url + (url.Contains("?") ? "&" : "?") + "_r="
-                    + DateTime.Now.Ticks.ToString(CultureInfo.InvariantCulture));
-
-                _status.Text = "已清除上次的登录状态，请用另一个账号登录。已保存的账号不受影响。";
-                _log?.Invoke("[登录] 已清除内嵌浏览器的登录状态（换账号）");
-            }
-            catch (Exception ex)
-            {
-                _status.Text = "清除登录状态失败：" + ex.Message + "，可直接点「导入 Cookie」。";
-                _log?.Invoke("[登录] 清除内嵌登录状态失败: " + ex.Message);
-            }
-            finally
-            {
-            }
-        }
-
         /// <summary>提示当前网盘需要哪几个关键 Cookie。</summary>
         /// <summary>统一设置状态：文字 + 圆点颜色。</summary>
         /// <param name="text">给人看的一句话。</param>

@@ -572,6 +572,7 @@
                         <!-- 列表（内容由 RebuildFavoritePanel 动态生成） -->
                         <ScrollViewer x:Name="FavoriteScroll"
                                       Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                                      ScrollChanged="OnFavoriteScrollChanged"
                                       Padding="10,0,10,12">
                             <StackPanel x:Name="FavoriteListPanel"/>
                         </ScrollViewer>

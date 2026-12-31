@@ -66,6 +66,7 @@ public partial class DownloadService : AbstractDownloadService
                 End = 0,
                 TimeoutMs = Options.RequestConfiguration != null ? Options.RequestConfiguration.Timeout : 30000,
             ConnectionLimit = Options.ActiveStreamLimit > 0 ? Options.ActiveStreamLimit : Options.ParallelCount,
+            ProtocolPreference = Options.ProtocolPreference,
             };
 
             RequestConfiguration cfg = first.Configuration;
@@ -311,6 +312,7 @@ public partial class DownloadService : AbstractDownloadService
             End = end,
             TimeoutMs = Options.RequestConfiguration != null ? Options.RequestConfiguration.Timeout : 30000,
             ConnectionLimit = Options.ActiveStreamLimit > 0 ? Options.ActiveStreamLimit : Options.ParallelCount,
+            ProtocolPreference = Options.ProtocolPreference,
         };
 
         RequestConfiguration cfg = template.Configuration;

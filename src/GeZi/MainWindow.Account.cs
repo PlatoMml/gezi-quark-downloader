@@ -733,37 +733,6 @@ namespace GeZi
         /// <summary>当前展开的粘贴面板（"Uc"/"Aliyun"/"Xunlei"，null = 全部收起）。</summary>
         private string _panPasteKind;
 
-        /// <summary>展开 / 收起「手动粘贴」输入区。</summary>
-        private void OnTogglePanPaste(object sender, RoutedEventArgs e)
-        {
-            var btn = sender as Button;
-            string key = btn != null ? (btn.Tag as string) : null;
-
-            // 「收起」（Tag="close"/无）：三块全关。
-            if (string.IsNullOrEmpty(key) || key == "close")
-            {
-                SetPanPaste(null);
-                return;
-            }
-
-            // 同钮收起，异钮切换。
-            bool sameOpen = key == _panPasteKind;
-            SetPanPaste(sameOpen ? null : key);
-            if (sameOpen) return;
-
-            try
-            {
-                // 2026-11-01：CookieImportBox删⇒夸克不需Focus。
-                if (key == "Uc" && _loginPage.UcCookieBox != null) _loginPage.UcCookieBox.Focus();
-                else if (key == "Aliyun" && _loginPage.AliyunTokenBox != null) _loginPage.AliyunTokenBox.Focus();
-                else if (key == "Xunlei" && _loginPage.XunleiTokenBox != null) _loginPage.XunleiTokenBox.Focus();
-            }
-            catch
-            {
-                // Focus仅定光标；失败面板已展（SetPanPaste）。
-            }
-        }
-
         /// <summary>统一设置三块粘贴面板的显隐。</summary>
         private void SetPanPaste(string kind)
         {
@@ -900,55 +869,6 @@ namespace GeZi
                 return AccountStore.LoadAll(filter).Count;
             }
             catch { return 0; }
-        }
-
-        /// <summary>从**文件**导入 Cookie 并登录。</summary>
-        /// <remarks>
-        /// 用户反馈「为什么没有导入 cookie 文件进行登录的功能」——
-        /// 原来只能把 Cookie 文本粘进输入框，而浏览器扩展导出的是**文件**。
-        /// 支持 .json（Cookie-Editor / EditThisCookie 的导出格式）与 .txt（原始 Cookie 串），
-        /// 解析交给 <see cref="GeZi.Core.Support.CookieText"/>。
-        /// </remarks>
-        /// <summary>导出当前登录 Cookie 到桌面文件。</summary>
-        private void OnExportCookie(object sender, RoutedEventArgs e)
-        {
-            if (!IsLoggedInAny)
-            {
-                NoticeNeedLogin("导出凭证需要先登录，已切到登录页");
-                return;
-            }
-            try
-            {
-                // 夸克系导出Cookie；阿里/迅雷导出令牌本身；文件名/文案随变。
-                bool quarkLike = OwnIsQuarkLike && _panAccount.Client != null;
-                string secret = quarkLike ? _panAccount.Client.CookieStr : (OwnProviderToken() ?? "");
-                string label = quarkLike
-                    ? "Cookie"
-                    : (PanUrlParser.DisplayNameOf(_panAccount.ActiveKind) + " 令牌");
-                if (string.IsNullOrWhiteSpace(secret))
-                {
-                    Log("当前账号没有可导出的凭证");
-                    return;
-                }
-                string outFile = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
-                    "GeZi-" + (quarkLike ? "Cookie" : "Token") + "-"
-                        + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt");
-                File.WriteAllText(outFile, secret, new UTF8Encoding(false));
-
-                Log("已导出 " + label + "：" + outFile);
-                AppDialog.Show(this,
-                    "已把当前登录 " + label + " 导出到：\n\n" + outFile +
-                    "\n\n注意：它等同于账号登录凭证，请勿分享给他人。",
-                    "导出完成", MessageBoxButton.OK, MessageBoxImage.Information);
-            }
-            catch (Exception ex)
-            {
-                Log("导出凭证失败：" + ex.Message);
-                AppDialog.Show(this,
-                    "导出失败：" + ErrorText.Describe(ex) + "。",
-                    "导出失败", MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
         }
 
         /// <summary>定时刷容量（默认 5 分钟，与保活心跳同频）。</summary>

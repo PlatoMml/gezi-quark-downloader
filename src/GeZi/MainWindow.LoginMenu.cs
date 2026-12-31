@@ -55,6 +55,7 @@ namespace GeZi
             if (xunlei != null)
             {
                 xunlei.CaptchaRefresher = XunleiCaptchaFetcher.FetchAsync;
+                xunlei.CaptchaInvalidated = XunleiCaptchaFetcher.Invalidate;
                 // 2026-12-07：验证码换盾加 Detail 日志（client_id/device_id/拒发，掩码）。
                 XunleiClient.Log = msg => FileLog.Write(LogLevel.Detail, msg);
                 GeZi.Providers.Pan115.Pan115Client.Log = msg => FileLog.Write(LogLevel.Detail, msg);
@@ -498,12 +499,6 @@ namespace GeZi
         {
             CheckPikPakProxyRuleOnLogin();
             OpenProviderWebLogin(PanKind.PikPak);
-        }
-
-        /// <summary>115网盘账密登录：开 PanPasswordLoginWindow，成功后写 Cookie 字段并设当前账号。</summary>
-        private void OnPan115PasswordLogin(object sender, RoutedEventArgs e)
-        {
-            OpenPasswordLogin(PanKind.Pan115);
         }
 
         /// <summary>PikPak 账密登录：开 PanPasswordLoginWindow，成功后写 refresh_token + 设备指纹。</summary>

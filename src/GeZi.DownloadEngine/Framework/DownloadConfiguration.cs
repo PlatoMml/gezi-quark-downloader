@@ -165,6 +165,9 @@ public class DownloadConfiguration : ICloneable, INotifyPropertyChanged
     /// <summary>2026-12-28：任务标识（用于每任务重连配额/H2 上下文隔离）。</summary>
     public string TaskId { get; set; } = "";
 
+    /// <summary>2026-12-31：协议选择（0=自动，1=强制 H1，2=强制 H2）。</summary>
+    public int ProtocolPreference { get; set; } = 0;
+
     /// <summary>是否启用「慢连接抢占」（动态再切分）。</summary>
     /// <summary>是否启用「播放优先级」（边下边看）。</summary>
     private bool _enablePlaybackPriority;

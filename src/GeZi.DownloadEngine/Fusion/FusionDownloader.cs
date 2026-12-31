@@ -1049,6 +1049,7 @@ namespace GeZi.DownloadEngine
                 // 2026-12-21：限速自适应按网盘分家 + 用户并发值（恢复用）+ UI 提示回调。
                 PanKind = job.PanKind,
                 TaskId = job.Dest ?? job.Name ?? "",
+                ProtocolPreference = GeZi.Core.Support.PanProtocolPolicy.For((GeZi.Core.Api.PanKind)job.PanKind),
                 UserParallelCount = eff,
                 ActiveStreamLimit = eff,
                 Notice = job.Notice,
@@ -1261,38 +1262,6 @@ namespace GeZi.DownloadEngine
             {
                 return "";
             }
-        }
-
-        /// <summary>本次任务的所有直链是否都在同一个主机上。</summary>
-        /// <remarks>
-        /// 🚨 2026-11-22：夸克一次取 3 条链，日志里全是「分布在 1 个主机
-        /// （dl-pc-zb.drive.quark.cn）」—— 分片按起点取模分流是名义上的，
-        /// 服务端按 IP 限的总量一条都绕不过去。这个事实用在两处：
-        /// 慢连接重连要退避、降速自愈换链要跳过。
-        /// </remarks>
-        private static bool AllLinksOneHost(DownloadJob job)
-        {
-            if (job == null)
-            {
-                return false;
-            }
-            string host = HostOf(job.Url);
-            if (string.IsNullOrEmpty(host))
-            {
-                return false;
-            }
-            if (job.AlternateUrls != null)
-            {
-                foreach (string u in job.AlternateUrls)
-                {
-                    string h = HostOf(u);
-                    if (!string.IsNullOrEmpty(h) && h != host)
-                    {
-                        return false;
-                    }
-                }
-            }
-            return true;
         }
 
         /// <summary>重新取链次数的默认值（小文件）。</summary>

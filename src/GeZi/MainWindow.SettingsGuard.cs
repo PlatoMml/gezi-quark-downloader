@@ -114,18 +114,6 @@ namespace GeZi
         }
 
 
-        /// <summary>下载目录输入框（LostFocus / 回车）。</summary>
-        private void OnGuardedSettingKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
-        {
-            if (e.Key != System.Windows.Input.Key.Enter) return;
-            if (_applyingSettings) return;
-            if (BlockSettingsWhenBusy(sender)) return;
-            ApplySettings();
-            // 目录真变了 → 告诉用户这块盘是什么、落盘方式选了哪个
-            HintDiskMediaIfOutDirChanged();
-            e.Handled = true;
-        }
-
 
         /// <summary>「转存清理」勾选框。</summary>
         internal void OnGuardedSettingClick(object sender, RoutedEventArgs e)
@@ -144,13 +132,6 @@ namespace GeZi
             OnUseSystemProxyChanged(sender, e);
         }
 
-
-        /// <summary>下载目录输入框失焦：先按普通设置项应用，再补一次磁盘检测提示。</summary>
-        private void OnGuardedOutDirLostFocus(object sender, RoutedEventArgs e)
-        {
-            OnGuardedSettingChanged(sender, e);
-            HintDiskMediaIfOutDirChanged();
-        }
 
         /// <summary>「浏览…」按钮 —— 选完目录才会 ApplySettings，但开了对话框才发现不让改很气人。</summary>
         internal void OnGuardedBrowseOutDir(object sender, RoutedEventArgs e)

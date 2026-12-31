@@ -22,7 +22,7 @@ namespace GeZi
     internal static class XunleiCaptchaFetcher
     {
         private const string LoginUrl = "https://pan.xunlei.com/";
-        private const int WaitMs = 25000;
+        private const int WaitMs = 30000;
 
         /// <summary>「现在能不能开 WebView2」的判据（由 MainWindow 挂上）。</summary>
         public static Func<bool> IsBlocked { get; set; }
@@ -48,6 +48,16 @@ namespace GeZi
                 _failStreak = 0;
                 // 2026-12-30：手动续期只清冷却不够；120 秒缓存里的旧 captcha/device
                 // 仍会被复用，导致「手动点续期还是失败，重启后成功」。一并清掉。
+                _cached = (null, null, null);
+                _cachedUntilUtc = DateTime.MinValue;
+            }
+        }
+
+        /// <summary>服务端拒绝旧 captcha 时清掉缓存，让下一次取码重新打开网页签发。</summary>
+        public static void Invalidate()
+        {
+            lock (FetchLock)
+            {
                 _cached = (null, null, null);
                 _cachedUntilUtc = DateTime.MinValue;
             }
@@ -84,8 +94,10 @@ namespace GeZi
                 else
                 {
                     _failStreak++;
-                    int shift = Math.Min(_failStreak - 1, 3);
-                    int seconds = Math.Min(600, 60 * (1 << shift));
+                    // 2026-12-31：冷却封顶 120 秒。旧版指数退避到 480 秒，一次超时会让用户
+                    // 8 分钟内刷新也取不到码；现在最多等 2 分钟，手动刷新还会清冷却。
+                    int shift = Math.Min(_failStreak - 1, 1);
+                    int seconds = Math.Min(120, 60 * (1 << shift));
                     _cooldownUntilUtc = DateTime.UtcNow.AddSeconds(seconds);
                     FileLog.Write(LogLevel.Detail,
                         "[迅雷] 网页路线取 captcha 失败，冷却 " + seconds + " 秒（连续第 " + _failStreak + " 次）");
@@ -107,7 +119,11 @@ namespace GeZi
             {
                 var blocked = IsBlocked;
                 if (blocked != null && blocked())
+                {
+                    FileLog.Write(LogLevel.Detail,
+                        "[迅雷] 网页路线跳过：内嵌登录窗正在使用 profile-xunlei");
                     return (null, null, null);
+                }
             }
             catch
             {
@@ -163,6 +179,49 @@ namespace GeZi
                     // UA 只决定网页给哪套页面；设不上用默认 UA，网页仍写 captcha 进 localStorage
                 }
 
+                try
+                {
+                    web.CoreWebView2.NavigationCompleted += (s2, e2) =>
+                    {
+                        try
+                        {
+                            string src = "";
+                            try
+                            {
+                                var u = new Uri(web.CoreWebView2.Source);
+                                src = u.Scheme + "://" + u.Host + u.AbsolutePath;
+                            }
+                            catch
+                            {
+                                // URL 解析失败只少一个诊断字段。
+                            }
+                            FileLog.Write(LogLevel.Detail,
+                                "[迅雷] 网页路线导航完成：success=" + e2.IsSuccess
+                                + " status=" + e2.WebErrorStatus + " url=" + src);
+                        }
+                        catch
+                        {
+                            // 诊断日志失败不影响取码。
+                        }
+                    };
+                    web.CoreWebView2.ProcessFailed += (s2, e2) =>
+                    {
+                        try
+                        {
+                            FileLog.Write(LogLevel.Detail,
+                                "[迅雷] 网页路线进程异常：" + e2.ProcessFailedKind);
+                        }
+                        catch
+                        {
+                            // 诊断日志失败不影响取码。
+                        }
+                    };
+                }
+                catch
+                {
+                    // 挂诊断事件失败不影响取码。
+                }
+
                 web.CoreWebView2.Navigate(LoginUrl);
 
                 // 键名：先用 token 自声明 client_id，再退网页默认值。
@@ -172,7 +231,8 @@ namespace GeZi
                     ? new[] { "captcha_" + cid }
                     : new[] { "captcha_" + cid, "captcha_" + XunleiConstants.ClientId };
 
-                DateTime deadline = DateTime.UtcNow.AddMilliseconds(WaitMs);
+                DateTime started = DateTime.UtcNow;
+                DateTime deadline = started.AddMilliseconds(WaitMs);
                 // 首次遇过期 captcha：清键并重载网页，逼其重签（实测每次打开都会写新 captcha_xxx）。
                 // 2026-12-27：重载后重新给足等待时间（最多重载 2 次）——旧版只重载一次且不续期 deadline，
                 // 首次 WebView2 冷启动/重载慢时 25 秒内等不到新 captcha 就超时，续期只能靠必败的 App 路线。
@@ -247,7 +307,8 @@ namespace GeZi
 
                 FileLog.Write(LogLevel.Detail,
                     "[迅雷] 网页路线超时：没读到未过期的 captcha，clientId=" + MaskDiag(clientId)
-                    + "；试过 " + captchaKeys.Length + " 个键，过期重载=" + (reloadCount > 0 ? "是" : "否"));
+                    + "；试过 " + captchaKeys.Length + " 个键，重载=" + reloadCount
+                    + "，耗时=" + (int)(DateTime.UtcNow - started).TotalMilliseconds + "ms");
                 return (null, null, null);
             }
             catch (Exception ex)

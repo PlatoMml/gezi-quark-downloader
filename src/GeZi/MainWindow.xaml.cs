@@ -603,10 +603,6 @@ namespace GeZi
             {
                 try { Log(msg); } catch { /* LogSink 是给 HistoryStore 这类无 UI 依赖的类回调用的，契约要求绝不抛；Log 走 EnqueueLog，链路自身已兜底。 */ }
             };
-            AdvisorStore.LogSink = msg =>
-            {
-                try { Log(msg); } catch { /* 同上：AdvisorStore 的提示走 Log→EnqueueLog，自带 try/catch；丢一行界面日志不影响风控建议的采集。 */ }
-            };
             FavoriteStore.LogSink = msg =>
             {
                 try { Log(msg); } catch { /* 同上：FavoriteStore 的提示走 Log→EnqueueLog；收藏数据的读写不依赖这条提示。 */ }

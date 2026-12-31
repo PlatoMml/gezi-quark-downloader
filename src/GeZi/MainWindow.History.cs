@@ -53,7 +53,7 @@ namespace GeZi
         {
             try
             {
-                RebuildHistoryPanel();   // 每次打开都重建：这中间可能又解析过新分享
+                RebuildHistoryPanel(true);   // 每次打开都重建并全量复检：这中间可能又解析过新分享
                 if (HistoryOverlay == null) return;
                 HistoryOverlay.Visibility = Visibility.Visible;
                 // 把焦点收到浮层自己身上：否则之后随手敲的字母会钻进底下那个**看不见的**
@@ -74,6 +74,8 @@ namespace GeZi
 
         private void HideHistoryPanel()
         {
+            CancelHistoryProbe();
+            _historyGen++;
             try { if (HistoryOverlay != null) HistoryOverlay.Visibility = Visibility.Collapsed; } catch { /* 收起历史面板只改 Visibility；面板没显示时这一步本来就无事可做，下次点开、按 Esc 或点遮罩都会再走同一条路径。 */ }
         }
 
@@ -88,7 +90,7 @@ namespace GeZi
             try
             {
                 HistoryStore.ClearShareHistory();
-                RebuildHistoryPanel();
+                RebuildHistoryPanel(true);
                 Log("已清空解析历史。");
             }
             catch (Exception ex)
@@ -98,12 +100,17 @@ namespace GeZi
         }
 
         /// <summary>重建列表：分组标题 + 可点行（都动态生成，见 MakeHistoryRow）。</summary>
-        private void RebuildHistoryPanel()
+        private void RebuildHistoryPanel(bool recheck = true)
         {
             if (HistoryListPanel == null) return;
             HistoryListPanel.Children.Clear();
             _historyBadges.Clear();          // 行是重新造的，旧标签引用全部作废
-            int gen = ++_historyGen;
+            if (recheck)
+            {
+                CancelHistoryProbe();
+                _historyVerdicts.Clear();
+                _historyGen++;
+            }
 
             var items = HistoryStore.GetShareHistory();
             if (HistoryCountText != null)
@@ -111,6 +118,9 @@ namespace GeZi
 
             if (items.Count == 0)
             {
+                _historyItems = new List<ShareHistoryEntry>();
+                _historyCursor = 0;
+                _historyLastGroup = null;
                 HistoryListPanel.Children.Add(new TextBlock
                 {
                     Text = "还没有解析记录。\n解析过的分享会留在这里，下次点一下就能重新打开。",
@@ -123,11 +133,16 @@ namespace GeZi
             _historyItems = items;
             _historyCursor = 0;
             _historyLastGroup = null;
-            _historyGen = gen;
             RevealNextHistoryBatch();
 
-            // 行造完再后台校验失效（不 await：面板先出来，标签随后自己冒出来）
-            _ = ProbeHistoryValidityAsync(gen);
+            // 每次打开都全量复检（含已标失效的）；流式铺行不阻塞，结论回来逐行更新徽标。
+            if (recheck)
+            {
+                int probeGen = _historyGen;
+                var cts = new CancellationTokenSource();
+                _historyProbeCts = cts;
+                _ = ProbeHistoryValidityAsync(probeGen, cts.Token);
+            }
         }
 
         // ---------------- 解析历史：分批加载（2026-11-01） ----------------
@@ -196,20 +211,25 @@ namespace GeZi
         /// <summary>pwd_id → 那一行的「已失效」标签（每次重建面板重填）。</summary>
         private readonly Dictionary<string, Border> _historyBadges = new Dictionary<string, Border>();
 
-        /// <summary>上次校验结论是否还"够新"（1 小时内）。</summary>
-        private static bool FreshEnough(string at)
-        {
-            if (string.IsNullOrEmpty(at)) return false;
-            DateTime t;
-            if (!DateTime.TryParse(at, out t)) return false;
-            return (DateTime.Now - t).TotalMinutes < 60;
-        }
-
         /// <summary>面板重建代次：异步校验回来时代次变了就丢弃结果（行已经不在屏幕上了）。</summary>
         private int _historyGen;
 
+        /// <summary>本轮打开面板后已经拿到的结论：PwdId → 1 有效 / 2 失效。</summary>
+        private readonly Dictionary<string, int> _historyVerdicts = new Dictionary<string, int>();
+
+        /// <summary>本轮探测的取消源：关闭面板/重开时取消，避免后台继续打接口。</summary>
+        private CancellationTokenSource _historyProbeCts;
+
+        private void CancelHistoryProbe()
+        {
+            var cts = _historyProbeCts;
+            _historyProbeCts = null;
+            if (cts == null) return;
+            try { cts.Cancel(); } catch { /* 已取消/已释放，忽略。 */ }
+        }
+
         /// <summary>校验解析历史里保存的链接**是否还有效**，失效的在行尾打「已失效」标签。</summary>
-        private async Task ProbeHistoryValidityAsync(int gen)
+        private async Task ProbeHistoryValidityAsync(int gen, CancellationToken ct)
         {
             var todo = new List<ShareHistoryEntry>();
             foreach (var it in HistoryStore.GetShareHistory())
@@ -217,10 +237,7 @@ namespace GeZi
                 if (string.IsNullOrEmpty(it.PwdId)) continue;
                 // 🚨 2026-11-15 去掉了「只探已经铺出来的行」的限制：
                 if (it.PanKind < (int)PanKind.Quark || it.PanKind > (int)PanKind.PikPak) continue;
-
-                // 新判据（版本 2）的结论缓存 1 小时；旧版本结论（含误标的失效）一律重探。
-                if (it.Validity != 0 && it.ValidityVersion >= 2 && FreshEnough(it.ValidityAt))
-                    continue;
+                // 2026-12-31：每次打开都全量复检（包括已标失效的），不再用 1 小时缓存跳过。
                 todo.Add(it);
             }
             if (todo.Count == 0) return;
@@ -238,11 +255,13 @@ namespace GeZi
                         var entry = it;
                         tasks.Add(Task.Run(async () =>
                         {
-                            await gate.WaitAsync().ConfigureAwait(false);
+                            try { await gate.WaitAsync(ct).ConfigureAwait(false); }
+                            catch (OperationCanceledException) { return; }
                             // 0 = 判断不了（网络问题，不落盘、不显示标签）；1 = 有效；2 = 失效。
                             int verdict = 0;
                             try
                             {
+                                if (ct.IsCancellationRequested) return;
                                 IPanProvider p;
                                 lock (providers)
                                 {
@@ -266,6 +285,10 @@ namespace GeZi
                                 // 提取码错/缺、空目录、网络/限流/登录态一律不算失效。
                                 verdict = await ProbeShareVerdictAsync(p, shareRef).ConfigureAwait(false);
                             }
+                            catch (OperationCanceledException)
+                            {
+                                return;
+                            }
                             catch (QuarkApiException ex)
                             {
                                 // 🚨🚨 2026-10-26 修「明明失效却不显示已失效」：
@@ -283,7 +306,7 @@ namespace GeZi
                                 gate.Release();
                             }
 
-                            if (verdict == 0) return;
+                            if (verdict == 0 || ct.IsCancellationRequested) return;
                             lock (verdicts) verdicts[entry.PwdId] = verdict;
 
                             // 回到 UI 线程改标签：有效=收起旧红标，失效=点亮；代次变了说明面板已经重建，这一行作废。
@@ -294,6 +317,7 @@ namespace GeZi
                                 _ = Dispatcher.BeginInvoke(new Action(() =>
                                 {
                                     if (gen != _historyGen) return;
+                                    _historyVerdicts[entry.PwdId] = verdict;
                                     Border b;
                                     if (_historyBadges.TryGetValue(entry.PwdId, out b) && b != null)
                                         b.Visibility = verdict == 2 ? Visibility.Visible : Visibility.Collapsed;

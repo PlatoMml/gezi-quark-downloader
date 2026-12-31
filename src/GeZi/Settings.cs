@@ -40,6 +40,16 @@ namespace GeZi
         public int ThreadsTianyi { get; set; } = 0;
         public int ThreadsPikPak { get; set; } = 0;
 
+        // 2026-12-31 每网盘协议选择：0=自动（默认，按 host 自动识别），1=强制 H1，2=强制 H2。
+        public int ProtocolQuark { get; set; } = 0;
+        public int ProtocolUc { get; set; } = 0;
+        public int ProtocolAliyun { get; set; } = 0;
+        public int ProtocolXunlei { get; set; } = 0;
+        public int ProtocolC139 { get; set; } = 0;
+        public int ProtocolPan115 { get; set; } = 0;
+        public int ProtocolTianyi { get; set; } = 0;
+        public int ProtocolPikPak { get; set; } = 0;
+
         /// <summary>目标在机械盘时的连接数上限（= 同时进行的 Range 请求数）。</summary>
         /// <summary>机械盘（HDD）并发上限。</summary>
         public int HddMaxConcurrency { get; set; } = 32;
@@ -409,6 +419,15 @@ namespace GeZi
                 s.MemoryBufferMb = 0;
             // 老配置无 ClipboardAutoParseSet→默认「开」，免 false 静默关功能（见属性注释）。
             if (!s.ClipboardAutoParseSet) s.ClipboardAutoParse = true;
+            // 2026-12-31：协议选择只允许 0/1/2，非法值归自动。
+            s.ProtocolQuark = PanProtocolPolicy.Normalize(s.ProtocolQuark);
+            s.ProtocolUc = PanProtocolPolicy.Normalize(s.ProtocolUc);
+            s.ProtocolAliyun = PanProtocolPolicy.Normalize(s.ProtocolAliyun);
+            s.ProtocolXunlei = PanProtocolPolicy.Normalize(s.ProtocolXunlei);
+            s.ProtocolC139 = PanProtocolPolicy.Normalize(s.ProtocolC139);
+            s.ProtocolPan115 = PanProtocolPolicy.Normalize(s.ProtocolPan115);
+            s.ProtocolTianyi = PanProtocolPolicy.Normalize(s.ProtocolTianyi);
+            s.ProtocolPikPak = PanProtocolPolicy.Normalize(s.ProtocolPikPak);
             // 2026-12-23：迅雷旧默认 16 迁移到 8（16 路实测部分分片 503）。
             // 只在首次迁移时改：用户之后在设置里手动选 16 会写 ConfigVersion=1，不再被改回。
             if (s.ConfigVersion < 1)

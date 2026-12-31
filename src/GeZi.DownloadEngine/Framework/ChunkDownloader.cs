@@ -433,6 +433,7 @@ internal class ChunkDownloader
     {
         var chunkRequest = new ChunkRequest();
         chunkRequest.TaskId = _configuration.TaskId;
+        chunkRequest.ProtocolPreference = _configuration.ProtocolPreference;
         int linkIndex;
         chunkRequest.Url = PickChunkUrl(downloadRequest.Address.AbsoluteUri, out linkIndex);
         _linkIndex = linkIndex;

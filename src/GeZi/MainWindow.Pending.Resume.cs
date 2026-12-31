@@ -88,11 +88,6 @@ namespace GeZi
             UpdatePauseAllButton(force: true);
         }
 
-        private void OnTaskResume(object sender, RoutedEventArgs e)
-        {
-            foreach (var t in TasksFromMenu(sender)) ResumeTask(t);
-        }
-
         /// <summary>恢复单个任务（右键菜单与行内按钮共用）。</summary>
         private void ResumeTask(TaskItem t)
         {
@@ -353,29 +348,6 @@ namespace GeZi
                 {
                     LogDetail("用保存的登录态续传失败: " + ex.Message);
                 }
-            }
-            return null;
-        }
-
-        /// <summary>用**设置里保存的**夸克/UC 登录态现建一个客户端（续传兜底用）。</summary>
-        /// <summary>按**指定网盘**建一个夸克系客户端（续传用）。</summary>
-        private QuarkClient TryBuildQuarkClientFor(PanKind kind)
-        {
-            // 🚨🚨 2026-11-02 修「UC 续传必 403」的核心：
-            // ⚠️ 调用方拿到的可能是**借来的**活实例，绝不能 Dispose
-            var live = TryGetLiveQuarkClient(kind);
-            if (live != null) return live;
-
-            try
-            {
-                // 2026-12-26：账号库优先（凭证只在账号库、配置字段为空时旧版返回 null，同一账号无法续传）。
-                string cookie = PanCredentialFor(kind);
-                if (!string.IsNullOrEmpty(cookie))
-                    return new QuarkClient(cookie, kind);
-            }
-            catch (Exception ex)
-            {
-                LogDetail("按网盘建客户端失败(" + kind + "): " + ex.Message);
             }
             return null;
         }

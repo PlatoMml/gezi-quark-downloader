@@ -21,21 +21,10 @@ namespace GeZi
 
         private int _islandJobs;
         private long _islandBytes;
-        /// <summary>顺次取链进度：已入队文件数 / 本次要取的总文件数（0 = 不在取链中）。</summary>
-        private int _islandChainQueued;
-        private int _islandChainTotal;
-        /// <summary>取链进度文案的动词。默认「正在准备直链」—— 「链」是内部概念，用户看不懂在等什么（2026-10-30 改）。</summary>
-        private string _islandChainVerb = "正在准备直链";
-        /// <summary>阶段文案（非空时优先于取链进度显示）。</summary>
+        /// <summary>阶段文案（非空时优先显示）。</summary>
         private string _islandStage;
         /// <summary>当前阶段文案是不是「一次性通知」（显示 2 秒后自动收起）。</summary>
         private bool _islandStageTransient;
-        /// <summary>灵动岛上「已入队 N」的真实目标值（每批 30 个跳一次）。</summary>
-        private int _islandTargetQueued;
-        /// <summary>灵动岛上实际显示的数字（由 平滑推向目标值）。</summary>
-        private int _islandShownQueued;
-        /// <summary>把显示数字平滑推向目标值的 30ms 定时器。</summary>
-        private System.Windows.Threading.DispatcherTimer _islandPumpTimer;
         private bool _islandOpen;
         private System.Windows.Threading.DispatcherTimer _islandTimer;
         private bool _islandHover;
@@ -167,12 +156,6 @@ namespace GeZi
                 RestartIslandTimer();
                 return;
             }
-            // 还在顺次取链 → 别收起来，继续显示「正在取链 X/Y」
-            if (_islandChainTotal > 0 && _islandChainQueued < _islandChainTotal)
-            {
-                RestartIslandTimer();
-                return;
-            }
             HideIsland();
         }
 
@@ -200,61 +183,6 @@ namespace GeZi
         }
 
 
-        /// <summary>顺次取链时刷新灵动岛上的取链进度。</summary>
-        private void SetIslandChainProgress(int queued, int total, string verb = null)
-        {
-            _islandChainQueued = queued;
-            _islandChainTotal = total;
-            if (verb != null) _islandChainVerb = verb;
-            // 进入取链阶段 → 撤掉「正在检查文件…」这类阶段文案
-            _islandStage = null;
-            _islandStageTransient = false;
-            if (Island == null) return;
-            try
-            {
-                // 🚨 目标值一次跳 30，显示值由定时器平滑追上去（用户要求「一个一个涨」）
-                _islandTargetQueued = queued;
-                if (_islandShownQueued > _islandTargetQueued)
-                    _islandShownQueued = _islandTargetQueued;   // 回退（取消/重来）直接对齐
-                UpdateIslandText();
-                EnsureIslandVisible();
-                RestartIslandTimer();
-                if (_islandShownQueued < _islandTargetQueued) StartIslandPump();
-            }
-            catch
-            {
-                // 目标值已经先写进 _islandTargetQueued；即使这次刷新抛了，30ms 的 PumpIslandQueued 定时器仍在推进并调用 UpdateIslandText。
-            }
-        }
-
-        /// <summary>取链结束（完成或中断）→ 撤掉灵动岛上的取链进度，让它按常规 2 秒淡出。</summary>
-        private void ClearIslandChainProgress()
-        {
-            _islandChainQueued = 0;
-            _islandChainTotal = 0;
-            _islandChainVerb = "正在准备直链";
-            _islandStage = null;
-            _islandStageTransient = false;
-            _islandTargetQueued = 0;
-            StopIslandPump();
-            try
-            {
-                if (_islandJobs <= 0) HideIsland();
-                else
-                {
-                    // 收尾时把显示数字一次补齐，别停在半路
-                    _islandShownQueued = 0;
-                    UpdateIslandText();
-                    // 2026-12-27：定时器可能已停（上一次 Tick 已 StopIslandTimer）——不重启的话灵动岛会一直挂着。
-                    RestartIslandTimer();
-                }
-            }
-            catch
-            {
-                // 清进度只影响显示；_islandChainQueued/_islandTargetQueued 已在上面清零，HideIsland 与 2 秒定时器会按常规收起。
-            }
-        }
-
         private void UpdateIslandText()
         {
             if (IslandText == null) return;
@@ -263,22 +191,6 @@ namespace GeZi
             {
                 // 阶段文案优先（正在检查文件…）：此时还没有具体数字可报
                 text = _islandStage;
-            }
-            else if (_islandChainTotal > 0 && _islandShownQueued < _islandChainTotal)
-            {
-                // 🚨 显示的是**平滑爬升后的** _islandShownQueued，不是真实值 _islandChainQueued。
-                // 🚨 2026-10-30：已经有文件入队（说明前面的块真的开始下了）时必须双段表达。
-                if (_islandJobs > 0)
-                {
-                    // 2026-11-01（用户反馈「文案不准确，同时执行取链和下载，却只写直链获取」）：
-                    // 两个进度都要报 —— 左边是已入队下载的文件数，右边是取链进度。
-                    text = "下载中 " + _islandJobs + " · 直链准备 "
-                        + _islandShownQueued + "/" + _islandChainTotal;
-                }
-                else
-                {
-                    text = _islandChainVerb + "：" + _islandShownQueued + "/" + _islandChainTotal;
-                }
             }
             else
             {
@@ -427,51 +339,6 @@ namespace GeZi
         }
 
 
-        /// <summary>把灵动岛上的取链数字从当前显示值平滑推进到目标值。</summary>
-        private void PumpIslandQueued()
-        {
-            if (_islandShownQueued >= _islandTargetQueued)
-            {
-                StopIslandPump();
-                if (_islandShownQueued != _islandTargetQueued)
-                {
-                    _islandShownQueued = _islandTargetQueued;
-                    UpdateIslandText();
-                }
-                return;
-            }
-            int gap = _islandTargetQueued - _islandShownQueued;
-            // 差距越大步长越大，保证最多 ~6 拍追上（6 × 30ms = 180ms）
-            int step = gap <= 2 ? 1 : Math.Max(1, gap / 6);
-            _islandShownQueued = Math.Min(_islandTargetQueued, _islandShownQueued + step);
-            UpdateIslandText();
-            if (_islandShownQueued >= _islandTargetQueued)
-                StopIslandPump();
-        }
-
-
-        private void StartIslandPump()
-        {
-            if (_islandPumpTimer != null) return;
-            _islandPumpTimer = new System.Windows.Threading.DispatcherTimer
-            {
-                Interval = TimeSpan.FromMilliseconds(30)
-            };
-            _islandPumpTimer.Tick += (s, e) => PumpIslandQueued();
-            _islandPumpTimer.Start();
-        }
-
-
-        private void StopIslandPump()
-        {
-            if (_islandPumpTimer != null)
-            {
-                try { _islandPumpTimer.Stop(); } catch { /* 停止 30ms 泵定时器没有可泄漏资源；下一行无条件置空，StopIslandPump 可重复调用。 */ }
-                _islandPumpTimer = null;
-            }
-        }
-
-
         private void OnIslandGoClick(object sender, RoutedEventArgs e)
         {
             try
@@ -503,15 +370,10 @@ namespace GeZi
                 _islandOpen = false;
                 _islandJobs = 0;
                 _islandBytes = 0;
-                _islandChainQueued = 0;
-                _islandChainTotal = 0;
                 _islandStage = null;
                 _islandStageTransient = false;
-                _islandTargetQueued = 0;
-                _islandShownQueued = 0;
                 _islandActionPath = null;
                 if (IslandActionBtn != null) IslandActionBtn.Visibility = Visibility.Collapsed;
-                StopIslandPump();
                 StopIslandTimer();
 
                 // 向中间收起：ScaleX 1→0 + 淡出。

@@ -395,20 +395,6 @@ namespace GeZi
             return IntPtr.Zero;
         }
 
-        /// <summary>当前显示器的工作区/整屏（DIP）。</summary>
-        private Rect ScreenBoundsInDips()
-        {
-            IntPtr hwnd = new WindowInteropHelper(this).Handle;
-            WinForms.Screen screen = WinForms.Screen.FromHandle(hwnd);
-            System.Drawing.Rectangle b = screen.Bounds;
-
-            DpiScale dpi = VisualTreeHelper.GetDpi(this);
-            double sx = dpi.DpiScaleX <= 0 ? 1 : dpi.DpiScaleX;
-            double sy = dpi.DpiScaleY <= 0 ? 1 : dpi.DpiScaleY;
-
-            return new Rect(b.Left / sx, b.Top / sy, b.Width / sx, b.Height / sy);
-        }
-
         // ------------------------------------------------------------ 状态刷新
 
         private void OnTick(object sender, EventArgs e)

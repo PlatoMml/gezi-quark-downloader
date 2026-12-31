@@ -452,23 +452,41 @@ namespace GeZi
         /// <summary>2026-12-20：把配置里的 per-pan 连接数回填到八段选择器上。</summary>
         private void SyncPanThreadRadios()
         {
-            SyncOnePanThreadRadio(_settingsPage.PanThreadQuarkRadio, "夸克网盘", _settings.ThreadsQuark);
-            SyncOnePanThreadRadio(_settingsPage.PanThreadUcRadio, "UC 网盘", _settings.ThreadsUc);
-            SyncOnePanThreadRadio(_settingsPage.PanThreadAliyunRadio, "阿里云盘", _settings.ThreadsAliyun);
-            SyncOnePanThreadRadio(_settingsPage.PanThreadXunleiRadio, "迅雷云盘", _settings.ThreadsXunlei);
-            SyncOnePanThreadRadio(_settingsPage.PanThreadC139Radio, "移动云盘", _settings.ThreadsC139);
-            SyncOnePanThreadRadio(_settingsPage.PanThreadPan115Radio, "115网盘", _settings.ThreadsPan115);
-            SyncOnePanThreadRadio(_settingsPage.PanThreadTianyiRadio, "天翼云盘", _settings.ThreadsTianyi);
-            SyncOnePanThreadRadio(_settingsPage.PanThreadPikPakRadio, "PikPak", _settings.ThreadsPikPak);
+            SyncOnePanThreadRadio(_settingsPage.PanThreadQuarkRadio, "夸克网盘", _settings.ThreadsQuark, _settings.ProtocolQuark);
+            SyncOnePanThreadRadio(_settingsPage.PanThreadUcRadio, "UC 网盘", _settings.ThreadsUc, _settings.ProtocolUc);
+            SyncOnePanThreadRadio(_settingsPage.PanThreadAliyunRadio, "阿里云盘", _settings.ThreadsAliyun, _settings.ProtocolAliyun);
+            SyncOnePanThreadRadio(_settingsPage.PanThreadXunleiRadio, "迅雷云盘", _settings.ThreadsXunlei, _settings.ProtocolXunlei);
+            SyncOnePanThreadRadio(_settingsPage.PanThreadC139Radio, "移动云盘", _settings.ThreadsC139, _settings.ProtocolC139);
+            SyncOnePanThreadRadio(_settingsPage.PanThreadPan115Radio, "115网盘", _settings.ThreadsPan115, _settings.ProtocolPan115);
+            SyncOnePanThreadRadio(_settingsPage.PanThreadTianyiRadio, "天翼云盘", _settings.ThreadsTianyi, _settings.ProtocolTianyi);
+            SyncOnePanThreadRadio(_settingsPage.PanThreadPikPakRadio, "PikPak", _settings.ThreadsPikPak, _settings.ProtocolPikPak);
         }
 
         /// <summary>单段回填：只写 ToolTip，不动 IsChecked（理由见 SyncPanThreadRadios）。</summary>
-        private static void SyncOnePanThreadRadio(RadioButton radio, string name, int configured)
+        private static void SyncOnePanThreadRadio(RadioButton radio, string name, int configured, int protocol)
         {
             if (radio == null) return;
-            radio.ToolTip = configured > 0
-                ? name + "：已配置 " + configured + " 路，点击调整"
-                : name + "：未单独配置，按默认值跑，点击设置";
+            string proto = PanProtocolPolicy.Name(protocol);
+            radio.ToolTip = (configured > 0
+                ? name + "：已配置 " + configured + " 路"
+                : name + "：未单独配置，按默认值跑")
+                + " · 协议 " + proto + "，点击设置";
+        }
+
+        /// <summary>读某家网盘的协议选择（0=自动，1=H1，2=H2）。</summary>
+        private int ReadPerPanProtocol(PanKind kind)
+        {
+            switch (kind)
+            {
+                case PanKind.Uc: return PanProtocolPolicy.Normalize(_settings.ProtocolUc);
+                case PanKind.Aliyun: return PanProtocolPolicy.Normalize(_settings.ProtocolAliyun);
+                case PanKind.Xunlei: return PanProtocolPolicy.Normalize(_settings.ProtocolXunlei);
+                case PanKind.C139: return PanProtocolPolicy.Normalize(_settings.ProtocolC139);
+                case PanKind.Pan115: return PanProtocolPolicy.Normalize(_settings.ProtocolPan115);
+                case PanKind.Tianyi: return PanProtocolPolicy.Normalize(_settings.ProtocolTianyi);
+                case PanKind.PikPak: return PanProtocolPolicy.Normalize(_settings.ProtocolPikPak);
+                default: return PanProtocolPolicy.Normalize(_settings.ProtocolQuark);
+            }
         }
 
         /// <summary>点四段网盘选择器的某一段：该段自己反色（RadioButton 模板）， 然后打开**这一家**的连接数弹窗。</summary>
@@ -533,7 +551,7 @@ namespace GeZi
             var dlg = new Window
             {
                 Owner = this,
-                Title = name + "连接数",
+                Title = name + "设置",
                 ResizeMode = ResizeMode.NoResize,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
             };
@@ -631,6 +649,74 @@ namespace GeZi
             };
             boxTip.SetResourceReference(TextBlock.ForegroundProperty, "TextTertiaryBrush");
             form.Children.Add(boxTip);
+
+            // 2026-12-31：每网盘协议选择（自动 / H1 / H2），默认自动。
+            var protoLabel = new TextBlock
+            {
+                Text = "协议",
+                FontSize = 12,
+                Margin = new Thickness(0, 14, 0, 0),
+            };
+            protoLabel.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+            form.Children.Add(protoLabel);
+
+            var protoHost = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                BorderThickness = new Thickness(1),
+                Height = 34,
+                Margin = new Thickness(0, 6, 0, 0),
+            };
+            protoHost.SetResourceReference(Border.BorderBrushProperty, "BorderBrushSoft");
+            protoHost.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
+
+            var protoGrid = new Grid();
+            protoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            protoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
+            protoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            protoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
+            protoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            int currentProtocol = ReadPerPanProtocol(kind);
+            string protoGroup = "PanProtocol_" + kind;
+            string[] protoNames = { "自动", "H1", "H2" };
+            string[] protoTips = { "自动：按服务器自动识别", "H1：强制 HTTP/1.1", "H2：强制 HTTP/2" };
+            int[] protoValues = { PanProtocolPolicy.Auto, PanProtocolPolicy.H1, PanProtocolPolicy.H2 };
+            var protoStyle = TryFindResource("PanThreadSegment") as Style;
+            for (int i = 0; i < 3; i++)
+            {
+                int value = protoValues[i];
+                var rb = new RadioButton
+                {
+                    GroupName = protoGroup,
+                    IsChecked = currentProtocol == value,
+                    ToolTip = protoTips[i],
+                    Content = new TextBlock
+                    {
+                        Text = protoNames[i],
+                        FontSize = 12.5,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    },
+                };
+                if (protoStyle != null) rb.Style = protoStyle;
+                rb.Checked += (s2, e2) =>
+                {
+                    if (ReadPerPanProtocol(kind) == value) return;
+                    WritePerPanProtocol(kind, value);
+                };
+                Grid.SetColumn(rb, i * 2);
+                protoGrid.Children.Add(rb);
+                if (i < 2)
+                {
+                    var sep = new Border { Margin = new Thickness(0, 7, 0, 7) };
+                    sep.SetResourceReference(Border.BackgroundProperty, "BorderBrushSoft");
+                    Grid.SetColumn(sep, i * 2 + 1);
+                    protoGrid.Children.Add(sep);
+                }
+            }
+            protoHost.Child = protoGrid;
+            form.Children.Add(protoHost);
 
             Grid.SetRow(form, 1);
             root.Children.Add(form);
@@ -754,6 +840,25 @@ namespace GeZi
             // 2026-12-06：按内容取高度 —— 写死 268 会在「完成」下面留一大片空白（用户截图指出）。
             DialogChrome.FitToContent(dlg, root, 420);
             dlg.ShowDialog();
+        }
+
+        /// <summary>写一个网盘的协议选择并即时落盘 + 重建策略。</summary>
+        private void WritePerPanProtocol(PanKind kind, int value)
+        {
+            value = PanProtocolPolicy.Normalize(value);
+            switch (kind)
+            {
+                case PanKind.Uc: _settings.ProtocolUc = value; break;
+                case PanKind.Aliyun: _settings.ProtocolAliyun = value; break;
+                case PanKind.Xunlei: _settings.ProtocolXunlei = value; break;
+                case PanKind.C139: _settings.ProtocolC139 = value; break;
+                case PanKind.Pan115: _settings.ProtocolPan115 = value; break;
+                case PanKind.Tianyi: _settings.ProtocolTianyi = value; break;
+                case PanKind.PikPak: _settings.ProtocolPikPak = value; break;
+                default: _settings.ProtocolQuark = value; break;
+            }
+            ApplySettings();
+            SyncPanThreadRadios();
         }
 
         /// <summary>写一个网盘的线程覆盖值并即时落盘 + 重建调度器。</summary>

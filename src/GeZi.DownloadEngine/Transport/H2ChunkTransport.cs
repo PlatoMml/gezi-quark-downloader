@@ -148,11 +148,22 @@ namespace GeZi.DownloadEngine.Transport
             return _taskStates.GetOrAdd(taskId ?? "", _ => new TaskState());
         }
 
-        private static string ProtocolKeyFor(Uri uri, string fallbackHost)
+        private static string ProtocolKeyFor(Uri uri, string fallbackHost, int preference = 0)
         {
-            if (uri == null) return (fallbackHost ?? "") + "|direct";
-            bool proxy = NetworkOptions.IsPikPakHost(uri) || NetworkOptions.UseSystemProxy;
-            return uri.Scheme + "://" + uri.Authority + "|" + (proxy ? "proxy" : "direct");
+            string key;
+            if (uri == null)
+            {
+                key = (fallbackHost ?? "") + "|direct";
+            }
+            else
+            {
+                bool proxy = NetworkOptions.IsPikPakHost(uri) || NetworkOptions.UseSystemProxy;
+                key = uri.Scheme + "://" + uri.Authority + "|" + (proxy ? "proxy" : "direct");
+            }
+            int pref = PanProtocolPolicy.Normalize(preference);
+            if (pref == PanProtocolPolicy.H1) return key + "|h1";
+            if (pref == PanProtocolPolicy.H2) return key + "|h2";
+            return key;
         }
 
         private static HostProtocolState ProtocolStateFor(string key)
@@ -595,23 +606,23 @@ namespace GeZi.DownloadEngine.Transport
             _taskStates.TryRemove(taskId, out _);
         }
 
-        internal static string ProtocolKeyForTest(string url)
+        internal static string ProtocolKeyForTest(string url, int preference = 0)
         {
             Uri uri = null;
             try { uri = new Uri(url); } catch { /* 非法 URL 按 fallback host 生成键，测试只验证合法 URL。 */ }
-            return ProtocolKeyFor(uri, uri != null ? uri.Host : (url ?? ""));
+            return ProtocolKeyFor(uri, uri != null ? uri.Host : (url ?? ""), preference);
         }
 
-        internal static int ProtocolForTest(string url)
+        internal static int ProtocolForTest(string url, int preference = 0)
         {
-            return ProtocolStateFor(ProtocolKeyForTest(url)).Protocol;
+            return ProtocolStateFor(ProtocolKeyForTest(url, preference)).Protocol;
         }
 
-        internal static void MarkHostProtocolForTest(string url, int protocol)
+        internal static void MarkHostProtocolForTest(string url, int protocol, int preference = 0)
         {
             Uri uri = null;
             try { uri = new Uri(url); } catch { /* 非法 URL 不参与协议测试。 */ }
-            HostProtocolState state = ProtocolStateFor(ProtocolKeyFor(uri, uri != null ? uri.Host : (url ?? "")));
+            HostProtocolState state = ProtocolStateFor(ProtocolKeyFor(uri, uri != null ? uri.Host : (url ?? ""), preference));
             MarkHostProtocol(state, protocol, uri != null ? uri.Authority : url);
         }
 
@@ -1319,24 +1330,6 @@ namespace GeZi.DownloadEngine.Transport
         {
             TaskState st = StateOf(pool.TaskId);
             lock (st.Sync) return MaxConnectionsForPoolLocked(st, pool.ProtocolState.Protocol);
-        }
-
-        private static int DesiredConnectionsPerPool(string taskId)
-        {
-            TaskState st = StateOf(taskId);
-            lock (st.Sync) return DesiredConnectionsPerPoolLocked(st);
-        }
-
-        private static int MaxConnectionsPerPool(string taskId)
-        {
-            TaskState st = StateOf(taskId);
-            lock (st.Sync) return MaxConnectionsPerPoolLocked(st);
-        }
-
-        private static int TargetStreamsPerPool(string taskId)
-        {
-            TaskState st = StateOf(taskId);
-            lock (st.Sync) return TargetStreamsPerPoolLocked(st);
         }
 
         private static int ConnectionsForBase(int streams)
@@ -2104,11 +2097,6 @@ namespace GeZi.DownloadEngine.Transport
             }
         }
 
-        private static void TrimIdle(PoolState pool)
-        {
-            TrimPool(pool);
-        }
-
         private PoolState PoolOf(string host, string taskId, string protocolKey)
         {
             string key = (taskId ?? "") + "|" + (host ?? "") + "|" + (protocolKey ?? "");
@@ -2495,8 +2483,13 @@ namespace GeZi.DownloadEngine.Transport
             string poolKey = string.IsNullOrEmpty(request.PoolKey) ? request.Host : request.PoolKey;
             Uri uri = null;
             try { uri = new Uri(request.Url); } catch { /* URL 非法时由 HttpClient 抛原始异常，协议键退回 host。 */ }
-            string protocolKey = ProtocolKeyFor(uri, request.Host);
+            int preference = PanProtocolPolicy.Normalize(request.ProtocolPreference);
+            string protocolKey = ProtocolKeyFor(uri, request.Host, preference);
             HostProtocolState proto = ProtocolStateFor(protocolKey);
+            // 强制 H1：在取连接池之前就把协议钉成 H1，池子按 H1 初始化（H1 自适应才生效）。
+            // 强制 H2：保持 Unknown，首次请求用 HTTP/2；服务器不支持时沿用现有回退 H1 的探测逻辑。
+            if (preference == PanProtocolPolicy.H1 && proto.Protocol != (int)HostProtocol.H1)
+                MarkHostProtocol(proto, (int)HostProtocol.H1, uri != null ? uri.Authority : request.Host);
             Exception firstError = null;
 
             for (int attempt = 0; attempt < 2; attempt++)
@@ -2516,7 +2509,8 @@ namespace GeZi.DownloadEngine.Transport
 
                     int actual = (resp.Version != null && resp.Version.Major >= 2)
                         ? (int)HostProtocol.H2 : (int)HostProtocol.H1;
-                    if (proto.Protocol != actual && !(forceH1 && proto.Protocol == (int)HostProtocol.H2))
+                    if (proto.Protocol != actual && preference != PanProtocolPolicy.H1
+                        && !(forceH1 && proto.Protocol == (int)HostProtocol.H2))
                         MarkHostProtocol(proto, actual, uri != null ? uri.Authority : request.Host);
                     if (actual == (int)HostProtocol.H1) MarkH1Active(conn);
                     else if (conn.H1Active) MarkH1Inactive(conn);

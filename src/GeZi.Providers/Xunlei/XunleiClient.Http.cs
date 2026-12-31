@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 // XunleiClient partial（拆分自 XunleiClient.cs）：HTTP 发送、验证码、令牌续期与 JSON 解析辅助
 
@@ -198,48 +198,51 @@ namespace GeZi.Providers.Xunlei
             string action = method.Method + ":" + UrlPathOf(url);
             string fresh = null;
             string altDeviceId = null;
+            string webError = null;
 
             // 2026-12-31：验证码必须与 pan_token 同一套 OAuth 客户端：
             // App token 用纯 HTTP App captcha（YunX 同款）；网页 token 用网页路线（WebView2 取 localStorage 的 captcha）。
-            // 网页 token 配 App captcha 会被服务端判 client_id not match。
+            // 网页 token 配 App captcha 会被服务端判 client_id not match，所以网页路线失败时不再回退 App captcha。
             if (appToken)
             {
                 fresh = await InitCaptchaAsync(action, cancel).ConfigureAwait(false);
             }
-
-            if (string.IsNullOrEmpty(fresh) && CaptchaRefresher != null)
+            else if (CaptchaRefresher != null)
             {
+                // 旧 captcha 被服务端拒绝时先清掉取码器缓存，避免 120 秒内反复拿同一枚过期盾。
+                if (!string.IsNullOrEmpty(_captchaToken))
+                {
+                    try { var invalidated = CaptchaInvalidated; if (invalidated != null) invalidated(); }
+                    catch { /* 清缓存失败不影响下面重新取码。 */ }
+                }
                 try
                 {
-                    var got = await CaptchaRefresher(ResolveClientId()).ConfigureAwait(false);
-                    if (got.captcha != null && got.captcha.Length > 0)
-                    {
-                        fresh = got.captcha;
-                        if (!string.IsNullOrEmpty(got.deviceId))
-                        {
-                            _deviceId = got.deviceId;
-                            SyncDeviceIdInQuery(query, _deviceId);
-                            SyncClientIdInQuery(query, ResolveClientId());
-                            full = BuildUrl(url, query);
-                        }
-                        altDeviceId = string.IsNullOrEmpty(got.altDeviceId) ? null : got.altDeviceId;
-                    }
+                    var got = await FetchWebCaptchaAsync(query, cancel).ConfigureAwait(false);
+                    fresh = got.captcha;
+                    altDeviceId = got.altDeviceId;
+                    if (!string.IsNullOrEmpty(fresh)) full = BuildUrl(url, query);
                 }
-                catch { /* 网页路线刷新验证码失败就继续用旧值：下面 fresh 为空会带出失败原因。 */ }
-            }
-
-            if (string.IsNullOrEmpty(fresh) && !appToken)
-            {
-                // 网页路线不可用时兜底试一次 App captcha（至少 /about 校验能过；/files 仍可能 client_id not match）。
-                fresh = await InitCaptchaAsync(action, cancel).ConfigureAwait(false);
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    webError = ex.GetType().Name + " " + ex.Message;
+                }
             }
 
             if (string.IsNullOrEmpty(fresh))
             {
-                string why = string.IsNullOrEmpty(_lastCaptchaError) ? "" : "（" + _lastCaptchaError + "）";
-                Diag("[迅雷] captcha 刷新失败：" + (_lastCaptchaError ?? "") + "；clientId=" + Mask(ResolveClientId()));
-                throw new QuarkApiException("迅雷云盘要求验证码，但自动申请 captcha_token 失败"
-                    + why + "：" + Truncate(first.ErrorText, 200));
+                string why = appToken
+                    ? (string.IsNullOrEmpty(_lastCaptchaError) ? "" : "（" + _lastCaptchaError + "）")
+                    : (string.IsNullOrEmpty(webError) ? "（网页验证码获取失败）" : "（" + webError + "）");
+                Diag("[迅雷] captcha 刷新失败："
+                    + (appToken ? (_lastCaptchaError ?? "") : (webError ?? "网页验证码获取失败"))
+                    + "；clientId=" + Mask(ResolveClientId()));
+                throw new QuarkApiException(appToken
+                    ? "迅雷云盘要求验证码，但自动申请 captcha_token 失败" + why + "：" + Truncate(first.ErrorText, 200)
+                    : "迅雷云盘要求验证码，但网页验证码获取失败" + why + "：" + Truncate(first.ErrorText, 200));
             }
 
             _captchaToken = fresh;
@@ -249,6 +252,8 @@ namespace GeZi.Providers.Xunlei
             Diag("[迅雷] captcha 已刷新：token=" + Mask(fresh) + "；deviceId=" + Mask(_deviceId)
                 + "；备用设备号=" + Mask(altDeviceId));
             SendOutcome second = await SendOnceAsync(full, method, jsonBody, cancel).ConfigureAwait(false);
+            Diag("[迅雷] 换盾后第二次请求：" + (second.NeedsCaptcha ? "仍要求验证码" : "成功")
+                + (second.NeedsCaptcha ? " err=" + Truncate(second.ErrorText, 120) : ""));
             if (!second.NeedsCaptcha)
                 return second.Payload;
 
@@ -261,14 +266,80 @@ namespace GeZi.Providers.Xunlei
                 SyncClientIdInQuery(query, ResolveClientId());
                 full = BuildUrl(url, query);
                 SendOutcome third = await SendOnceAsync(full, method, jsonBody, cancel).ConfigureAwait(false);
+                Diag("[迅雷] 换盾后第三次请求（备用设备号）：" + (third.NeedsCaptcha ? "仍要求验证码" : "成功")
+                    + (third.NeedsCaptcha ? " err=" + Truncate(third.ErrorText, 120) : ""));
                 if (!third.NeedsCaptcha)
                     return third.Payload;
                 second = third;
             }
 
+            // 网页路线再给一次强制刷新机会：取码器缓存可能刚好过期/被服务端提前作废。
+            if (!appToken && CaptchaRefresher != null)
+            {
+                Diag("[迅雷] 网页路线强制刷新 captcha 开始");
+                try { var invalidated = CaptchaInvalidated; if (invalidated != null) invalidated(); }
+                catch { /* 清缓存失败仍尝试重新取码。 */ }
+                try
+                {
+                    var retryGot = await FetchWebCaptchaAsync(query, cancel).ConfigureAwait(false);
+                    if (!string.IsNullOrEmpty(retryGot.captcha))
+                    {
+                        _captchaToken = retryGot.captcha;
+                        altDeviceId = retryGot.altDeviceId;
+                        SyncDeviceIdInQuery(query, _deviceId);
+                        SyncClientIdInQuery(query, ResolveClientId());
+                        full = BuildUrl(url, query);
+                        Diag("[迅雷] 网页 captcha 强制刷新后重试：token=" + Mask(_captchaToken)
+                            + "；deviceId=" + Mask(_deviceId) + "；备用设备号=" + Mask(altDeviceId));
+                        SendOutcome retry = await SendOnceAsync(full, method, jsonBody, cancel).ConfigureAwait(false);
+                        Diag("[迅雷] 网页路线强制刷新后请求：" + (retry.NeedsCaptcha ? "仍要求验证码" : "成功")
+                            + (retry.NeedsCaptcha ? " err=" + Truncate(retry.ErrorText, 120) : ""));
+                        if (!retry.NeedsCaptcha)
+                            return retry.Payload;
+                        if (!string.IsNullOrEmpty(altDeviceId) && altDeviceId != _deviceId)
+                        {
+                            _deviceId = altDeviceId;
+                            SyncDeviceIdInQuery(query, _deviceId);
+                            SyncClientIdInQuery(query, ResolveClientId());
+                            full = BuildUrl(url, query);
+                            SendOutcome retryAlt = await SendOnceAsync(full, method, jsonBody, cancel).ConfigureAwait(false);
+                            if (!retryAlt.NeedsCaptcha)
+                                return retryAlt.Payload;
+                            retry = retryAlt;
+                        }
+                        second = retry;
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch
+                {
+                    // 强制刷新失败：保留第二次的失败原因，下面统一抛出。
+                }
+            }
+
             Diag("[迅雷] 换盾后仍被拒：" + DescribeCaptchaFailure(second.ErrorText));
             throw new QuarkApiException("迅雷云盘验证码刷新后仍失败："
                 + DescribeCaptchaFailure(second.ErrorText));
+        }
+
+        /// <summary>走网页路线取一次 captcha，并把签发设备号同步回 query。</summary>
+        private async Task<(string captcha, string altDeviceId)> FetchWebCaptchaAsync(
+            Dictionary<string, string> query, CancellationToken cancel)
+        {
+            cancel.ThrowIfCancellationRequested();
+            var got = await CaptchaRefresher(ResolveClientId()).ConfigureAwait(false);
+            if (got.captcha == null || got.captcha.Length == 0)
+                return (null, null);
+            if (!string.IsNullOrEmpty(got.deviceId))
+            {
+                _deviceId = got.deviceId;
+                SyncDeviceIdInQuery(query, _deviceId);
+                SyncClientIdInQuery(query, ResolveClientId());
+            }
+            return (got.captcha, string.IsNullOrEmpty(got.altDeviceId) ? null : got.altDeviceId);
         }
 
         /// <summary>一次 GET 的结果：成功则带 ，否则带错误信息。</summary>

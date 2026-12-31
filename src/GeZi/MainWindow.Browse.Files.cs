@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 // MainWindow partial（拆分自 MainWindow.Browse.cs）：目录浏览、文件列表、面包屑与云端删除
 
@@ -543,28 +543,6 @@ namespace GeZi
             }
         }
 
-        /// <summary>从一段文本里找出**夸克网盘**的分享链接；找不到返回 null。</summary>
-        private static string FindQuarkShareUrl(string text)
-        {
-            if (string.IsNullOrEmpty(text)) return null;
-            if (text.Length > MaxClipboardScanChars) return null;
-
-            foreach (Match m in ClipboardUrlRx.Matches(text))
-            {
-                string u = m.Value;
-                if (u.IndexOf("/s/", StringComparison.OrdinalIgnoreCase) < 0) continue;
-
-                // URL后常跟中文标点。
-                int cut = 0;
-                while (cut < u.Length && IsUrlChar(u[cut])) cut++;
-                u = u.Substring(0, cut).TrimEnd('.', ',', ';', '!', '?');
-
-                if (!IsQuarkHost(u)) continue;
-                return u;
-            }
-            return null;
-        }
-
         // ---- 目录浏览（分享/网盘） ----
 
         /// <summary>进入文件夹（**双击**文件夹行触发，见 ）。</summary>
@@ -573,13 +551,23 @@ namespace GeZi
             // 加载中不响应：旧行可点。
             if (_loadingDir) return;
 
-            _fidStack.Push(_curFid);
+            string prevFid = _curFid;
+            _fidStack.Push(prevFid);
             _curFid = dir.Fid;
             _pathList.Add(dir.Name);
             UpdatePathText();
             try
             {
-                await LoadDirAsync(dir.Fid);
+                bool ok = await LoadDirAsync(dir.Fid, keepOnFailure: true);
+                if (!ok && string.Equals(_curFid, dir.Fid, StringComparison.Ordinal))
+                {
+                    // 2026-12-31：进入子目录失败时回到原目录，旧列表仍在（keepOnFailure）。
+                    _curFid = prevFid;
+                    if (_fidStack.Count > 0) _fidStack.Pop();
+                    if (_pathList.Count > 0) _pathList.RemoveAt(_pathList.Count - 1);
+                    UpdatePathText();
+                    LogDetail("进入目录失败，已回到原目录");
+                }
             }
             catch (Exception ex)
             {
@@ -641,7 +629,9 @@ namespace GeZi
         }
 
         /// <param name="forceRefresh">true = **跳过目录缓存**，强制向网盘重新请求。</param>
-        private async Task LoadDirAsync(string fid, bool forceRefresh = false, bool background = false)
+        /// <param name="keepOnFailure">true = 失败时保留当前列表（刷新/导航失败用），不再清空成空白。</param>
+        private async Task<bool> LoadDirAsync(string fid, bool forceRefresh = false, bool background = false,
+            bool keepOnFailure = false)
         {
             if (!background)
                 SetBusy(true);
@@ -657,12 +647,12 @@ namespace GeZi
                 {
                     ApplyDirView(hit);
                     LogDetail("目录来自缓存: 共 " + hit.Items.Count + " 项（未重新请求）");
-                    return;
+                    return true;
                 }
 
                 // ② 首页先显。
                 var page = await FetchDirPageAsync(fid, 1);
-                if (token != _dirLoadToken) return;   // 期间又切了目录 → 这份结果作废
+                if (token != _dirLoadToken) return true;   // 期间又切了目录 → 这份结果作废（不算失败）
 
                 var entry = new DirCacheEntry
                 {
@@ -671,9 +661,13 @@ namespace GeZi
                     HasMore = page.HasMore,
                 };
                 _dirCache[DirCacheKey(fid)] = entry;
+                // 2026-12-31：刷新/删除后重算文件夹大小。旧缓存按 fid 存、无父子关系，
+                // 清全部最稳；其他目录下次进入时重算一次。
+                if (forceRefresh) _dirSizeCache.Clear();
                 ApplyDirView(entry);
                 LogDetail("目录加载完成: 本页 " + entry.Items.Count + " 项"
                     + (entry.HasMore ? "，下面还有（往下滑继续加载）" : ""));
+                return true;
             }
             catch (Exception ex)
             {
@@ -681,14 +675,24 @@ namespace GeZi
                 Log("加载目录失败: " + ex.Message);
                 try
                 {
-                    _files.Clear();
-                    if (_downloadPage.FileEmptyText != null)
-                        _downloadPage.FileEmptyText.Text = "目录加载失败：" + ErrorText.Describe(ex) + "，可以点右上角「刷新」重试。";
+                    if (keepOnFailure && _files.Count > 0)
+                    {
+                        // 2026-12-31：刷新/导航失败保留旧列表，避免一次网络抖动把「我的网盘」清成空白。
+                        LogDetail("目录加载失败，保留当前列表: " + ex.Message);
+                        ShowIslandNotice("刷新失败，已保留当前列表");
+                    }
+                    else
+                    {
+                        _files.Clear();
+                        if (_downloadPage.FileEmptyText != null)
+                            _downloadPage.FileEmptyText.Text = "目录加载失败：" + ErrorText.Describe(ex) + "，可以点右上角「刷新」重试。";
+                    }
                 }
                 catch
                 {
                     // 原因入Log；失败不影响finally的_loadingDir=false与SetBusy(false)。
                 }
+                return false;
             }
             finally
             {
@@ -799,9 +803,14 @@ namespace GeZi
             if (!BeginBusy(_downloadPage.DriveRefreshBtn, "刷新中")) return;
             try
             {
-                // 「刷新」须绕缓存。
-                _dirCache.Remove(DirCacheKey(_curFid));
-                await LoadDirAsync(_curFid);
+                // 2026-12-31：用户手动刷新时清掉迅雷取码冷却，避免一次超时后 2 分钟内刷新也无效。
+                if (ShareMode ? _share.Kind == PanKind.Xunlei : _panAccount.ActiveKind == PanKind.Xunlei)
+                {
+                    try { XunleiCaptchaFetcher.ResetCooldown(); }
+                    catch { /* 清冷却失败不影响刷新本身。 */ }
+                }
+                // 「刷新」须绕缓存；成功后 LoadDirAsync 会清文件夹大小缓存并重算。
+                await LoadDirAsync(_curFid, forceRefresh: true, keepOnFailure: true);
             }
             catch (Exception ex)
             {
@@ -826,11 +835,23 @@ namespace GeZi
             if (!BeginBusy(_downloadPage.DriveUpBtn, "返回中")) return;
             try
             {
-                _curFid = _fidStack.Pop();
+                string prevFid = _curFid;
+                string prevName = _pathList.Count > 0 ? _pathList[_pathList.Count - 1] : null;
+                string parentFid = _fidStack.Pop();
+                _curFid = parentFid;
                 if (_pathList.Count > 0)
                     _pathList.RemoveAt(_pathList.Count - 1);
                 UpdatePathText();
-                await LoadDirAsync(_curFid);
+                bool ok = await LoadDirAsync(_curFid, keepOnFailure: true);
+                if (!ok)
+                {
+                    // 2026-12-31：返回上级失败时留在原目录，旧列表仍在。
+                    _curFid = prevFid;
+                    _fidStack.Push(parentFid);
+                    if (prevName != null) _pathList.Add(prevName);
+                    UpdatePathText();
+                    LogDetail("返回上级失败，已留在原目录");
+                }
             }
             catch (Exception ex)
             {
@@ -920,11 +941,6 @@ namespace GeZi
             }
         }
 
-        private void OnFileListSelectAll(object sender, RoutedEventArgs e)
-        {
-            _downloadPage.FileList.SelectAll();
-        }
-
         // 旧「创建分享链接」入口（OnCreateShareSelected）
 
         /// <summary>「删除网盘文件」：把选中的文件/文件夹从**夸克网盘**删除（进回收站后再清空）。</summary>
@@ -979,23 +995,30 @@ namespace GeZi
                 }
 
                 Log("已从网盘删除 " + fids.Count + " 项。");
-                // 🚨须forceRefresh。
-                await LoadDirAsync(_curFid, forceRefresh: true);
+                // 🚨须forceRefresh；成功后重算文件夹大小，失败保留旧列表。
+                bool reloaded = await LoadDirAsync(_curFid, forceRefresh: true, keepOnFailure: true);
                 // 🚨🚨2026-11-14删成功≠已无。
                 var stillThere = new List<string>();
-                try
+                if (reloaded)
                 {
-                    if (_curDir != null && _curDir.Items != null)
+                    try
                     {
-                        var want = new HashSet<string>(fids, StringComparer.Ordinal);
-                        foreach (var it in _curDir.Items)
-                            if (it != null && !string.IsNullOrEmpty(it.Fid) && want.Contains(it.Fid))
-                                stillThere.Add(it.Name);
+                        if (_curDir != null && _curDir.Items != null)
+                        {
+                            var want = new HashSet<string>(fids, StringComparer.Ordinal);
+                            foreach (var it in _curDir.Items)
+                                if (it != null && !string.IsNullOrEmpty(it.Fid) && want.Contains(it.Fid))
+                                    stillThere.Add(it.Name);
+                        }
+                    }
+                    catch
+                    {
+                        // 回读仅附加；读不到_curDir视为无残留。
                     }
                 }
-                catch
+                else
                 {
-                    // 回读仅附加；读不到_curDir视为无残留。
+                    LogDetail("删除后刷新列表失败，跳过残留校验（列表保留旧内容）");
                 }
                 if (stillThere.Count > 0)
                 {
@@ -1141,6 +1164,9 @@ namespace GeZi
             // 导航态重建至目标层。
             string targetFid = crumbs[level].Fid;
             bool sameDir = string.Equals(targetFid, _curFid, StringComparison.Ordinal);
+            string prevFid = _curFid;
+            string[] prevStack = _fidStack.ToArray();
+            var prevPath = new List<string>(_pathList);
             _fidStack.Clear();
             for (int i = 0; i < level; i++)
                 _fidStack.Push(crumbs[i].Fid);
@@ -1154,7 +1180,19 @@ namespace GeZi
             // 2026-12-26：目标 fid 等于当前 fid＝目录内容没变，只重建导航文字，不再重复加载（防路径越叠越长）。
             if (sameDir)
                 return;
-            await LoadDirAsync(_curFid);
+            bool ok = await LoadDirAsync(_curFid, keepOnFailure: true);
+            if (!ok)
+            {
+                // 2026-12-31：跳转失败时恢复原导航态，旧列表仍在。
+                _curFid = prevFid;
+                _fidStack.Clear();
+                for (int i = prevStack.Length - 1; i >= 0; i--)
+                    _fidStack.Push(prevStack[i]);
+                _pathList.Clear();
+                _pathList.AddRange(prevPath);
+                UpdatePathText();
+                LogDetail("跳转目录失败，已恢复原目录");
+            }
         }
 
         /// <summary>导出种类的显示名（日志与提示里用）。</summary>

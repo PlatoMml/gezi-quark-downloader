@@ -224,51 +224,6 @@ namespace GeZi
             return UnquoteJsString(raw);
         }
 
-        /// <summary>读一次 sessionStorage / localStorage 的「键名 = 值结构」，拼成一行短文本。</summary>
-        private async Task<string> DescribeStorageAsync()
-        {
-            if (_web?.CoreWebView2 == null)
-                return "";
-            try
-            {
-                // 输出「键名=值结构」而不是键名列表：只看键名无法区分
-                string js = "(function(){try{"
-                          + "function shape(v){"
-                          + "  if(!v) return 'empty';"
-                          + "  try{"
-                          + "    var o=JSON.parse(v);"
-                          + "    if(Array.isArray(o)) return 'array['+o.length+']';"
-                          + "    if(o&&typeof o==='object') return 'obj{'+Object.keys(o).join('|')+'}';"
-                          + "    return typeof o;"
-                          + "  }catch(e){ return 'raw'+v.length; }"
-                          + "}"
-                          + "function dump(store,label){"
-                          + "  var out=[];"
-                          + "  try{"
-                          + "    for(var i=0;i<store.length;i++){"
-                          + "      var k=store.key(i)||'';"
-                          + "      out.push(k+'='+shape(store.getItem(k)||''));"
-                          + "    }"
-                          + "  }catch(e){ out.push('<'+e.message+'>'); }"
-                          + "  return out.length? label+'{'+out.join('; ')+'}' : label+'{}';"
-                          + "}"
-                          + "return dump(sessionStorage,'S')+' '+dump(localStorage,'L');"
-                          + "}catch(e){return '';}})()";
-                string raw = await _web.CoreWebView2.ExecuteScriptAsync(js);
-                string keys = UnquoteJsString(raw);
-                if (string.IsNullOrWhiteSpace(keys))
-                    return "";
-                keys = keys.Replace("\n", " ").Replace("\r", " ");
-                // 状态栏高度有限，超长就截断：键名通常够定位，值结构后半段可省。
-                return keys.Length > 200 ? keys.Substring(0, 200) + "…" : keys;
-            }
-            catch
-            {
-                // 诊断失败不影响主流程
-                return "";
-            }
-        }
-
         /// <summary>读不到令牌时把存储结构记一次日志（只记一次：轮询每两秒一次，否则刷屏）。</summary>
         private async Task DumpStorageKeysOnceAsync()
         {
@@ -716,6 +671,9 @@ namespace GeZi
                 }
                 var x = new XunleiClient(at, string.IsNullOrEmpty(cap) ? null : cap,
                     null, string.IsNullOrEmpty(dev) ? null : dev);
+                // 2026-12-31：网页登录校验时内嵌登录窗正占用 profile-xunlei，不能在这里开隐藏取码窗；
+                // 遇到验证码先按登录有效处理，目录加载/取链时再走网页路线取码。
+                x.DeferCaptcha = true;
                 try
                 {
                     var (ok, nick) = await x.ValidateAsync().ConfigureAwait(true);

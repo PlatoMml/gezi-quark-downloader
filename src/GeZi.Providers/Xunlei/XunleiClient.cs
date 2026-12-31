@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 using System;
 using System.Collections.Generic;
@@ -24,6 +24,9 @@ namespace GeZi.Providers.Xunlei
 
         /// <summary>网页路线取验证码的钩子（由 UI 层注入）。</summary>
         public Func<string, Task<(string captcha, string deviceId, string altDeviceId)>> CaptchaRefresher;
+
+        /// <summary>网页路线取码器缓存失效钩子（由 UI 层注入；服务端拒绝旧 captcha 时清缓存）。</summary>
+        public Action CaptchaInvalidated { get; set; }
 
         /// <summary>启动快速校验：遇到验证码先按登录有效处理，不打开隐藏 WebView2；验证码延后到列目录/取链时再取。</summary>
         public bool DeferCaptcha { get; set; }
@@ -1062,6 +1065,7 @@ namespace GeZi.Providers.Xunlei
             var result = new List<QuarkFileEntry>();
             long offset = 0;
             string pageToken = "";
+            bool triedRenew = false;
             // 上限 200 页，防死循环。
             for (int page = 0; page < 200; page++)
             {
@@ -1085,6 +1089,24 @@ namespace GeZi.Providers.Xunlei
 
                 var files = PanJson.AsArray(PanJson.Get(res, "files"))
                             ?? PanJson.AsArray(PanJson.Get(res, "list"));
+                Diag("[迅雷] 列目录第 " + page + " 页：files=" + (files == null ? -1 : files.Length)
+                    + " next=" + (string.IsNullOrEmpty(PanJson.AsString(PanJson.Get(res, "next_page_token"))) ? "无" : "有")
+                    + " error=" + (PanJson.AsString(PanJson.Get(res, "error")) ?? "")
+                    + " desc=" + Truncate(PanJson.AsString(PanJson.Get(res, "error_description")) ?? "", 100));
+                // 2026-12-31：网页登录态过期时服务端会返回空列表而不是错误；先尝试刷新一次登录态，
+                // 刷新失败就明确报「登录已过期」，不再把空列表当成空目录显示成空白。
+                if (page == 0 && files != null && files.Length == 0 && !triedRenew
+                    && !IsAppToken() && !string.IsNullOrEmpty(_webRefreshToken))
+                {
+                    triedRenew = true;
+                    Diag("[迅雷] 根目录返回空列表，尝试刷新网页登录态");
+                    if (await TryRenewTokenAsync(cancel).ConfigureAwait(false))
+                    {
+                        page--;
+                        continue;
+                    }
+                    throw new QuarkApiException("迅雷登录已过期，请重新登录。");
+                }
                 if (files == null)
                 {
                     // 首页失败→真取不到（未登录/风控），报错非空列表
@@ -1122,6 +1144,7 @@ namespace GeZi.Providers.Xunlei
                 pageToken = "";
                 offset += files.Length;
             }
+            Diag("[迅雷] 列目录完成：" + result.Count + " 项");
             return result;
         }
 

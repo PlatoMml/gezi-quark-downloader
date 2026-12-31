@@ -75,7 +75,7 @@ namespace GeZi
         {
             try
             {
-                RebuildFavoritePanel();   // 每次打开都重建：这中间可能又收藏过
+                RebuildFavoritePanel(true);   // 每次打开都重建并全量复检：这中间可能又收藏过
                 if (FavoriteOverlay == null) return;
                 FavoriteOverlay.Visibility = Visibility.Visible;
                 // 焦点收到浮层自己身上，免得之后随手敲的字母钻进底下那个链接框。
@@ -94,6 +94,8 @@ namespace GeZi
 
         private void HideFavoritePanel()
         {
+            CancelFavoriteProbe();
+            _favoriteProbeGen++;
             try { if (FavoriteOverlay != null) FavoriteOverlay.Visibility = Visibility.Collapsed; } catch { /* 收起收藏面板只改 Visibility；面板没显示时这一步本来就无事可做，下次点开、按 Esc 或点遮罩都会再走同一条路径。 */ }
         }
 
@@ -108,7 +110,7 @@ namespace GeZi
             try
             {
                 FavoriteStore.Clear();
-                RebuildFavoritePanel();
+                RebuildFavoritePanel(true);
                 Log("已清空收藏夹。");
             }
             catch (Exception ex)
@@ -120,12 +122,17 @@ namespace GeZi
 
         // ============================================================
 
-        private void RebuildFavoritePanel()
+        private void RebuildFavoritePanel(bool recheck = true)
         {
             if (FavoriteListPanel == null) return;
             FavoriteListPanel.Children.Clear();
             _favoriteBadges.Clear();      // 行是重新造的，旧标签引用全部作废
-            int gen = ++_favoriteGen;
+            if (recheck)
+            {
+                CancelFavoriteProbe();
+                _favoriteVerdicts.Clear();
+                _favoriteProbeGen++;
+            }
 
             var items = FavoriteStore.GetAll();
             if (FavoriteCountText != null)
@@ -133,6 +140,8 @@ namespace GeZi
 
             if (items.Count == 0)
             {
+                _favoriteItems = new List<FavoriteEntry>();
+                _favoriteCursor = 0;
                 FavoriteListPanel.Children.Add(new TextBlock
                 {
                     Text = "还没有收藏。\n在链接输入框里右键「收藏链接」，或在文件上右键「收藏文件」。",
@@ -142,29 +151,80 @@ namespace GeZi
             }
 
             // 新的在前（GetAll 已按时间正序，这里倒着铺，最新的在顶上）。
-            int stagger = 0;
+            var display = new List<FavoriteEntry>(items.Count);
             for (int i = items.Count - 1; i >= 0; i--)
+                display.Add(items[i]);
+            _favoriteItems = display;
+            _favoriteCursor = 0;
+            RevealNextFavoriteBatch();
+
+            // 每次打开都全量复检（含已标失效的）；流式铺行不阻塞，结论回来逐行更新徽标。
+            if (recheck)
             {
-                var row = MakeFavoriteRow(items[i]);
+                int probeGen = _favoriteProbeGen;
+                var cts = new CancellationTokenSource();
+                _favoriteProbeCts = cts;
+                _ = ProbeFavoriteValidityAsync(probeGen, cts.Token);
+            }
+        }
+
+        // ---------------- 收藏夹：流式加载（2026-12-31） ----------------
+
+        private const int FavoriteRevealSize = 20;
+        private List<FavoriteEntry> _favoriteItems = new List<FavoriteEntry>();
+        private int _favoriteCursor;
+
+        private void RevealNextFavoriteBatch()
+        {
+            if (FavoriteListPanel == null) return;
+            if (_favoriteItems == null || _favoriteCursor >= _favoriteItems.Count) return;
+
+            int from = _favoriteCursor;
+            int to = Math.Min(from + FavoriteRevealSize, _favoriteItems.Count);
+            int stagger = 0;
+            for (int i = from; i < to; i++)
+            {
+                var row = MakeFavoriteRow(_favoriteItems[i]);
                 UiMotion.StaggerInWhenVisible(row as FrameworkElement, stagger++);
                 FavoriteListPanel.Children.Add(row);
             }
-
-            // 行造完再后台校验失效（不 await：面板先出来，标签随后自己冒出来）。
-            _ = ProbeFavoriteValidityAsync(gen);
+            _favoriteCursor = to;
         }
 
+        private void OnFavoriteScrollChanged(object sender, ScrollChangedEventArgs e)
+        {
+            if (e.VerticalChange == 0 && e.ExtentHeightChange == 0) return;
+            var sv = sender as ScrollViewer;
+            if (sv == null) return;
+            if (sv.ScrollableHeight <= 0) { RevealNextFavoriteBatch(); return; }
+            double remain = sv.ExtentHeight - (sv.VerticalOffset + sv.ViewportHeight);
+            if (remain <= 120) RevealNextFavoriteBatch();
+        }
 
         // ---------------- 收藏夹：失效校验（2026-11-15 补） ----------------
 
         /// <summary>面板重建代次：异步校验回来时代次变了就丢弃结果（行已经不在屏幕上了）。</summary>
-        private int _favoriteGen;
+        private int _favoriteProbeGen;
+
+        /// <summary>本轮打开面板后已经拿到的结论：ValidityKey → 1 有效 / 2 失效。</summary>
+        private readonly Dictionary<string, int> _favoriteVerdicts = new Dictionary<string, int>();
+
+        /// <summary>本轮探测的取消源：关闭面板/重开时取消，避免后台继续打接口。</summary>
+        private CancellationTokenSource _favoriteProbeCts;
+
+        private void CancelFavoriteProbe()
+        {
+            var cts = _favoriteProbeCts;
+            _favoriteProbeCts = null;
+            if (cts == null) return;
+            try { cts.Cancel(); } catch { /* 已取消/已释放，忽略。 */ }
+        }
 
         /// <summary>失效标签：ValidityKey → 该分享下所有收藏行的「已失效」标签。</summary>
         private readonly Dictionary<string, List<Border>> _favoriteBadges = new Dictionary<string, List<Border>>();
 
         /// <summary>校验收藏夹里的分享**是否还有效**，失效的在行尾打「已失效」标签。</summary>
-        private async Task ProbeFavoriteValidityAsync(int gen)
+        private async Task ProbeFavoriteValidityAsync(int probeGen, CancellationToken ct)
         {
             // 按「网盘 + 分享」归组：同一个分享只探一次，组内所有收藏共享结论。
             var groups = new Dictionary<string, List<FavoriteEntry>>();
@@ -184,15 +244,10 @@ namespace GeZi
             }
             if (groups.Count == 0) return;
 
+            // 2026-12-31：每次打开都全量复检（包括已标失效的），不再用 1 小时缓存跳过。
             var todo = new List<FavoriteEntry>();
             foreach (var key in order)
-            {
-                var g = groups[key];
-                // 新判据（版本 2）的结论缓存 1 小时；旧版本结论（含误标的失效）一律重探。
-                var first = g[0];
-                if (first.Validity != 0 && first.ValidityVersion >= 2 && FreshEnough(first.ValidityAt)) continue;
-                todo.Add(first);
-            }
+                todo.Add(groups[key][0]);
             if (todo.Count == 0) return;
 
             // 同一家网盘共用一个临时客户端（复用 TLS 连接），别每条都 new 一个。
@@ -208,11 +263,13 @@ namespace GeZi
                         var entry = it;
                         tasks.Add(Task.Run(async () =>
                         {
-                            await gate.WaitAsync().ConfigureAwait(false);
+                            try { await gate.WaitAsync(ct).ConfigureAwait(false); }
+                            catch (OperationCanceledException) { return; }
                             // 0 = 判断不了（网络问题，不落盘、不显示标签）；1 = 有效；2 = 失效。
                             int verdict = 0;
                             try
                             {
+                                if (ct.IsCancellationRequested) return;
                                 IPanProvider p;
                                 lock (providers)
                                 {
@@ -236,6 +293,10 @@ namespace GeZi
                                 // 提取码错/缺、空目录、网络/限流/登录态一律不算失效。
                                 verdict = await ProbeShareVerdictAsync(p, shareRef).ConfigureAwait(false);
                             }
+                            catch (OperationCanceledException)
+                            {
+                                return;
+                            }
                             catch (QuarkApiException ex)
                             {
                                 // QuarkApiException 里既有「分享不存在 / 已过期 / 提取码被改」
@@ -252,7 +313,7 @@ namespace GeZi
                                 gate.Release();
                             }
 
-                            if (verdict == 0) return;
+                            if (verdict == 0 || ct.IsCancellationRequested) return;
                             string vkey = FavoriteStore.ValidityKey(entry.PanKind, entry.ShareId);
                             lock (verdicts) verdicts[vkey] = verdict;
 
@@ -263,7 +324,8 @@ namespace GeZi
                                 // 不丢弃的话编译器会报 CS4014（本项目要求 0 警告）。
                                 _ = Dispatcher.BeginInvoke(new Action(() =>
                                 {
-                                    if (gen != _favoriteGen) return;
+                                    if (probeGen != _favoriteProbeGen) return;
+                                    _favoriteVerdicts[vkey] = verdict;
                                     List<Border> badges;
                                     if (!_favoriteBadges.TryGetValue(vkey, out badges)) return;
                                     if (badges == null) return;
@@ -381,10 +443,13 @@ namespace GeZi
                 Child = badgeText,
             };
             badge.SetResourceReference(Border.BackgroundProperty, "DangerLightBrush");
-            // 结论已经落盘（FavoriteEntry.Validity），所以**造行时就先摆上**，
-            // 不用再等后台探测 —— 否则每次重开面板都要重跑一遍网络才看得到红标。
-            if (it.Validity == 2 && it.ValidityVersion >= 2) badge.Visibility = Visibility.Visible;
+            // 本轮探测已有结论就用本轮结论；否则先按落盘结论摆上，等后台复检回来再更新。
             string vkey = FavoriteStore.ValidityKey(it.PanKind, it.ShareId);
+            int knownVerdict;
+            if (_favoriteVerdicts.TryGetValue(vkey, out knownVerdict))
+                badge.Visibility = knownVerdict == 2 ? Visibility.Visible : Visibility.Collapsed;
+            else if (it.Validity == 2 && it.ValidityVersion >= 2)
+                badge.Visibility = Visibility.Visible;
             List<Border> badges;
             if (!_favoriteBadges.TryGetValue(vkey, out badges))
             {
@@ -456,7 +521,7 @@ namespace GeZi
                 try
                 {
                     FavoriteStore.Remove(it);
-                    RebuildFavoritePanel();
+                    RebuildFavoritePanel(false);
                     Log("已从收藏夹删除：" + (it.IsFile ? it.Name : it.ShareId));
                 }
                 catch (Exception ex) { Log("删除收藏失败: " + ex.Message); }
@@ -539,7 +604,7 @@ namespace GeZi
                 {
                     Log("已收藏分享：" + entry.Name + " /s/" + shareId);
                     NoticeFavorite("已收藏这个分享");
-                    RebuildFavoritePanel();
+                    RebuildFavoritePanel(false);
                 }
                 else
                 {
@@ -599,7 +664,7 @@ namespace GeZi
                 {
                     Log("已收藏文件：" + entry.Name);
                     NoticeFavorite("已收藏这个文件");
-                    RebuildFavoritePanel();
+                    RebuildFavoritePanel(false);
                 }
                 else
                 {

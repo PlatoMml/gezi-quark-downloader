@@ -681,9 +681,6 @@ namespace GeZi
                 long sizeBytes = item.Total > 0 ? item.Total : item.Done;
                 HistoryStore.AddHistory(item.Name, Util.FormatSize(sizeBytes), item.Job.Dest, status);
 
-                // 仅「真正跑起来过」才记——刚点即取消/失败，
-                RecordAdvisorSample(item, u.State == JobState.Completed);
-
                 // · 失败 → **保留**，用户续传时直接复用（原来连失败也删，续传才被迫重新转存）。
                 if (u.State == JobState.Completed || u.State == JobState.Cancelled)
                 {
@@ -812,11 +809,6 @@ namespace GeZi
                          && t.State != JobState.Cancelled && t.State != JobState.Skipped
                          && t.State != JobState.WaitingLink) PauseTask(t);
             }
-        }
-
-        private void OnTaskPause(object sender, RoutedEventArgs e)
-        {
-            foreach (var t in TasksFromMenu(sender)) PauseTask(t);
         }
 
         /// <summary>任务行上那个**图标式播放/暂停切换按钮**（图标会随状态互换）。</summary>

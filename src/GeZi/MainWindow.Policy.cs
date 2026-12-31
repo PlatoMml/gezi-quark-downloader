@@ -34,6 +34,16 @@ namespace GeZi
                 int tier = GeZi.Core.Support.SpeedTier.Normalize(p.SpeedTier);
                 GeZi.DownloadEngine.DownloadScheduler.GlobalRateLimitBytes = p.TotalSpeedCapBytes;
 
+                // 2026-12-31：每网盘协议选择（0=自动/1=H1/2=H2）发布到传输层。
+                GeZi.Core.Support.PanProtocolPolicy.Set(PanKind.Quark, p.ProtocolQuark);
+                GeZi.Core.Support.PanProtocolPolicy.Set(PanKind.Uc, p.ProtocolUc);
+                GeZi.Core.Support.PanProtocolPolicy.Set(PanKind.Aliyun, p.ProtocolAliyun);
+                GeZi.Core.Support.PanProtocolPolicy.Set(PanKind.Xunlei, p.ProtocolXunlei);
+                GeZi.Core.Support.PanProtocolPolicy.Set(PanKind.C139, p.ProtocolC139);
+                GeZi.Core.Support.PanProtocolPolicy.Set(PanKind.Pan115, p.ProtocolPan115);
+                GeZi.Core.Support.PanProtocolPolicy.Set(PanKind.Tianyi, p.ProtocolTianyi);
+                GeZi.Core.Support.PanProtocolPolicy.Set(PanKind.PikPak, p.ProtocolPikPak);
+
                 LogDetail("策略 v" + p.Revision + "：并发 夸克 " + p.ThreadsFor(PanKind.Quark)
                     + " / UC " + p.ThreadsFor(PanKind.Uc)
                     + " / 阿里 " + p.ThreadsFor(PanKind.Aliyun)
@@ -44,7 +54,15 @@ namespace GeZi
                     + " / PikPak " + p.ThreadsFor(PanKind.PikPak)
                     + "，同时下载 " + p.ConcurrentTasks
                     + "，限速 " + (p.MaxTotalSpeedKb > 0 ? p.MaxTotalSpeedKb + " KB/s" : "不限")
-                    + "，档位 " + GeZi.Core.Support.SpeedTier.Name(p.SpeedTier));
+                    + "，档位 " + GeZi.Core.Support.SpeedTier.Name(p.SpeedTier)
+                    + "，协议 夸克 " + GeZi.Core.Support.PanProtocolPolicy.Name(p.ProtocolQuark)
+                    + " / UC " + GeZi.Core.Support.PanProtocolPolicy.Name(p.ProtocolUc)
+                    + " / 阿里 " + GeZi.Core.Support.PanProtocolPolicy.Name(p.ProtocolAliyun)
+                    + " / 迅雷 " + GeZi.Core.Support.PanProtocolPolicy.Name(p.ProtocolXunlei)
+                    + " / 移动 " + GeZi.Core.Support.PanProtocolPolicy.Name(p.ProtocolC139)
+                    + " / 115网盘 " + GeZi.Core.Support.PanProtocolPolicy.Name(p.ProtocolPan115)
+                    + " / 天翼 " + GeZi.Core.Support.PanProtocolPolicy.Name(p.ProtocolTianyi)
+                    + " / PikPak " + GeZi.Core.Support.PanProtocolPolicy.Name(p.ProtocolPikPak));
             }
             catch (Exception ex)
             {
@@ -85,7 +103,15 @@ namespace GeZi
                 threadsC139: s.ThreadsC139,
                 threadsPan115: s.ThreadsPan115,
                 threadsTianyi: s.ThreadsTianyi,
-                threadsPikPak: s.ThreadsPikPak);
+                threadsPikPak: s.ThreadsPikPak,
+                protocolQuark: s.ProtocolQuark,
+                protocolUc: s.ProtocolUc,
+                protocolAliyun: s.ProtocolAliyun,
+                protocolXunlei: s.ProtocolXunlei,
+                protocolC139: s.ProtocolC139,
+                protocolPan115: s.ProtocolPan115,
+                protocolTianyi: s.ProtocolTianyi,
+                protocolPikPak: s.ProtocolPikPak);
         }
     }
 }

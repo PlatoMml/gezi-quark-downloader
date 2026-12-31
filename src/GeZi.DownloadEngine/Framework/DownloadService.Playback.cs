@@ -389,13 +389,6 @@ public partial class DownloadService : AbstractDownloadService
         _logger?.LogDebug("边下边看：停止跟随空洞");
     }
 
-    /// <summary>播放起点之后「第一个没下完的分片」的偏移；播放点之后全下完返回 -1。</summary>
-    private long FirstIncompleteOffset(long anchor)
-    {
-        Chunk c = FirstIncompleteChunk(anchor);
-        return c == null ? -1 : c.Start;
-    }
-
     /// <summary>播放起点之后「第一个没下完的分片」；全下完返回 null。</summary>
     private Chunk FirstIncompleteChunk(long anchor)
     {

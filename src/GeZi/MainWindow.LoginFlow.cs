@@ -86,36 +86,6 @@ namespace GeZi
             _driveNav.Stoken = null;
         }
 
-        /// <summary>备选登录：拉起默认浏览器，在网页里扫码登录夸克网盘， 再把浏览器里的 Cookie 拿回来粘贴导入。</summary>
-        private void OnAltLogin(object sender, RoutedEventArgs e)
-        {
-            try
-            {
-                // UseShellExecute+URL⇒默认浏览器打开。
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = "https://pan.quark.cn/",
-                    UseShellExecute = true,
-                });
-            }
-            catch (Exception ex)
-            {
-                Log("打开浏览器失败：" + ex.Message);
-                AppDialog.Show(this,
-                    "没能打开默认浏览器。\n\n请手动访问 pan.quark.cn ，登录后在浏览器里"
-                    + "复制 Cookie，再粘回上方的「导入 Cookie」输入框。",
-                    "备选登录", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-
-            Log("已打开浏览器（pan.quark.cn）进行备选登录。");
-            AppDialog.Show(this,
-                "已在浏览器打开夸克网盘。登录后按 F12 →「网络」→ 任选一个请求，"
-                + "复制请求头里的整条 Cookie，粘回上方输入框即可。\n"
-                + "（也可以用浏览器扩展导出 Cookie 文件，回来点「从文件导入」）",
-                "备选登录", MessageBoxButton.OK, MessageBoxImage.Information);
-        }
-
         /// <summary>退出登录：清掉内存里的客户端 + 配置里保存的 Cookie/昵称/头像。</summary>
         /// <remarks>
         /// 登录页那个「登出」按钮已按用户要求删掉，但这个能力没丢 ——

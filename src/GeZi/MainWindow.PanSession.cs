@@ -1,4 +1,4 @@
-// GeZi —— 多网盘下载器 (Multi-cloud downloader)
+﻿// GeZi —— 多网盘下载器 (Multi-cloud downloader)
 
 // MainWindow partial（拆分自 MainWindow.PanState.cs）：网盘会话校验、容量刷新、清理续费与空状态
 
@@ -891,33 +891,5 @@ namespace GeZi
             catch { _emptyStatePending = false; }
         }
 
-        // ---- 风控参谋：结束采集 ----
-
-        /// <summary>在任务终态帧调用一次，把 的最终观测写进 AdvisorStore。</summary>
-        private void RecordAdvisorSample(TaskItem item, bool completed)
-        {
-            try
-            {
-                if (item == null || item.Job == null || item.Job.Pending == null) return;
-                // 未跑起来的样本无价值。
-                if (item.WorkerCount <= 0 && item.PeakBps <= 0) return;
-
-                var sample = new AdvisorSample
-                {
-                    PanKind = item.Job.Pending.PanKind,
-                    Threads = item.WorkerCount,
-                    PeakBps = (long)item.PeakBps,
-                    Stalled = item.StalledOnce,
-                    Completed = completed,
-                    TimeTicks = DateTime.UtcNow.Ticks,
-                };
-                AdvisorStore.RecordSample(sample);
-                // 样本仅落盘；卡片/弹窗查看时再取。
-            }
-            catch
-            {
-                // AdvisorStore.Save 自 catch；RecordSample 不抛。
-            }
-        }
     }
 }

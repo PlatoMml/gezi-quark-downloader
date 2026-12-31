@@ -1041,29 +1041,6 @@ namespace GeZi
                 + "换回原来的账号再继续即可，已下载的部分都在，不会重下。";
         }
 
-        /// <summary>本地是否已存在「完整且无断点」的同名文件（应跳过重下，issue #59）。</summary>
-        private bool IsCompleteLocalFile(string path, long expectedSize)
-        {
-            try
-            {
-                if (expectedSize <= 0 || string.IsNullOrEmpty(path)) return false;
-                if (!File.Exists(path)) return false;
-                // 有断点/分片/元数据残留就不算完成（预分配文件长度也是总长，不能只看长度）。
-                string partsRoot = _settings != null && !string.IsNullOrWhiteSpace(_settings.PartsRoot)
-                    ? _settings.PartsRoot : null;
-                foreach (string p in PartsPaths.EnumeratePartialPaths(path, partsRoot))
-                {
-                    if (File.Exists(p) || Directory.Exists(p)) return false;
-                }
-                var fi = new FileInfo(path);
-                return fi.Exists && fi.Length == expectedSize;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
         /// <summary>该路径是否正被进行中任务或待续传记录占用。</summary>
         private bool IsPathBusy(string dest)
         {

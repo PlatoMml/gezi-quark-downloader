@@ -53,6 +53,9 @@ namespace GeZi.DownloadEngine.Transport
         /// <summary>2026-12-28：任务标识；H2 连接池/自适应状态按任务隔离。</summary>
         public string TaskId;
 
+        /// <summary>2026-12-31：协议选择（0=自动，1=强制 H1，2=强制 H2）。</summary>
+        public int ProtocolPreference;
+
         /// <summary>路径 + 查询串。</summary>
         public string PathAndQuery
         {
