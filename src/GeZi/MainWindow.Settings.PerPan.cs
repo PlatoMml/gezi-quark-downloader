@@ -614,12 +614,15 @@ namespace GeZi
             wheelHost.Child = picker;
             form.Children.Add(wheelHost);
 
-            var valueRow = new StackPanel
+            var valueRow = new Grid
             {
-                Orientation = Orientation.Horizontal,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(0, 10, 0, 0),
             };
+            valueRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            valueRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            valueRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
             var valueNumber = new TextBlock
             {
                 FontSize = 20,
@@ -635,6 +638,16 @@ namespace GeZi
                 VerticalAlignment = VerticalAlignment.Bottom,
             };
             valueUnit.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+            var valueMain = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            valueMain.Children.Add(valueNumber);
+            valueMain.Children.Add(valueUnit);
+            Grid.SetColumn(valueMain, 1);
+            valueRow.Children.Add(valueMain);
+
             var defaultBadgeText = new TextBlock { Text = "默认", FontSize = 10.5 };
             defaultBadgeText.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
             var defaultBadge = new Border
@@ -647,9 +660,21 @@ namespace GeZi
                 Child = defaultBadgeText,
             };
             defaultBadge.SetResourceReference(Border.BackgroundProperty, "SurfaceSunkenBrush");
-            valueRow.Children.Add(valueNumber);
-            valueRow.Children.Add(valueUnit);
+            Grid.SetColumn(defaultBadge, 2);
             valueRow.Children.Add(defaultBadge);
+
+            // 左侧同尺寸占位：默认徽标显示时让「数字 + 条」保持居中，不往左偏。
+            var defaultBadgeSpacer = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(6, 2, 6, 2),
+                Margin = new Thickness(0, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed,
+                Child = new TextBlock { Text = "默认", FontSize = 10.5 },
+            };
+            Grid.SetColumn(defaultBadgeSpacer, 0);
+            valueRow.Children.Add(defaultBadgeSpacer);
             form.Children.Add(valueRow);
 
             Action syncValueText = () =>
@@ -659,10 +684,13 @@ namespace GeZi
                 {
                     valueNumber.Text = "";
                     defaultBadge.Visibility = Visibility.Collapsed;
+                    defaultBadgeSpacer.Visibility = Visibility.Collapsed;
                     return;
                 }
                 valueNumber.Text = presets[i].ToString();
-                defaultBadge.Visibility = presets[i] == def ? Visibility.Visible : Visibility.Collapsed;
+                bool isDefault = presets[i] == def;
+                defaultBadge.Visibility = isDefault ? Visibility.Visible : Visibility.Collapsed;
+                defaultBadgeSpacer.Visibility = isDefault ? Visibility.Hidden : Visibility.Collapsed;
             };
             syncValueText();
 

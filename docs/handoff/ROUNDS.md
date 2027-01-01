@@ -4626,3 +4626,15 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `0409f08ad372af2aa7b791365c74dbdd`，用户 `GeZi.config.xml`/`GeZi.state.json` 部署前后哈希一致未被覆盖；无残留 GeZi 进程；已重新打包 `artifacts/GeZi-v2.5.1-win-x64.zip`（2,949,711 字节，SHA-256 `cbfd52dc7994c2b1edcccd4974eab867efdf22f19c440ad31e3cc53e060d2757`，包内 exe md5 与部署版一致）。
 **什么没验证**：真机天翼根目录双击「同步盘」是否显示同步盘内容、面包屑是否只增一层；天翼其他特殊文件夹（我的视频/图片/文档/音乐）逐个进入；「计算中…」是否结束；其他七家网盘回归；解压新包启动。
 **下一步**：请用户实测天翼同步盘与大小计算；取新包使用。
+
+---
+
+## 2027-01-01 第九十三轮：修复八网盘连接数调到默认值时数字被「默认」徽标挤偏
+
+**用户反馈**：八家网盘设置里，连接数调到默认值时，下方「64 条」右边出现「默认」徽标，导致数字整体往左偏，不好看。
+**根因**：`OpenPerPanThreadsDialog` 的数值行是水平 `StackPanel` 居中，子项为「数字 + 条 + 默认徽标」；徽标显示时占宽，整行重新居中，数字+条被推到左侧；徽标隐藏时又回到居中，默认/非默认位置不一致。
+**改法**：`MainWindow.Settings.PerPan.cs` 把数值行改为三列 `Grid`：中列「数字 + 条」，右列默认徽标，左列放同尺寸、同字体的隐藏占位；默认时占位 `Hidden`（保留宽度）与徽标对称，数字+条始终居中；非默认时占位与徽标都 `Collapsed`，数字+条仍居中。八家网盘共用此弹窗，一次修复全部八家，未改任何网盘业务逻辑。
+**备份**：tag `backup-before-perpan-default-badge-layout-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-perpan-default-badge-layout-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；WPF 布局探针实测默认/非默认两种状态「数字+条」中心均为 220（容器中心 220），不再偏移；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `8f3639d506a75435a4ce1c1aa27f55a5`，用户 `GeZi.config.xml`/`GeZi.state.json` 部署前后哈希一致未被覆盖；无残留 GeZi 进程；已重新打包 `artifacts/GeZi-v2.5.1-win-x64.zip`（2,949,820 字节，SHA-256 `29a33e081d5710bebf2407fd9e085f9ec5432c4ee1be1a75a12c1c955054bf81`，包内 exe md5 与部署版一致）。
+**什么没验证**：真机打开八家网盘设置弹窗看默认/非默认视觉（未抢焦点操作窗口）；解压新包启动。
+**下一步**：请用户打开任意网盘设置确认数字居中；取新包使用。
