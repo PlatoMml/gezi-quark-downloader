@@ -4587,6 +4587,6 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **根因**：`OnDrivePanTabClick` 每次切回都 `ResetNav(); LoadDirAsync("0")`；`InvalidateAccountCaches` 在每次切网盘时清掉 `_driveNav` 与 `_dirCache`；没有按网盘保存目录状态。
 **改法**：`MainWindow.xaml.cs` 新增 `DriveNavState` 与 `_panNav`（按网盘保存 `CurFid`/`FidStack`/`PathList`/账号指纹）；`Browse.Files.cs` 新增 `RememberDriveNav`/`RestoreDriveNav`；`OnDrivePanTabClick` 切走前记住当前目录、切回后恢复并加载该 fid；`InvalidateAccountCaches(keepPanNav)` 切网盘时保留目录记忆与目录缓存，登录/登出/换账号仍全清；`OnModeChanged` 切回「我的网盘」也恢复；账号指纹不一致时不恢复，防串账号。
 **备份**：tag `backup-before-pan-dir-memory-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-pan-dir-memory-20270101.bundle`。
-**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `2f1d2a0b314e863dcb57a4bd5971a8f7`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；无残留 GeZi 进程。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `2f1d2a0b314e863dcb57a4bd5971a8f7`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；无残留 GeZi 进程；已重新打包 `artifacts/GeZi-v2.5.1-win-x64.zip`（2,949,369 字节，SHA-256 `9e14b6088e8dca5824d240f193a84fc9a731b64298e5874acd8f5571443d3831`，包内 exe md5 与部署版一致）。
 **什么没验证**：真机进子目录→切网盘→切回（未抢焦点操作窗口）；八家网盘逐家切换；登录/登出后目录记忆清空；解压新包启动。
-**下一步**：请用户实测切回目录；重新打包 v2.5.1。
+**下一步**：请用户实测切回目录；取新包使用。
