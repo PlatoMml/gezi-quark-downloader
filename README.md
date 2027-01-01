@@ -247,6 +247,24 @@ AGPL-3.0 与 GPL-3.0 是**单向兼容**的：GPL 代码可以并入 AGPL 工程
 
 ---
 
+## 🤝 致谢 PR 贡献者
+
+感谢以下通过 Pull Request 为鸽子下载提交修复与改进的贡献者（按 PR 编号排序；无论 PR 是否已合并，都感谢每一份提交、测试与建议）：
+
+| 贡献者 | PR | 内容 |
+|---|---|---|
+| [Jiahui-Gu](https://github.com/Jiahui-Gu) | [#11](https://github.com/huaotem-bot/GeZi-downloader/pull/11)、[#12](https://github.com/huaotem-bot/GeZi-downloader/pull/12) | 总下载速度排除本地分片合并吞吐；防止未提交分片尾部零填充损坏 |
+| [PaperKito](https://github.com/PaperKito) | [#15](https://github.com/huaotem-bot/GeZi-downloader/pull/15) | 二维码扫出非夸克链接时，支持联网查找真实分享链接 |
+| [IMSX3D](https://github.com/IMSX3D) | [#25](https://github.com/huaotem-bot/GeZi-downloader/pull/25) | 续传位图校验、同路径任务互斥、重复任务与 99.9% 永久卡住修复 |
+| [CodexNewty](https://github.com/CodexNewty) | [#45](https://github.com/huaotem-bot/GeZi-downloader/pull/45)、[#46](https://github.com/huaotem-bot/GeZi-downloader/pull/46) | 进度上报节流、暂停状态判定、尾部小分片切分与引擎修复 |
+| [94yi](https://github.com/94yi) | [#53](https://github.com/huaotem-bot/GeZi-downloader/pull/53) | 独立 Linux 网盘分享服务器适配（草稿） |
+| [Sleep11](https://github.com/Sleep11) | [#60](https://github.com/huaotem-bot/GeZi-downloader/pull/60) | 非夸克导出直链 NRE、无链接计数与迅雷哈希错判修复 |
+| [muke0120](https://github.com/muke0120) | [#66](https://github.com/huaotem-bot/GeZi-downloader/pull/66) | 构建警告与 PDB 本机路径泄漏修复 |
+| [DaXiGua732](https://github.com/DaXiGua732) | [#73](https://github.com/huaotem-bot/GeZi-downloader/pull/73) | 下载目录入口与名称、大小、修改时间排序 |
+| [baiyunc30](https://github.com/baiyunc30) | [#76](https://github.com/huaotem-bot/GeZi-downloader/pull/76) | 夸克 401/412 取链限流退避与熔断、取链参数可配 |
+
+---
+
 ## 🙏 致谢
 感谢 [ZXing.Net](https://github.com/micjahn/ZXing.Net/) 提供的二维码解码能力，
 以及 BoringSSL、Microsoft.Web.WebView2、LiteDB 等开源组件。

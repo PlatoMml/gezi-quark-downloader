@@ -4706,3 +4706,15 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：远端 `refs/heads/main` = `bde49f3`，`refs/tags/v2.5.1` = `2882fe8`；`gh release view v2.5.1` 显示 author `huaotem-bot`、两个资产已上传，zip digest `sha256:ee39edf85668e8471cb22ada7e224b9ac77540fae0a08c283b92bc8c96f455f7` 与本地一致；Release URL https://github.com/huaotem-bot/GeZi-downloader/releases/tag/v2.5.1 ；GitHub Actions 两次 push 运行均 success（53117147312、53117240029）。
 **什么没验证**：Release 下载安装包后的实际运行；真机复测更新窗口位置与更新下载全链路；解压新包启动。
 **下一步**：等 CI 结果；请用户从 Release 下载新包使用。
+
+---
+
+## 2027-01-01 第一百轮：README 增加 PR 贡献者致谢区
+
+**用户要求**：在 README 里加一个「致谢」区，感谢 PR 里的那些人。
+**改法**：`README.md` 在原有开源组件致谢前新增「🤝 致谢 PR 贡献者」区，按 PR 编号列出全部 11 个 PR 的贡献者与内容：Jiahui-Gu（#11、#12）、PaperKito（#15）、IMSX3D（#25）、CodexNewty（#45、#46）、94yi（#53）、Sleep11（#60）、muke0120（#66）、DaXiGua732（#73）、baiyunc30（#76）；注明无论 PR 是否已合并都感谢每一份提交、测试与建议。未改其他内容。
+**备份**：tag `backup-before-readme-pr-thanks-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-readme-pr-thanks-20270101.bundle`。
+**附记**：为刷新 Contributors 侧栏缓存临时改名默认分支时，GitHub 自动把 10 个 PR 的基准分支改为 `main-tmp`，删除临时分支后以「基准分支已删除」自动关闭；已全部重新打开并把基准分支改回 `main`（#11、#12、#25、#45、#46、#53、#60、#66、#73、#76），#15 保持 2026-12-27 原关闭状态；仓库现在只有 `main` 一个分支，Contributors 侧栏已显示 2 人（huaotem-bot 第一、FangTangWei 第二）。
+**验收（实测）**：README 改动已本地提交；`gh pr list --state all` 确认 10 个 PR 均为 OPEN、base=main；`contributors_list` 返回 huaotem-bot、FangTangWei 两人；远端 `main` 仍为 `89b2ae7`，`v2.5.1` 标签仍为 `2882fe8`。
+**什么没验证**：README 在 GitHub 页面上的实际渲染（本次未推送）；PR 重新打开后的 CI/审查状态。
+**下一步**：等用户确认是否把 README 致谢改动推送到 GitHub。
