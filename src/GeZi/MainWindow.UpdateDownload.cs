@@ -329,11 +329,13 @@ namespace GeZi
                 _updateDownloadJob = job;
 
                 var scheduler = new DownloadScheduler(1);
+                scheduler.Log = LogFromWorker;
                 var progress = new Progress<JobUpdate>(u => RunOnUi(() => OnUpdateDownloadUpdate(state, u)));
                 await scheduler.RunAllAsync(new[] { job }, progress, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
+                LogFromWorker("更新包下载失败：" + ex);
                 FailUpdateDownload(state, ErrorText.Describe(ex));
             }
             finally

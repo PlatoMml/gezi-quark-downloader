@@ -67,9 +67,12 @@ namespace GeZi
 
             Loaded += (s, e) =>
             {
+                PositionOverMainContent();
                 DialogChrome.ApplyRoundedCorners(this);
                 DialogChrome.AnimateWindowIn(this);
             };
+            SourceInitialized += (s, e) => PositionOverMainContent();
+            PositionOverMainContent();
 
             // 2026-12-27：如果更新包已经在下载（重复打开弹窗），直接显示进度。
             var mw = MainWindowOf();
@@ -92,7 +95,64 @@ namespace GeZi
 
         private MainWindow MainWindowOf()
         {
-            return Owner as MainWindow ?? Application.Current.MainWindow as MainWindow;
+            var owner = Owner as MainWindow;
+            if (owner != null) return owner;
+            var app = Application.Current;
+            return app != null ? app.MainWindow as MainWindow : null;
+        }
+
+        /// <summary>把更新窗口居中到主窗口右侧内容区（不含左侧导航栏）。</summary>
+        private void PositionOverMainContent()
+        {
+            var mw = MainWindowOf();
+            if (mw == null) return;
+            var area = mw.Tabs;
+            if (area == null || area.ActualWidth <= 0 || area.ActualHeight <= 0) return;
+            try
+            {
+                Point topLeft = area.PointToScreen(new Point(0, 0));
+                Point bottomRight = area.PointToScreen(new Point(area.ActualWidth, area.ActualHeight));
+                DpiScale dpi = VisualTreeHelper.GetDpi(area);
+                double sx = dpi.DpiScaleX <= 0 ? 1 : dpi.DpiScaleX;
+                double sy = dpi.DpiScaleY <= 0 ? 1 : dpi.DpiScaleY;
+                double areaLeft = topLeft.X / sx;
+                double areaTop = topLeft.Y / sy;
+                double areaRight = bottomRight.X / sx;
+                double areaBottom = bottomRight.Y / sy;
+                double w = ActualWidth > 0 ? ActualWidth : Width;
+                double h = ActualHeight > 0 ? ActualHeight : DesiredWindowHeight();
+                if (w <= 0 || h <= 0) return;
+                double left = areaLeft + (areaRight - areaLeft - w) / 2;
+                double top = areaTop + (areaBottom - areaTop - h) / 2;
+                if (w <= areaRight - areaLeft)
+                    left = Math.Max(areaLeft, Math.Min(left, areaRight - w));
+                if (h <= areaBottom - areaTop)
+                    top = Math.Max(areaTop, Math.Min(top, areaBottom - h));
+                Left = left;
+                Top = top;
+            }
+            catch
+            {
+                // 取不到主窗口内容区坐标时保留系统默认位置。
+            }
+        }
+
+        private double DesiredWindowHeight()
+        {
+            try
+            {
+                var root = Content as FrameworkElement;
+                if (root == null) return 0;
+                double maxH = MaxHeight > 0 && !double.IsInfinity(MaxHeight) ? MaxHeight : double.PositiveInfinity;
+                root.Measure(new Size(Width, maxH));
+                double h = root.DesiredSize.Height;
+                if (!double.IsInfinity(maxH) && h > maxH) h = maxH;
+                return h;
+            }
+            catch
+            {
+                return 0;
+            }
         }
 
         /// <summary>「夸克下载」：解析夸克分享里最新版本的安装包并下载（不进任务列表）。</summary>

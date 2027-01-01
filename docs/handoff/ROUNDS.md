@@ -4661,3 +4661,15 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `69d1ce4dbf051a57a01f9f8fadb84291`，部署版 FileVersion `2.0.0.0`，用户 `GeZi.config.xml`/`GeZi.state.json` 部署前后哈希一致未被覆盖；无残留 GeZi 进程；本次未重新打包。
 **什么没验证**：真机夸克更新下载全链路（转存成功→取链→下载→完成删转存；取链失败保留转存；下载失败/取消保留；重试复用；容量不足/转存失败免转存）；未重新打包。
 **下一步**：请用户启动部署版测试更新窗口「夸克下载」；测试完如需恢复 2.5.1 版本号再改回。
+
+---
+
+## 2027-01-01 第九十六轮：修复夸克更新下载「程序内部错误」并把更新窗口居中到右侧内容区
+
+**用户反馈**：更新窗口点「夸克下载」报「更新包未完成，可重试 / 程序内部错误（已记录日志），请重启后再试」；窗口偏左覆盖左侧导航栏；询问是不是账号用错。
+**根因**：不是账号问题：日志显示夸克登录成功「雨过晴」、Cookie 轮换保存、分享详情成功返回 `is_owner,list`，分享内 v2.5.0 包 2,904,959 字节 > 当前 2.0.0。真正原因是 `MainWindow.UpdateDownload.cs` 新建 `DownloadScheduler(1)` 时没有设置 `Log`；2.9MB 小文件触发 `ChunkSplitter.UsefulConcurrency(2904959, 16) = 5 < 16`，`DownloadScheduler.RunOneAsync` 调用未判空的 `Log("[并发] 文件较小…")` 抛 `NullReferenceException`；`RunUpdateDownloadAsync` 的 catch 用 `ErrorText.Describe` 把未归因异常映射成「程序内部错误（已记录日志），请重启后再试」，且 catch 本身没写日志，所以日志里看不到堆栈。窗口偏左是因为 `UpdatePromptWindow` 用 `CenterOwner` 居中于整个主窗口（含左侧 220 宽导航栏）。
+**改法**：`MainWindow.UpdateDownload.cs` 给更新调度器接 `scheduler.Log = LogFromWorker`，catch 增加 `LogFromWorker("更新包下载失败：" + ex)`；`DownloadScheduler.cs` 4 处未判空 `Log(...)` 改为 `Log?.Invoke(...)`（普通下载已接日志，行为不变）；`UpdatePromptWindow.xaml` 改 `WindowStartupLocation="Manual"`，`UpdatePromptWindow.xaml.cs` 新增 `PositionOverMainContent`/`DesiredWindowHeight`，按主窗口 `Tabs`（右侧内容区，不含左侧导航栏）的屏幕坐标居中，构造、`SourceInitialized`、`Loaded` 各定位一次。
+**备份**：tag `backup-before-update-log-center-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-update-log-center-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `effede1ef17267e4de1dd35cdb34f58c`，部署版 FileVersion `2.0.0.0`，用户 `GeZi.config.xml`/`GeZi.state.json` 部署前后哈希一致未被覆盖；无残留 GeZi 进程；本次未重新打包。
+**什么没验证**：真机更新窗口「夸克下载」全链路（转存成功→取链→下载→完成删转存；失败/取消保留；重试复用；容量不足/转存失败免转存）；更新窗口居中后的实际屏幕位置（未抢焦点操作窗口）；八家网盘普通下载回归；未重新打包。
+**下一步**：请用户启动部署版测试更新窗口「夸克下载」与窗口位置；测试完如需恢复 2.5.1 版本号再改回。

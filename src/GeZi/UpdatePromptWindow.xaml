@@ -10,7 +10,7 @@
         Background="{DynamicResource SurfaceBrush}"
         ShowInTaskbar="False"
         ResizeMode="NoResize"
-        WindowStartupLocation="CenterOwner"
+        WindowStartupLocation="Manual"
         FontFamily="{StaticResource AppFontFamily}"
         TextOptions.TextFormattingMode="Display"
         UseLayoutRounding="True"

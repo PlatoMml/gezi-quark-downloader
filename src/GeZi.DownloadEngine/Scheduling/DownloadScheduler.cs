@@ -397,7 +397,7 @@ namespace GeZi.DownloadEngine
                         Report(progress, job, JobState.Skipped, "同一文件正在下载中");
                         return;
                     }
-                    Log("[互斥] 旧任务已被删除（收尾中），新任务接手同一目标路径：「" + job.Dest + "」");
+                    Log?.Invoke("[互斥] 旧任务已被删除（收尾中），新任务接手同一目标路径：「" + job.Dest + "」");
                 }
                 owned = true;
 
@@ -420,7 +420,7 @@ namespace GeZi.DownloadEngine
                 int usefulWant = GeZi.DownloadEngine.Planning.ChunkSplitter.UsefulConcurrency(job.ExpectedSize, want);
                 if (usefulWant < want)
                 {
-                    Log("[并发] 文件较小（" + job.ExpectedSize + " 字节），本任务并发从 "
+                    Log?.Invoke("[并发] 文件较小（" + job.ExpectedSize + " 字节），本任务并发从 "
                         + want + " 降到 " + usefulWant + "（避免空转）");
                     want = usefulWant;
                 }
@@ -435,7 +435,7 @@ namespace GeZi.DownloadEngine
                     want = GeZi.Core.Support.DiskConnBudget.Apply(want, diskSoft);
                     if (want < before)
                     {
-                        Log("[落盘] 目标在机械盘，本盘同时 " + diskRunning + " 个任务共享 "
+                        Log?.Invoke("[落盘] 目标在机械盘，本盘同时 " + diskRunning + " 个任务共享 "
                             + diskCap + " 条连接，本任务并发从 " + before + " 降到 " + want
                             + "（HDD 随机写受寻道限制，并发越低越快）");
                     }
@@ -445,7 +445,7 @@ namespace GeZi.DownloadEngine
                 // 阿里单 IP 约 2.5 MB/s，64 路足；夸克/UC 不限，256 跑满。
                 if (job.MaxParallelCount > 0 && want > job.MaxParallelCount)
                 {
-                    Log("[并发] 该网盘上限 " + job.MaxParallelCount + " 条连接，本任务 "
+                    Log?.Invoke("[并发] 该网盘上限 " + job.MaxParallelCount + " 条连接，本任务 "
                         + want + " -> " + job.MaxParallelCount
                         + "（服务端按单 IP 限流，并发过高会被 503 拒绝、反而更慢）");
                     want = job.MaxParallelCount;
