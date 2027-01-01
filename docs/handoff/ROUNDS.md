@@ -4484,3 +4484,14 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `a32ef7247942787aaf0c37e47336a89b`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机启动部署版（PID 1720、12092，验证后已关闭，无残留进程）：设置页按 Tab 焦点直接落到「标准速度」单选，不再落到页面宿主，截图无整页虚线框；下载/任务/设置/登录/关于五页按 Tab 均落到实际控件；播放器卡片截图 `C:/Users/dove/.capy/work/player_card_v2_crop_20270101.png` 确认按钮在标题行右侧、三行文字行距正常、无中间大空白。
 **什么没验证**：VLC 已就绪状态徽章（本机未装 VLC）；深色主题下播放器卡片与焦点样式；其他七家设置弹窗；登录窗口/内存两项按用户要求未改；键盘 Tab 到各页首个控件后的完整遍历；打包。
 **下一步**：请用户看设置页焦点框与播放器卡片效果；若还有其它控件出现焦点框，指出位置继续补；再验证深色主题与打包。
+
+---
+
+## 2027-01-01 第八十一轮：播放器卡片按钮移到红框位置
+
+**用户反馈**：把「重新检测」「打开下载页」两个按钮改到红框位置（状态徽章右侧、内容行右端）。
+**改法**：`SettingsPage.xaml` 播放器卡片把两个按钮从标题行移回内容行右侧，`VerticalAlignment="Top"` 与状态徽章同高；左侧状态徽章/路径/说明保持 8/6px 行距与 12px 字号；说明文字改回「下载中的视频可边下边播」避免在窄列里被省略号截断，完整说明仍放 ToolTip；外层卡片仍由原 Grid 行拉伸，宽高未改。
+**备份**：tag `backup-before-player-buttons-redbox-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-player-buttons-redbox-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `f4bc2bb46007afe607cf1ead77043f35`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机启动部署版（PID 20260，验证后已关闭，无残留进程）打开设置页截图，卡片裁剪图 `C:/Users/dove/.capy/work/player_card_v3_crop_20270101.png` 确认两个按钮在状态徽章右侧红框位置、说明文字无截断；设置页按 Tab 仍直接落到「标准速度」单选，无整页虚线框。
+**什么没验证**：VLC 已就绪状态徽章（本机未装 VLC）；深色主题；其他七家设置弹窗；键盘 Tab 完整遍历；打包。
+**下一步**：请用户确认按钮位置；若还要微调按钮与徽章的垂直对齐或说明文字，指出继续改。
