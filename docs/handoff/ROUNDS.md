@@ -4389,3 +4389,15 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1437 PASS / 0 FAIL，新增 `xl.webcap_fail.*`、`protocol.key_forced_h1/h2`、`protocol.forced_unknown/h1_isolated`、`policy.protocol.*`、`protocol.policy.*`）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `e75dafbb9a6501fb625114dd98b30b9d`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；部署目录旧 `ZXing.xml` 已删；真机启动日志：策略行显示八家协议均为「自动」；迅雷网页路线导航到 `https://pan.xunlei.com/login/`（profile 登录态过期），取码超时后明确报「网页验证码获取失败」，不再回退 App captcha；`XunleiWebRefreshToken` 仍为 `invalid refresh token`（第七十二轮已记录）。
 **什么没验证**：用户重新登录迅雷后目录 6 项/刷新重算文件夹大小/取链/续传；八家协议强制 H1/H2 真机；收藏/历史 200+ 条全量复检与流式滚动；115 图标 18px 深浅主题；磁盘类型对话框真机；八家目录/续传/账号稳定；体积减少量；打包。
 **下一步**：请用户重新登录迅雷一次，验证目录/刷新/取链/续传；再跑八家协议与收藏历史真机；最后打包。
+
+---
+
+## 2027-01-01 第七十四轮：当前网盘失效时「我的网盘」自动切到其他已登录网盘 + 迅雷续期失败解释
+
+**用户反馈**：多个网盘已登录、只有迅雷和 PikPak 未登录时，点「我的网盘」被「浏览我的网盘需要先登录，已为你切到登录页。」挡住；迅雷续期反复失败，问是否改逻辑需要重新登录、为什么其他网盘不用点续期而迅雷一直能成功保存使用。
+**根因**：① `OnModeChanged` 进入「我的网盘」时只判断当前 `_panAccount.ActiveKind` 的 `IsLoggedInAny`；当前账号是失效迅雷（`OwnProvider == null`），直接 `RequireLogin`，没有尝试切到其他已登录网盘。② 当前 `XunleiWebRefreshToken` 已被服务端判 `invalid refresh token`（第七十二轮已记录），不是改逻辑要求重新登录；代码已把刷新串行化并把轮换后的新 refresh_token 写回配置/账号库，但已作废的 refresh_token 无法自动恢复，只能重新网页扫码登录一次。夸克/UC Cookie 轮换、阿里 refresh_token 自动续期成功并保存，所以不需要手动点续期。
+**改法**：`MainWindow.Browse.Files.cs` 的 `OnModeChanged` 在进入我的网盘且 `!IsLoggedInAny && !IsLoginPending` 时，先调用新增 `TrySwitchToSignedInPanAsync`；`MainWindow.PanState.cs` 新增该方法，按「实测通过 `PanIsLive` → 已缓存 `PanSignedIn` → 有凭证 `PanUsable`」三轮遍历八家，跳过当前 `ActiveKind`、`PanNeedRenew`、`PanLive` 明确 false 的网盘，调用 `SwitchToPanAsync` 成功则刷新页签、重置导航、加载根目录；全部失败才走原 `RequireLogin`/快照逻辑。不新增按钮/设置项。
+**备份**：tag `backup-before-drive-entry-fallback-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-drive-entry-fallback-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1437 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `902a2c4a69602513180d49476f3b3ecb`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机启动部署版（PID 7424，验证后已关闭，无残留进程），当前配置迅雷/PikPak 失效、夸克/UC/阿里已登录；用 UIAutomation 选中「我的网盘」后日志出现「已切换到 夸克网盘（复用已登录会话，未重新登录）」「目录加载完成: 本页 6 项」，未出现「浏览我的网盘需要先登录」提示；日志仍有迅雷 401/自动续期失败（当前 refresh_token 失效，预期）。
+**什么没验证**：用户重新登录迅雷/PikPak 后自动续期与目录/取链/续传；UC/阿里/移动/115/天翼作为自动切换目标逐一真机；全部网盘都未登录时仍提示登录；快照存在时自动切换行为；八家矩阵与打包。
+**下一步**：请用户重新登录迅雷（扫码）和 PikPak 一次，验证新 refresh_token 续期成功并落盘；再跑八家切换/续期/目录/续传矩阵与打包。

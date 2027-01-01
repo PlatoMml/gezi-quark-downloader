@@ -549,6 +549,44 @@ namespace GeZi
                 "还没登录", MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
+        /// <summary>当前网盘凭证失效时，按「实测通过 → 已缓存 → 有凭证」顺序找一家还能用的网盘切过去。</summary>
+        private async Task<bool> TrySwitchToSignedInPanAsync()
+        {
+            var order = new[]
+            {
+                PanKind.Quark, PanKind.Uc, PanKind.Aliyun, PanKind.Xunlei,
+                PanKind.C139, PanKind.Pan115, PanKind.Tianyi, PanKind.PikPak,
+            };
+            for (int pass = 0; pass < 3; pass++)
+            {
+                foreach (var kind in order)
+                {
+                    if (kind == _panAccount.ActiveKind)
+                        continue;
+                    if (_panAccount.PanNeedRenew.Contains(kind))
+                        continue;
+                    bool live;
+                    if (_panAccount.PanLive.TryGetValue(kind, out live) && !live)
+                        continue;
+                    bool candidate = pass == 0 ? PanIsLive(kind)
+                        : pass == 1 ? PanSignedIn(kind)
+                        : PanUsable(kind);
+                    if (!candidate)
+                        continue;
+                    try
+                    {
+                        if (await SwitchToPanAsync(kind))
+                            return true;
+                    }
+                    catch (Exception ex)
+                    {
+                        LogDetail("自动切换 " + PanUrlParser.DisplayNameOf(kind) + " 失败：" + ex.Message);
+                    }
+                }
+            }
+            return false;
+        }
+
         /// <summary>把当前账号切到指定网盘（优先用该网盘最近保存的账号，其次用配置里的凭证）。</summary>
         /// <returns>切换后是否确实是这家网盘在用。</returns>
         private async Task<bool> SwitchToPanAsync(PanKind kind)

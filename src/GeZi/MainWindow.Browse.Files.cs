@@ -116,6 +116,20 @@ namespace GeZi
             // ① 存离开模式导航态
             CaptureNav(nowShare ? _driveNav : _shareNav);
 
+            // 2026-01-01：当前网盘凭证失效时，先尝试切到其他已登录网盘，别把「我的网盘」整个挡住。
+            if (!nowShare && !IsLoggedInAny && !IsLoginPending)
+            {
+                if (await TrySwitchToSignedInPanAsync())
+                {
+                    RefreshDrivePanTabs();
+                    if (ShareMode)
+                        return;
+                    ResetNav();
+                    await LoadDirAsync("0");
+                    return;
+                }
+            }
+
             // ② 恢复进入模式旧态。
             var snap = nowShare ? _shareNav : _driveNav;
             if (snap.Files.Count > 0)
