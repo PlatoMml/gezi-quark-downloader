@@ -656,7 +656,7 @@
                                                                Text="下载中的视频可边下边播"/>
                                                 </StackPanel>
 
-                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                                     <Button x:Name="RecheckPlayerBtn" Content="重新检测"
                                                             Click="OnRecheckPlayer"
                                                             Style="{StaticResource SecondaryButton}"

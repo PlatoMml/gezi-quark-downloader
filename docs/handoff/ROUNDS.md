@@ -4495,3 +4495,15 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `f4bc2bb46007afe607cf1ead77043f35`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机启动部署版（PID 20260，验证后已关闭，无残留进程）打开设置页截图，卡片裁剪图 `C:/Users/dove/.capy/work/player_card_v3_crop_20270101.png` 确认两个按钮在状态徽章右侧红框位置、说明文字无截断；设置页按 Tab 仍直接落到「标准速度」单选，无整页虚线框。
 **什么没验证**：VLC 已就绪状态徽章（本机未装 VLC）；深色主题；其他七家设置弹窗；键盘 Tab 完整遍历；打包。
 **下一步**：请用户确认按钮位置；若还要微调按钮与徽章的垂直对齐或说明文字，指出继续改。
+
+---
+
+## 2027-01-01 第八十二轮：播放器按钮右侧垂直居中 + 下载目录自动回退分析
+
+**用户反馈**：按钮不在右侧居中位置太丑；问软件是否会出现下载目录不可用自动切换到默认目录，是用户电脑权限还是软件问题。
+**改法**：`SettingsPage.xaml` 播放器卡片右侧按钮列 `VerticalAlignment` 由 `Top` 改为 `Center`，与左侧状态徽章/路径/说明整体垂直居中；其余布局与字号不变。下载目录回退逻辑未改（只分析）。
+**分析结论**：① 软件确实会在启动时自动回退：`MainWindow.xaml.cs` 构造函数按 `OutDir → 系统下载\鸽子下载 → %LOCALAPPDATA%\鸽子下载 → exe目录\Downloads` 顺序调用 `OutDirFallbackRules.Pick`，要求 `Util.IsWritable` 通过且剩余空间 ≥1GB；选中不同目录就写回配置、把原目录记到 `OutDirFallbackFrom`，下次启动原目录可写再切回。② 当前这台电脑配置目录 `D:\【刺客边风】Driver Booster Pro` 实测存在且可写，日志无「下载目录不可写/已临时改用」记录，当前不会自动切。③ 若实际发生，`UnauthorizedAccessException`（ACL/受控文件夹访问/杀软拦截）或 `IOException`（盘未就绪/路径是文件/磁盘满/网络不可达）属于电脑环境或权限；但软件自身有 4 个问题：回退日志在剩余空间 <1GB 或 OutDir 为空时 `why` 为空却写成「可能是受控文件夹访问拦截」会误导；手动改下载目录时未清 `OutDirFallbackFrom`，旧目录恢复可写后下次启动会覆盖用户新选的目录；回退链再次降级时 `OutDirFallbackFrom` 会被上一级回退目录覆盖、丢失最初原目录；回退只在启动时做，运行中目录失效不会自动切，且切换无界面提示只写日志。
+**备份**：tag `backup-before-player-buttons-center-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-player-buttons-center-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `a8a4378874f27e6e042f14967a1f7fbb`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机启动部署版（PID 17616，验证后已关闭，无残留进程）截图 `C:/Users/dove/.capy/work/player_card_v4_crop_20270101.png` 确认按钮在右侧垂直居中；设置页按 Tab 仍直接落到「标准速度」单选，无整页虚线框。
+**什么没验证**：VLC 已就绪状态（本机未装 VLC，用户截图已确认布局）；深色主题；其他七家设置弹窗；下载目录回退未做真机断盘/改 ACL 复现；打包。
+**下一步**：请用户确认按钮居中效果；若同意，下轮修下载目录回退的日志误导、`OutDirFallbackFrom` 清理/保留原目录与界面提示。
