@@ -102,7 +102,7 @@ namespace GeZi
             bool nowShare = ShareMode;
 
             // 2026-12-05修「未载完切回解析页，串页」：
-            _dirLoadToken++;
+            InvalidateDirLoad();
 
             // ⚠️原拦截弹窗已删
 
@@ -218,7 +218,19 @@ namespace GeZi
             _fidStack.Clear();
             _pathList.Clear();
             _curFid = "0";
+            _curDir = null;
+            ResetDirSizeScan();
             UpdatePathText();
+            UpdateEmptyStates();
+        }
+
+        /// <summary>作废当前在途的目录加载（切网盘/切模式时用），避免旧网盘结果回填到新网盘。</summary>
+        private void InvalidateDirLoad()
+        {
+            _dirLoadToken++;
+            _loadingDir = false;
+            _dirLoadingMore = false;
+            SetBusy(false);
         }
 
         /// <summary>「解析」是否正在跑。</summary>
@@ -651,6 +663,7 @@ namespace GeZi
                 SetBusy(true);
             // 先置加载态，免SetBusy前闪空。
             _loadingDir = true;
+            _dirLoadingMore = false;
             UpdateEmptyStates();
             int token = ++_dirLoadToken;
             try
@@ -685,6 +698,8 @@ namespace GeZi
             }
             catch (Exception ex)
             {
+                // 已被切网盘/切目录作废的旧请求：失败也不得清空新列表或弹错。
+                if (token != _dirLoadToken) return true;
                 // 2026-11-01失败勿只记日志。
                 Log("加载目录失败: " + ex.Message);
                 try
@@ -710,11 +725,15 @@ namespace GeZi
             }
             finally
             {
-                _loadingDir = false;
-                if (!background)
-                    SetBusy(false);
-                // _files.CollectionChanged已触发UpdateEmptyStates；失败空集补收加载态。
-                UpdateEmptyStates();
+                // 旧请求被新请求/切网盘作废时，不得把新请求的加载态与忙碌态清掉。
+                if (token == _dirLoadToken)
+                {
+                    _loadingDir = false;
+                    if (!background)
+                        SetBusy(false);
+                    // _files.CollectionChanged已触发UpdateEmptyStates；失败空集补收加载态。
+                    UpdateEmptyStates();
+                }
             }
         }
 

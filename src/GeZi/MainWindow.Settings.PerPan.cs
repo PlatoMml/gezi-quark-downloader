@@ -141,7 +141,8 @@ namespace GeZi
             }
             finally
             {
-                _dirLoadingMore = false;
+                if (token == _dirLoadToken)
+                    _dirLoadingMore = false;
                 UpdateDirMoreHint();
             }
         }

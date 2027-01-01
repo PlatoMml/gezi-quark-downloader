@@ -456,6 +456,8 @@ namespace GeZi
 
             // 🚨2026-10-25「疯狂切误报未登录」：
             int seq = ++_panSwitchSeq;
+            // 2027-01-01：切换一开始就作废上一家仍在途的目录请求，避免旧文件在切换动画期间回填。
+            InvalidateDirLoad();
 
             // 此次重建滑块须滑过去（PlaceDrivePanThumb）。
             _panThumbAnimate = true;
@@ -512,8 +514,12 @@ namespace GeZi
                 // 🚨2026-12-06：无条件恢复本按钮。
                 if (btn != null)
                     btn.IsEnabled = true;
-                if (seq == _panSwitchSeq)
+                // 成功时等 ResetNav 清掉旧列表后再刷新页签，避免新页签下闪出上一家文件。
+                if (seq == _panSwitchSeq && !ok)
+                {
                     RefreshDrivePanTabs();
+                    UpdateEmptyStates();
+                }
             }
 
             // 被后续点击取代：作废，勿弹未登录。
@@ -529,7 +535,12 @@ namespace GeZi
                 if (!ShareMode)
                 {
                     ResetNav();
+                    RefreshDrivePanTabs();
                     await LoadDirAsync("0");
+                }
+                else
+                {
+                    RefreshDrivePanTabs();
                 }
                 _ = RefreshCapacityAsync();
 
