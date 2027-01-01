@@ -111,7 +111,7 @@ namespace GeZi
                                 fromWeb ? refresh : null,
                                 fromWeb ? null : refresh);
                         string fp = string.IsNullOrEmpty(refresh)
-                            ? "无" : AccountIdentity.Fingerprint(refresh);
+                            ? "无" : SafeTokenFingerprint(refresh);
                         LogDetail("迅雷令牌已在请求中自动续期并保存（"
                             + (fromWeb ? "网页" : "账号") + "，refresh指纹=" + fp + "）");
                     }
@@ -122,6 +122,26 @@ namespace GeZi
                 };
             }
             return provider;
+        }
+
+        /// <summary>日志用安全指纹：只取 SHA-256 前 6 字节，绝不输出 refresh_token 原文。</summary>
+        private static string SafeTokenFingerprint(string token)
+        {
+            if (string.IsNullOrEmpty(token)) return "";
+            try
+            {
+                using (var sha = System.Security.Cryptography.SHA256.Create())
+                {
+                    byte[] h = sha.ComputeHash(Encoding.UTF8.GetBytes(token));
+                    var sb = new StringBuilder(12);
+                    for (int i = 0; i < 6; i++) sb.Append(h[i].ToString("x2"));
+                    return sb.ToString();
+                }
+            }
+            catch
+            {
+                return "len:" + token.Length;
+            }
         }
 
         // ---- 内嵌登录（WebView2） ----

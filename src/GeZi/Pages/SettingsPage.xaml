@@ -626,34 +626,41 @@
                                                 </Grid.ColumnDefinitions>
 
                                                 <StackPanel Grid.Column="0" Margin="0,0,12,0">
-                                                    <!-- 状态徽章：绿点 = 已就绪，灰点 = 没检测到。
-                                                         圆点颜色与文字由 OnRecheckPlayer 在代码里同步（见 MainWindow.Settings.cs）。 -->
-                                                    <StackPanel Orientation="Horizontal">
-                                                        <Ellipse x:Name="PlayerStatusDot" Width="8" Height="8"
-                                                                 VerticalAlignment="Center" Margin="0,0,8,0"
-                                                                 Fill="{DynamicResource TextTertiaryBrush}"/>
-                                                        <TextBlock x:Name="PlayerStatusText"
-                                                                   FontSize="13.5" FontWeight="SemiBold"
-                                                                   TextTrimming="CharacterEllipsis"
-                                                                   VerticalAlignment="Center"
-                                                                   Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                                    </StackPanel>
+                                                    <!-- 状态徽章：浅色底 + 圆点 + 结论；未检测到用浅橙底，就绪用浅灰底。
+                                                         圆点/底色由 ApplyPlayerStatus 在代码里同步。 -->
+                                                    <Border x:Name="PlayerStatusBadge"
+                                                            HorizontalAlignment="Left"
+                                                            CornerRadius="6"
+                                                            Padding="8,3"
+                                                            Background="{DynamicResource WarningLightBrush}">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Ellipse x:Name="PlayerStatusDot" Width="8" Height="8"
+                                                                     VerticalAlignment="Center" Margin="0,0,8,0"
+                                                                     Fill="{DynamicResource TextTertiaryBrush}"/>
+                                                            <TextBlock x:Name="PlayerStatusText"
+                                                                       FontSize="13.5" FontWeight="SemiBold"
+                                                                       TextTrimming="CharacterEllipsis"
+                                                                       VerticalAlignment="Center"
+                                                                       Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                        </StackPanel>
+                                                    </Border>
 
                                                     <!-- 路径 / 提示：一行灰字，超长省略号，全文看 ToolTip -->
                                                     <TextBlock x:Name="PlayerPathText"
-                                                               FontSize="11.5" Margin="16,6,0,0"
-                                                               TextWrapping="Wrap"
+                                                               FontSize="12" Margin="2,6,0,0"
+                                                               TextWrapping="NoWrap"
+                                                               TextTrimming="CharacterEllipsis"
                                                                ToolTipService.ShowDuration="20000"
-                                                               Foreground="{DynamicResource TextTertiaryBrush}"/>
+                                                               Foreground="{DynamicResource TextSecondaryBrush}"/>
 
-                                                    <!-- 2026-12-25（用户：「卡片内容太空了，增加内容但完全不修改卡片大小」）：
-                                                         补一行功能说明；同时把 Padding 16→10、行距 10→8/6 压紧，
-                                                         总高度与改前持平（约 108px），卡片不占更多位置。 -->
+                                                    <!-- 功能说明压成一行，避免末尾单字换行；完整说明放 ToolTip。 -->
                                                     <TextBlock x:Name="PlayerHintText"
-                                                               FontSize="11" Margin="16,4,0,0"
-                                                               TextWrapping="Wrap"
+                                                               FontSize="11" Margin="2,3,0,0"
+                                                               TextWrapping="NoWrap"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               ToolTip="下载中的视频可直接播放已下载部分，无需等下载完成"
                                                                Foreground="{DynamicResource TextTertiaryBrush}"
-                                                               Text="下载中的视频可直接播放已下载部分，无需等下载完成"/>
+                                                               Text="下载中的视频可边下边播"/>
                                                 </StackPanel>
 
                                                 <!-- 两个按钮由竖排改成横排，卡片整体高度降下来， 右列也不会再被拉出下半段空白。 -->

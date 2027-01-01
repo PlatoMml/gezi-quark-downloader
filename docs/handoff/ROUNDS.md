@@ -4460,3 +4460,15 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL，新增 `xl.cred_refresh_public`、`xl.cred_web_refresh_public`、`xl.defer_401_refresh_prop`）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `79859a0561341b857170c49381f9fe19`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；部署版启动冒烟 PID 8684 存活 6 秒后已关闭，无残留进程；启动日志显示策略行「迅雷 H2」，迅雷列目录仍因当前 refresh_token 已被服务端判「已使用」而失败（预期，需重新登录）。
 **什么没验证**：用户重新网页扫码登录迅雷后，新 refresh_token 是否保存、自动续期、目录/文件夹大小/取链/续传；真机检查主窗口网盘页签、设置页八段网盘选择器、协议分段、按钮/复选框/下拉框不再出现焦点框；真机下载任务进行时点击设置页速度档位/内存写缓冲/主题/链接池/关闭行为/剪贴板/全局限速/磁盘类型/复选框/下拉框/每网盘分段，确认只出现灵动岛提示且无选中态/勾选态/下拉展开；暂停任务后设置恢复正常；其他七家网盘与八家矩阵；深色主题；打包。
 **下一步**：请用户重新网页扫码登录迅雷一次，再验证目录/文件夹大小/续传；下载中点击设置页控件确认只提示无反馈；检查各页签与设置页焦点框；再跑八家矩阵与打包。
+
+---
+
+## 2027-01-01 第七十九轮：播放器卡片未检测 VLC 美化 + 登录窗口/内存只分析不改
+
+**用户反馈**：设置页「播放器」卡片未检测到 VLC 时太丑，要改好看但不要改变卡片大小/宽度；另问软件是否会为登录账号开多个浏览器后台窗口、是否会再出现内存占用异常过高，这两项只分析不改。
+**改法**：`SettingsPage.xaml` 播放器卡片未检测状态改为浅橙底状态徽章 `PlayerStatusBadge`（圆点 +「未检测到 VLC」），路径文字改 `TextSecondaryBrush`/12px/单行省略，功能说明缩短为「下载中的视频可边下边播」并单行省略、完整说明放 ToolTip；外层卡片仍由原 Grid 行拉伸，未改外层宽高。`MainWindow.Diagnostics.cs` 的 `ApplyPlayerStatus` 同步徽章背景：未检测到 `WarningLightBrush`、已就绪 `SurfaceSunkenBrush`、异常 `DangerLightBrush`。另修上一轮日志泄露：`MainWindow.LoginMenu.cs` 新增 `SafeTokenFingerprint`（SHA-256 前 6 字节）替换误用的 `AccountIdentity.Fingerprint`，并把 `GeZi.log` 中本轮新增的 24 行 `refresh指纹=raw:...` 脱敏为 `<已脱敏>`。
+**分析结论（未改代码）**：① 登录窗口：正常手动点击因 `ShowDialog` 模态 + 二维码单例不会同时开多个；但 `_panWebLoginOpen` 只在 `OpenProviderWebLogin` 设置，`OnQuarkWebLogin`/`OnUcWebLogin`/`OpenWebLoginForRegister`/`OnXunleiAccountLogin`/`OpenPasswordLogin` 未设置；后台自动续期（阿里/迅雷）和迅雷取码器检查该标记，因此迅雷短信登录或注册窗打开时后台仍可能再开一个 WebView2；WebView2 每个窗口自带多个 `msedgewebview2` 子进程属正常。② 内存：日志主进程工作集 203–370MB、私有 159–303MB、托管堆 9–34MB、句柄 1058–1865、线程 44–98，未出现资源越线告警；已有默认 128MB 总预算/单任务 64MB、显式 512MB、`ByteArrayPool` 32MB、背压、`H2ChunkTransport.ForgetTask`、`DiagProbe`、`TrimWorkingSet` 等控制；风险是 WebView2 子进程、显式 512MB、告警阈值偏高、未长跑验证，不能保证绝不复发。
+**备份**：tag `backup-before-player-card-ui-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-player-card-ui-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `121c37e4d73482234b70b84ea4631edb`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机启动部署版（PID 18960，验证后已关闭，无残留进程）打开设置页截图，卡片裁剪图 `C:/Users/dove/.capy/work/player_card_crop_20270101.png` 确认浅橙徽章、单行说明、按钮位置正常；截图在最终日志脱敏编译前拍摄，UI 未变。
+**什么没验证**：VLC 已就绪状态徽章（本机未装 VLC）；深色主题下播放器卡片；其他七家设置弹窗；登录窗口并发/WebView2 子进程真机计数；长时下载/512MB 内存写缓冲/WebView2 子进程内存长跑；迅雷重新登录后新 refresh_token 保存与续期（11:41 已重新登录但日志仍有空目录刷新/401 噪音，未确认根因）；空目录误触发刷新问题未修。
+**下一步**：请用户看播放器卡片效果；若同意，下轮统一登录窗口互斥（`_panWebLoginOpen` 覆盖所有手动登录窗/自动续期）并修 `ListOwnDirAsync` 空目录误触发刷新；再做内存长跑验证。

@@ -565,6 +565,11 @@ namespace GeZi
                         _settingsPage.PlayerStatusDot.SetResourceReference(
                             System.Windows.Shapes.Shape.FillProperty, "WarningBrush");
                     }
+                    if (_settingsPage.PlayerStatusBadge != null)
+                    {
+                        _settingsPage.PlayerStatusBadge.SetResourceReference(
+                            Border.BackgroundProperty, "WarningLightBrush");
+                    }
                     _settingsPage.GetVlcBtn.Visibility = System.Windows.Visibility.Visible;
                     if (_settingsPage.PlayerVersionBadge != null) _settingsPage.PlayerVersionBadge.Visibility = System.Windows.Visibility.Collapsed;
                 }
@@ -580,6 +585,11 @@ namespace GeZi
                     {
                         _settingsPage.PlayerStatusDot.SetResourceReference(
                             System.Windows.Shapes.Shape.FillProperty, "SuccessBrush");
+                    }
+                    if (_settingsPage.PlayerStatusBadge != null)
+                    {
+                        _settingsPage.PlayerStatusBadge.SetResourceReference(
+                            Border.BackgroundProperty, "SurfaceSunkenBrush");
                     }
                     _settingsPage.GetVlcBtn.Visibility = System.Windows.Visibility.Collapsed;
                     // 2026-12-25：标题行右侧显示 VLC 版本徽章（读 exe 文件版本，取前三段）。
@@ -624,6 +634,11 @@ namespace GeZi
                 {
                     _settingsPage.PlayerStatusDot.SetResourceReference(
                         System.Windows.Shapes.Shape.FillProperty, "DangerBrush");
+                }
+                if (_settingsPage.PlayerStatusBadge != null)
+                {
+                    _settingsPage.PlayerStatusBadge.SetResourceReference(
+                        Border.BackgroundProperty, "DangerLightBrush");
                 }
             }
         }
