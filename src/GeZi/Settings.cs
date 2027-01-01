@@ -255,7 +255,7 @@ namespace GeZi
 
         // ---- 检查更新（2026-10-11） ----
 
-        /// <summary>上次检查更新的时刻（，本地时间）。</summary>
+        /// <summary>上次尝试检查更新的时刻（成功或失败都记录，本地时间）。</summary>
         public long UpdateLastCheckTicks { get; set; }
 
         /// <summary>上次查到的最新版本号（"4.4.5"）。</summary>

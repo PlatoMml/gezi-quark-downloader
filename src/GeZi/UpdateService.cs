@@ -121,12 +121,23 @@ namespace GeZi
 
         // ---------------- 检查 ----------------
 
+        /// <summary>记录一次检查尝试（成功或失败都算），供启动节流使用。</summary>
+        private static void RecordCheckAttempt(AppSettings s)
+        {
+            if (s == null) return;
+            s.UpdateLastCheckTicks = DateTime.Now.Ticks;
+            try { SettingsStore.Save(s); } catch { /* 记录尝试时间失败不影响本次检查 */ }
+        }
+
         /// <summary>启动检查。失败一律静默。</summary>
         /// <param name="onNewUpdate">确认有新版本时回调（UI 线程），用来弹气泡。</param>
         public static async Task RunStartupCheckAsync(AppSettings s, Action<GitHubRelease> onNewUpdate)
         {
             if (s == null) return;
             if (!ShouldCheck(s.UpdateLastCheckTicks, DateTime.Now)) return;
+
+            // 2027-01-01：先记尝试时间再请求；失败也落盘，避免限流/断网时每次打开都重打 API。
+            RecordCheckAttempt(s);
 
             GitHubRelease found = null;
             try
@@ -153,9 +164,10 @@ namespace GeZi
             Apply(s, found, onNewUpdate);
         }
 
-        /// <summary>用户手动点「检查更新」：不做节流，失败也如实抛出（他是真的想知道结果）。</summary>
+        /// <summary>用户手动点「检查更新」：不做节流，失败也如实抛出（他是真的想知道结果）；同样记录尝试时间。</summary>
         public static async Task<GitHubRelease> CheckNowAsync()
         {
+            RecordCheckAttempt(Settings);
             var checker = new GitHubReleaseChecker();
             var found = await checker.FindLatestAsync();
             if (found == null)

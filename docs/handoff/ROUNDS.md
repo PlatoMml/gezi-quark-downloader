@@ -4531,3 +4531,15 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `210171868f1d0dfcde73c51c93e34e0f`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；无残留 GeZi 进程。检查更新回退在补注释前同一行为构建上实测：API 403 限流时网页回退成功，日志 13:13:56「正在检查更新…」、13:13:58「已是最新版本。」；最终构建仅多一条 catch 注释。
 **什么没验证**：API 与网页同时失败时的具体错误文案；线程警告弹窗真机（用户配置已有旧跳过记录，按新逻辑八家均跳过）；内存写缓冲 ToolTip 真机视觉（用户在用电脑，未抢焦点截图）；八家网盘逐家真机下载/直链/续传/收尾；严格校验/哈希不符/长度不符真机复现；深色主题；打包。
 **下一步**：请用户确认是否把收尾校验改为「哈希/长度不符时明确提示或判失败」（会改变此前「永不判失败」策略）；再安排八家网盘逐家真机下载/直链/续传验证；补更新回退自检。
+
+---
+
+## 2027-01-01 第八十五轮：检查更新保持 10 分钟节流并记录失败尝试时间
+
+**用户反馈**：保持 10 分钟间隔，并把检查时间记录下来，达到「短时间内重复打开软件不重复检测」的效果。
+**根因**：`UpdateLastCheckTicks` 只在 `Apply` 成功拿到发布信息时写入；API 限流/断网失败时时间不更新，下次打开立即重试，限流期间反复开关软件会持续消耗匿名 API 配额。
+**改法**：`UpdateService` 新增 `RecordCheckAttempt`，在 `RunStartupCheckAsync` 通过 10 分钟节流后、发起请求前写入 `UpdateLastCheckTicks` 并保存；`CheckNowAsync` 也记录尝试时间（手动检查仍不受节流限制）；`Settings.cs` 字段注释改为「成功或失败都记录」。
+**备份**：tag `backup-before-update-attempt-throttle-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-update-attempt-throttle-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `c40bb666e88e5ad8d4d70113aba43aeb`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；无残留 GeZi 进程。反射探针实测 `ShouldCheck`：9 分钟返回 False、11 分钟返回 True；`RecordCheckAttempt` 写入 `UpdateLastCheckTicks` 并落盘成功。
+**什么没验证**：真机断网/限流导致启动检查失败后，10 分钟内重开软件不重复请求（代码路径已核对：记录在请求之前）；手动检查失败后重启的节流；打包。
+**下一步**：请用户实际开关软件观察日志/配置时间；若需要可补更新节流自检。
