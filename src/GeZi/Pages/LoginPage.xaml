@@ -6,7 +6,8 @@
              TextOptions.TextFormattingMode="Display"
              UseLayoutRounding="True">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,10,0"
-                                  HorizontalContentAlignment="Stretch">
+                                  HorizontalContentAlignment="Stretch"
+                                  FocusVisualStyle="{x:Null}">
                         <!-- 2026-11-04：外边距 24 → 16,14，配合「登录页不要滚动条」。 -->
                         <StackPanel Margin="20,18,20,14" HorizontalAlignment="Stretch">
 

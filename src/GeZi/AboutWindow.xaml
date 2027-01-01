@@ -62,7 +62,8 @@
 
             <!-- ============ 内容（可滚动） ============ -->
             <ScrollViewer Grid.Row="1" MaxHeight="560" VerticalScrollBarVisibility="Auto"
-                          HorizontalScrollBarVisibility="Disabled" Padding="0,0,2,0">
+                          HorizontalScrollBarVisibility="Disabled" Padding="0,0,2,0"
+                          FocusVisualStyle="{x:Null}">
                 <StackPanel Margin="20,0,20,8">
 
                     <!-- ① 品牌卡 -->

@@ -4472,3 +4472,15 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `121c37e4d73482234b70b84ea4631edb`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机启动部署版（PID 18960，验证后已关闭，无残留进程）打开设置页截图，卡片裁剪图 `C:/Users/dove/.capy/work/player_card_crop_20270101.png` 确认浅橙徽章、单行说明、按钮位置正常；截图在最终日志脱敏编译前拍摄，UI 未变。
 **什么没验证**：VLC 已就绪状态徽章（本机未装 VLC）；深色主题下播放器卡片；其他七家设置弹窗；登录窗口并发/WebView2 子进程真机计数；长时下载/512MB 内存写缓冲/WebView2 子进程内存长跑；迅雷重新登录后新 refresh_token 保存与续期（11:41 已重新登录但日志仍有空目录刷新/401 噪音，未确认根因）；空目录误触发刷新问题未修。
 **下一步**：请用户看播放器卡片效果；若同意，下轮统一登录窗口互斥（`_panWebLoginOpen` 覆盖所有手动登录窗/自动续期）并修 `ListOwnDirAsync` 空目录误触发刷新；再做内存长跑验证。
+
+---
+
+## 2027-01-01 第八十轮：设置页整页焦点框根因修复 + 播放器卡片排版重排
+
+**用户反馈**：设置页整页仍出现一圈虚线焦点框（「我不是说把所有地方的焦点框隐藏」）；播放器卡片文字太挤、文字和按钮中间空白太大。
+**根因**：① 焦点框不是 TabItem/ScrollViewer，而是 `MainWindow.xaml` 的页面宿主 `ContentControl`（`SettingsPageHost`）可聚焦；从侧栏按 Tab 时焦点落到宿主，默认焦点样式在整页画虚线框。② 播放器卡片把按钮放在内容行右侧，左侧三行文字被压成窄列，行距只有 6/3px，按钮与文字之间留下大片空白。
+**改法**：① 五个页面宿主 `DownloadPageHost`/`TasksPageHost`/`SettingsPageHost`/`LoginPageHost`/`AboutPageHost` 全部 `Focusable="False"` + `FocusVisualStyle="{x:Null}"`；`NavTabControl`/`HeadlessTabItem` 同样不可聚焦并关闭焦点样式；主窗口、设置/登录/关于页及历史/收藏 ScrollViewer 补 `FocusVisualStyle="{x:Null}"`。② 播放器卡片把「重新检测」「打开下载页」移到标题行右侧；状态徽章、路径、功能说明改为整行左对齐，行距 8/6px、字号 12px，功能说明恢复完整一句并保留单行省略/ToolTip；外层卡片仍由原 Grid 行拉伸，宽高未改。
+**备份**：tag `backup-before-tab-focus-player-layout-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-tab-focus-player-layout-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `a32ef7247942787aaf0c37e47336a89b`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机启动部署版（PID 1720、12092，验证后已关闭，无残留进程）：设置页按 Tab 焦点直接落到「标准速度」单选，不再落到页面宿主，截图无整页虚线框；下载/任务/设置/登录/关于五页按 Tab 均落到实际控件；播放器卡片截图 `C:/Users/dove/.capy/work/player_card_v2_crop_20270101.png` 确认按钮在标题行右侧、三行文字行距正常、无中间大空白。
+**什么没验证**：VLC 已就绪状态徽章（本机未装 VLC）；深色主题下播放器卡片与焦点样式；其他七家设置弹窗；登录窗口/内存两项按用户要求未改；键盘 Tab 到各页首个控件后的完整遍历；打包。
+**下一步**：请用户看设置页焦点框与播放器卡片效果；若还有其它控件出现焦点框，指出位置继续补；再验证深色主题与打包。

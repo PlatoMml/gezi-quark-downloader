@@ -8,7 +8,8 @@
                     <!-- 与登录页同一处修正：ScrollViewer 默认 Left 会让内层对齐失效，
                          必须显式 Stretch；内层去掉 MaxWidth 才能真正撑满。 -->
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,10,0"
-                                  HorizontalContentAlignment="Stretch">
+                                  HorizontalContentAlignment="Stretch"
+                                  FocusVisualStyle="{x:Null}">
                         <!-- 2026-11-04：外边距 24 → 16,14，副标题间距 18 → 12，
                              配合用户要求「一整页直接包含所有设置，不要滚动条」。 -->
                         <StackPanel Margin="20,18,20,14" HorizontalAlignment="Stretch">
@@ -587,7 +588,7 @@
                                             VerticalAlignment="Stretch"
                                             x:Name="PlayerCardBorder">
                                         <StackPanel x:Name="PlayerCardContent" VerticalAlignment="Center">
-                                            <!-- 标题行（与其它卡一致的图标+标题） -->
+                                            <!-- 标题行：动作按钮放右上角，和标题同一行；下方状态/说明占满整行。 -->
                                             <Grid Style="{StaticResource SettingsCardHeader}">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="Auto"/>
@@ -604,68 +605,16 @@
                                                                VerticalAlignment="Center"
                                                                Foreground="{DynamicResource TextTertiaryBrush}"/>
                                                 </StackPanel>
-                                                <!-- VLC 版本徽章（检测到才显示，由 ApplyPlayerStatus 填） -->
-                                                <Border x:Name="PlayerVersionBadge" Grid.Column="2"
-                                                        CornerRadius="6" Padding="7,2"
-                                                        Background="{DynamicResource SurfaceSunkenBrush}"
-                                                        VerticalAlignment="Center" Visibility="Collapsed">
-                                                    <TextBlock x:Name="PlayerVersionText" FontSize="11"
-                                                               Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                                </Border>
-                                            </Grid>
-
-                                            <!-- 🚨 2026-11-04 重做（用户：这张卡「没有一点儿美感」）。
-                                                 旧版是三行字号几乎一样的小字 + 左下角孤零零一个按钮，
-                                                 读起来是一坨、没有视觉重心。
-                                                 新版：左侧状态徽章（圆点 + 结论）+ 下方一行灰字路径，
-                                                 右侧竖排按钮 —— 一眼就知道「能用 / 不能用」，动作在右边。 -->
-                                            <Grid Margin="0,8,0,0">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-
-                                                <StackPanel Grid.Column="0" Margin="0,0,12,0">
-                                                    <!-- 状态徽章：浅色底 + 圆点 + 结论；未检测到用浅橙底，就绪用浅灰底。
-                                                         圆点/底色由 ApplyPlayerStatus 在代码里同步。 -->
-                                                    <Border x:Name="PlayerStatusBadge"
-                                                            HorizontalAlignment="Left"
-                                                            CornerRadius="6"
-                                                            Padding="8,3"
-                                                            Background="{DynamicResource WarningLightBrush}">
-                                                        <StackPanel Orientation="Horizontal">
-                                                            <Ellipse x:Name="PlayerStatusDot" Width="8" Height="8"
-                                                                     VerticalAlignment="Center" Margin="0,0,8,0"
-                                                                     Fill="{DynamicResource TextTertiaryBrush}"/>
-                                                            <TextBlock x:Name="PlayerStatusText"
-                                                                       FontSize="13.5" FontWeight="SemiBold"
-                                                                       TextTrimming="CharacterEllipsis"
-                                                                       VerticalAlignment="Center"
-                                                                       Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                                        </StackPanel>
+                                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <!-- VLC 版本徽章（检测到才显示，由 ApplyPlayerStatus 填） -->
+                                                    <Border x:Name="PlayerVersionBadge"
+                                                            CornerRadius="6" Padding="7,2"
+                                                            Background="{DynamicResource SurfaceSunkenBrush}"
+                                                            VerticalAlignment="Center" Visibility="Collapsed"
+                                                            Margin="0,0,8,0">
+                                                        <TextBlock x:Name="PlayerVersionText" FontSize="11"
+                                                                   Foreground="{DynamicResource TextSecondaryBrush}"/>
                                                     </Border>
-
-                                                    <!-- 路径 / 提示：一行灰字，超长省略号，全文看 ToolTip -->
-                                                    <TextBlock x:Name="PlayerPathText"
-                                                               FontSize="12" Margin="2,6,0,0"
-                                                               TextWrapping="NoWrap"
-                                                               TextTrimming="CharacterEllipsis"
-                                                               ToolTipService.ShowDuration="20000"
-                                                               Foreground="{DynamicResource TextSecondaryBrush}"/>
-
-                                                    <!-- 功能说明压成一行，避免末尾单字换行；完整说明放 ToolTip。 -->
-                                                    <TextBlock x:Name="PlayerHintText"
-                                                               FontSize="11" Margin="2,3,0,0"
-                                                               TextWrapping="NoWrap"
-                                                               TextTrimming="CharacterEllipsis"
-                                                               ToolTip="下载中的视频可直接播放已下载部分，无需等下载完成"
-                                                               Foreground="{DynamicResource TextTertiaryBrush}"
-                                                               Text="下载中的视频可边下边播"/>
-                                                </StackPanel>
-
-                                                <!-- 两个按钮由竖排改成横排，卡片整体高度降下来， 右列也不会再被拉出下半段空白。 -->
-                                                <!-- 同一高度同一内边距，字号降到 11.5，看起来是一组动作而不是一大一小。 -->
-                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                                     <Button x:Name="RecheckPlayerBtn" Content="重新检测"
                                                             Click="OnRecheckPlayer"
                                                             Style="{StaticResource SecondaryButton}"
@@ -677,6 +626,41 @@
                                                             ToolTip="在浏览器里打开 VLC 官方下载页"/>
                                                 </StackPanel>
                                             </Grid>
+
+                                            <!-- 状态徽章 + 路径 + 功能说明：整行左对齐，行距拉开，不再和按钮挤在一条横线上。 -->
+                                            <StackPanel>
+                                                <Border x:Name="PlayerStatusBadge"
+                                                        HorizontalAlignment="Left"
+                                                        CornerRadius="7"
+                                                        Padding="9,4"
+                                                        Background="{DynamicResource WarningLightBrush}">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Ellipse x:Name="PlayerStatusDot" Width="8" Height="8"
+                                                                 VerticalAlignment="Center" Margin="0,0,8,0"
+                                                                 Fill="{DynamicResource TextTertiaryBrush}"/>
+                                                        <TextBlock x:Name="PlayerStatusText"
+                                                                   FontSize="13.5" FontWeight="SemiBold"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   VerticalAlignment="Center"
+                                                                   Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                    </StackPanel>
+                                                </Border>
+
+                                                <TextBlock x:Name="PlayerPathText"
+                                                           FontSize="12" Margin="2,8,0,0"
+                                                           TextWrapping="NoWrap"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           ToolTipService.ShowDuration="20000"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"/>
+
+                                                <TextBlock x:Name="PlayerHintText"
+                                                           FontSize="12" Margin="2,6,0,0"
+                                                           TextWrapping="NoWrap"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           ToolTip="下载中的视频可直接播放已下载部分，无需等下载完成"
+                                                           Foreground="{DynamicResource TextTertiaryBrush}"
+                                                           Text="下载中的视频可直接播放已下载部分，无需等下载完成"/>
+                                            </StackPanel>
 
                                         </StackPanel>
                                     </Border>

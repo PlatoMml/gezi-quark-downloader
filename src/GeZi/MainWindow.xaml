@@ -11,6 +11,7 @@
         FontFamily="{StaticResource AppFontFamily}"
         TextOptions.TextFormattingMode="Display"
         UseLayoutRounding="True"
+        FocusVisualStyle="{x:Null}"
         PreviewKeyDown="OnMainKeyDown"
         Closing="OnWindowClosing">
 
@@ -315,17 +316,17 @@
 
                 <!-- ============ 下载 ============ -->
                 <TabItem Style="{StaticResource HeadlessTabItem}">
-                    <ContentControl x:Name="DownloadPageHost"/>
+                    <ContentControl x:Name="DownloadPageHost" Focusable="False" FocusVisualStyle="{x:Null}"/>
                 </TabItem>
 
                 <!-- ============ 任务 ============ -->
                 <TabItem Style="{StaticResource HeadlessTabItem}">
-                    <ContentControl x:Name="TasksPageHost"/>
+                    <ContentControl x:Name="TasksPageHost" Focusable="False" FocusVisualStyle="{x:Null}"/>
                 </TabItem>
 
                 <!-- ============ 设置 ============ -->
                 <TabItem Style="{StaticResource HeadlessTabItem}">
-                    <ContentControl x:Name="SettingsPageHost"/>
+                    <ContentControl x:Name="SettingsPageHost" Focusable="False" FocusVisualStyle="{x:Null}"/>
                 </TabItem>
 
                 <!-- ============ 登录 ============ -->
@@ -339,7 +340,7 @@
                        ScrollViewer 必须 HorizontalContentAlignment=Stretch（默认 Left 会让内层对齐失效），
                        StackPanel **不设 MaxWidth**（MaxWidth 本身就是留白来源）。 -->
                 <TabItem Style="{StaticResource HeadlessTabItem}">
-                    <ContentControl x:Name="LoginPageHost"/>
+                    <ContentControl x:Name="LoginPageHost" Focusable="False" FocusVisualStyle="{x:Null}"/>
                 </TabItem>
 
                 <!-- ============ 关于（2026-12-22 第八版：大厂极简风） ============
@@ -350,7 +351,7 @@
                      内容在内容区垂直 + 水平居中，一屏不滚动。
                      ⚠️ 它必须是第 5 个 TabItem（索引 4），与侧栏第 5 项严格对应。 -->
                 <TabItem Style="{StaticResource HeadlessTabItem}">
-                    <ContentControl x:Name="AboutPageHost"/>
+                    <ContentControl x:Name="AboutPageHost" Focusable="False" FocusVisualStyle="{x:Null}"/>
                 </TabItem>
                 </TabControl>
             </Grid>
@@ -479,7 +480,8 @@
                         <ScrollViewer x:Name="HistoryScroll"
                                       Grid.Row="1" VerticalScrollBarVisibility="Auto"
                                       ScrollChanged="OnHistoryScrollChanged"
-                                      Padding="10,0,10,12">
+                                      Padding="10,0,10,12"
+                                      FocusVisualStyle="{x:Null}">
                             <StackPanel x:Name="HistoryListPanel"/>
                         </ScrollViewer>
 
@@ -573,7 +575,8 @@
                         <ScrollViewer x:Name="FavoriteScroll"
                                       Grid.Row="1" VerticalScrollBarVisibility="Auto"
                                       ScrollChanged="OnFavoriteScrollChanged"
-                                      Padding="10,0,10,12">
+                                      Padding="10,0,10,12"
+                                      FocusVisualStyle="{x:Null}">
                             <StackPanel x:Name="FavoriteListPanel"/>
                         </ScrollViewer>
 

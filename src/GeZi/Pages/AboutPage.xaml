@@ -29,7 +29,8 @@
                         </Style>
     </UserControl.Resources>
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0"
-                                  HorizontalContentAlignment="Stretch">
+                                  HorizontalContentAlignment="Stretch"
+                                  FocusVisualStyle="{x:Null}">
                         <Grid Margin="20,18,20,16">
                             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
                                         MaxWidth="600">
