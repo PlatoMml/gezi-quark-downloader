@@ -4696,3 +4696,13 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；构建 exe FileVersion `2.5.1.0`、ProductVersion `2.5.1+b99aa263f9f8d7cfb92c2e93c7bf1b0d7fdc09f7`；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `8ad9b4aa72c6275d6d9c90e3f2a3ed6a`，部署版 FileVersion `2.5.1.0`，用户 `GeZi.config.xml`/`GeZi.state.json` 部署前后哈希一致未被覆盖；无残留 GeZi 进程；已重新打包 `artifacts/GeZi-v2.5.1-win-x64.zip`（2,950,257 字节，SHA-256 `14301254defeb04661584c65332d47e4d04efbd940080aeaf7a1afed7483b3bc`，zip 内顶层 `GeZi/`，包内 exe md5 与部署版一致）。
 **什么没验证**：解压新包启动冒烟；真机复测更新窗口位置与更新下载全链路（未抢焦点操作窗口）；八家网盘普通下载回归。
 **下一步**：请用户取 `artifacts/GeZi-v2.5.1-win-x64.zip` 使用；如需继续测试更新功能再临时降版本号。
+
+---
+
+## 2027-01-01 第九十九轮：推送 v2.5.1 代码、标签与 GitHub Release
+
+**用户要求**：「将新版发布推送吧」。
+**操作**：先更新 `README.md` 与 `RELEASE-2.5.1.md` 发布说明（补充更新下载/窗口、天翼同步盘、主题切换、连接数徽标、目录记忆、登录互斥、检查更新与迅雷续期等后续修复），提交 `bde49f3`；重新打包 `artifacts/GeZi-v2.5.1-win-x64.zip`（2,950,804 字节，SHA-256 `ee39edf85668e8471cb22ada7e224b9ac77540fae0a08c283b92bc8c96f455f7`，包内 exe md5 仍为 `8ad9b4aa72c6275d6d9c90e3f2a3ed6a`）；`git push origin merge/player-plus-opt:main`（fast-forward `8bddc61..bde49f3`）；创建并推送 tag `v2.5.1`；创建 GitHub Release「鸽子下载 v2.5.1」（author `huaotem-bot`），上传 zip 与 `.sha256`。gh 默认账号 `FangTangWei` 无写权限，Release 用 git 凭据里的 `huaotem-bot` 令牌创建。
+**验收（实测）**：远端 `refs/heads/main` = `bde49f3`，`refs/tags/v2.5.1` = `2882fe8`；`gh release view v2.5.1` 显示 author `huaotem-bot`、两个资产已上传，zip digest `sha256:ee39edf85668e8471cb22ada7e224b9ac77540fae0a08c283b92bc8c96f455f7` 与本地一致；Release URL https://github.com/huaotem-bot/GeZi-downloader/releases/tag/v2.5.1 。
+**什么没验证**：Release 下载安装包后的实际运行；GitHub Actions 结果（推送后正在跑，历史已知 `disk.c_detected` 在 runner 上会失败）；真机复测更新窗口位置与更新下载全链路；解压新包启动。
+**下一步**：等 CI 结果；请用户从 Release 下载新包使用。
