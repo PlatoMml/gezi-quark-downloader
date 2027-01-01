@@ -4673,3 +4673,15 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `effede1ef17267e4de1dd35cdb34f58c`，部署版 FileVersion `2.0.0.0`，用户 `GeZi.config.xml`/`GeZi.state.json` 部署前后哈希一致未被覆盖；无残留 GeZi 进程；本次未重新打包。
 **什么没验证**：真机更新窗口「夸克下载」全链路（转存成功→取链→下载→完成删转存；失败/取消保留；重试复用；容量不足/转存失败免转存）；更新窗口居中后的实际屏幕位置（未抢焦点操作窗口）；八家网盘普通下载回归；未重新打包。
 **下一步**：请用户启动部署版测试更新窗口「夸克下载」与窗口位置；测试完如需恢复 2.5.1 版本号再改回。
+
+---
+
+## 2027-01-01 第九十七轮：修复更新窗口下载后高度变化导致位置偏移
+
+**用户反馈**：两次打开更新窗口位置不一样：一次居中，一次偏上；更新包下载已经成功（截图显示「更新包已下载完成」）。
+**根因**：`UpdatePromptWindow` 用 `SizeToContent="Height"`，首次打开显示更新说明面板（较高），窗口按较高高度居中；点「夸克下载」后进度卡替换更新说明，窗口高度缩小，但 WPF 只缩底边、顶边不动，窗口中心随之上移；第二次打开时下载已完成，构造里直接显示进度卡（较矮），所以按较矮高度居中。两次高度不同，位置就不一样。
+**改法**：只改 `UpdatePromptWindow.xaml.cs`，增加 `SizeChanged += (s, e) => PositionOverMainContent();`，窗口高度随内容变化时重新按主窗口右侧 `Tabs` 内容区居中；不改下载逻辑、不改其他窗口。
+**备份**：tag `backup-before-update-window-recenter-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-update-window-recenter-20270101.bundle`。
+**验收（实测）**：日志确认上一轮修复生效：16:33:48 与 16:34:20 两次夸克更新下载均完成，16:33:50 / 16:34:22 快速校验通过、长度 2,904,959 字节一致；PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `e9e22558d26b56965a56dbb2badf8f9d`，部署版 FileVersion `2.0.0.0`，用户 `GeZi.config.xml`/`GeZi.state.json` 部署前后哈希一致未被覆盖；无残留 GeZi 进程；本次未重新打包。
+**什么没验证**：真机首次打开更新窗口→点「夸克下载」→下载完成后窗口是否始终居中（未抢焦点操作窗口）；取消下载回到说明面板时窗口是否重新居中；八家网盘普通下载回归；未重新打包。
+**下一步**：请用户启动部署版复测更新窗口位置；测试完如需恢复 2.5.1 版本号再改回。

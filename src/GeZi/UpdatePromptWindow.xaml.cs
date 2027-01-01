@@ -72,6 +72,7 @@ namespace GeZi
                 DialogChrome.AnimateWindowIn(this);
             };
             SourceInitialized += (s, e) => PositionOverMainContent();
+            SizeChanged += (s, e) => PositionOverMainContent();
             PositionOverMainContent();
 
             // 2026-12-27：如果更新包已经在下载（重复打开弹窗），直接显示进度。
