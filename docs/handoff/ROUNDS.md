@@ -4638,3 +4638,14 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；WPF 布局探针实测默认/非默认两种状态「数字+条」中心均为 220（容器中心 220），不再偏移；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `8f3639d506a75435a4ce1c1aa27f55a5`，用户 `GeZi.config.xml`/`GeZi.state.json` 部署前后哈希一致未被覆盖；无残留 GeZi 进程；已重新打包 `artifacts/GeZi-v2.5.1-win-x64.zip`（2,949,820 字节，SHA-256 `29a33e081d5710bebf2407fd9e085f9ec5432c4ee1be1a75a12c1c955054bf81`，包内 exe md5 与部署版一致）。
 **什么没验证**：真机打开八家网盘设置弹窗看默认/非默认视觉（未抢焦点操作窗口）；解压新包启动。
 **下一步**：请用户打开任意网盘设置确认数字居中；取新包使用。
+
+---
+
+## 2027-01-01 第九十四轮：临时将程序版本号降为 2.0.0 测试更新功能
+
+**用户要求**：把软件版本号降低为 2.0.0，测试更新功能是否可用。
+**改法**：5 个 csproj `<Version>` 2.5.1 → 2.0.0（GeZi / GeZi.Application / GeZi.Core / GeZi.DownloadEngine / GeZi.Providers）；`src/GeZi/packages.lock.json`、`tests/GeZi.SelfTest/packages.lock.json` 项目引用 `[2.5.1, )` → `[2.0.0, )`；`AboutWindow.xaml.cs` 版本回退值 → `2.0.0`。本次是临时测试降级，未改 README/使用手册/RELEASE 说明与 `package_release.py`，也未重新打包（避免把 2.0.0 测试包混进发布产物）；部署目录已更新为 2.0.0。
+**备份**：tag `backup-before-version-2.0.0-test-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-version-2.0.0-test-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；构建 exe FileVersion `2.0.0.0`、ProductVersion `2.0.0+d0fd983567c33363ff009117a68da2a5b3272517`；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `5826c7173d3b5aa830ab28dc0f0d6aa6`，部署版 FileVersion `2.0.0.0`，用户 `GeZi.config.xml`/`GeZi.state.json` 部署前后哈希一致未被覆盖；无残留 GeZi 进程。用户配置当前 `UpdateLatestVersion=2.5.0`，按 2.0.0 比较应触发更新提示。
+**什么没验证**：真机启动后是否弹出「发现新版本 v2.5.0」气泡、关于页红点与「检查更新」弹窗/下载更新流程；10 分钟节流期间启动检查是否被跳过（缓存提示不受影响）；未重新打包。
+**下一步**：请用户启动部署版测试更新提示与检查更新；测试完如需恢复 2.5.1 版本号再改回。
