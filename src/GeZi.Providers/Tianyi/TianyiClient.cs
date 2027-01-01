@@ -568,8 +568,8 @@ namespace GeZi.Providers.Tianyi
             PanLoginGuard.RequireLogin(Kind, IsLoggedIn, "浏览我的网盘");
             var list = new List<QuarkFileEntry>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            // 界面根目录传 "0"：天翼根目录 id 是 -11，不是 0。
-            string folderId = string.IsNullOrEmpty(parentId) || parentId == "0" ? RootFolder : parentId;
+            // 天翼根目录 id 是 -11；"0" 是「我的同步」（同步盘）特殊文件夹，不能当归根目录。
+            string folderId = string.IsNullOrEmpty(parentId) ? RootFolder : parentId;
             for (int page = 1; page <= 200; page++)
             {
                 object res = await RequestAsync("open/file/listFiles",

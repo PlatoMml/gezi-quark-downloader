@@ -322,13 +322,14 @@ namespace GeZi
         /// <param name="takeBudget">每发一次请求调一次；返回 false 表示预算耗尽，停止下钻。</param>
         /// <param name="ctx">本轮扫描的上下文快照。每进一层都比对一次：用户中途切网盘/退出分享时立刻停手， 绝不拿新客户端去请求旧 fid（那会报 file_not_found / guest missing pwd_id）。</param>
         private async Task<long> SumDirAsync(string fid, CancellationToken ct, Func<bool> takeBudget,
-            DirSizeScanContext ctx = null)
+            DirSizeScanContext ctx = null, HashSet<string> visited = null)
         {
             if (string.IsNullOrEmpty(fid) || ct.IsCancellationRequested) return 0;
             if (ctx != null && !IsDirSizeContextCurrent(ctx)) return 0;
 
             long cached;
             if (_dirSizeCache.TryGetValue(DirSizeKey(fid), out cached)) return cached;
+            if (visited != null && !visited.Add(fid)) return 0;
             if (!takeBudget()) return 0;
 
             // 非夸克盘：大小求和走provider。
@@ -353,7 +354,7 @@ namespace GeZi
                 if (ct.IsCancellationRequested) return sum;
                 if (ctx != null && !IsDirSizeContextCurrent(ctx)) return sum;
                 if (it.IsDir)
-                    sum += await SumDirAsync(it.Fid, ct, takeBudget, ctx);
+                    sum += await SumDirAsync(it.Fid, ct, takeBudget, ctx, visited);
                 else
                     sum += it.Size;
             }

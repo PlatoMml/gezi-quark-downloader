@@ -61,8 +61,9 @@ namespace GeZi
                 throw new InvalidOperationException(ActivePanDisplayName + " 客户端未就绪，请重新登录。");
             // 2026-12-22：界面根目录传 "0"（夸克/UC 口径）；新四家根目录 id 各不相同
             // （阿里 root / 迅雷空串 / 139 root / 115网盘 d0 / 天翼 -11 / PikPak 空串），先归一化。
+            // 天翼例外："0" 是「我的同步」（同步盘）特殊文件夹，不能当归根目录；根目录用 -11。
             string pFid = fid;
-            if (string.IsNullOrEmpty(pFid) || pFid == "0")
+            if (string.IsNullOrEmpty(pFid) || (pFid == "0" && _panAccount.ActiveKind != PanKind.Tianyi))
                 pFid = RootShareFidOf(_panAccount.ActiveKind, null);
             return await _panAccount.OwnProvider.ListOwnDirAsync(pFid).ConfigureAwait(true);
         }
@@ -219,7 +220,7 @@ namespace GeZi
             _files.Clear();
             _fidStack.Clear();
             _pathList.Clear();
-            _curFid = "0";
+            _curFid = ShareMode ? "0" : DriveRootFidOf(_panAccount.ActiveKind);
             _curDir = null;
             ResetDirSizeScan();
             UpdatePathText();
@@ -250,7 +251,7 @@ namespace GeZi
             if (ShareMode || !IsLoggedInAny) return;
             _panNav[_panAccount.ActiveKind] = new DriveNavState
             {
-                CurFid = string.IsNullOrEmpty(_curFid) ? "0" : _curFid,
+                CurFid = string.IsNullOrEmpty(_curFid) ? DriveRootFidOf(_panAccount.ActiveKind) : _curFid,
                 FidStack = _fidStack.ToList(),
                 PathList = _pathList.ToList(),
                 AccountTag = DirCacheAccountTag,
@@ -266,7 +267,7 @@ namespace GeZi
             if (!string.IsNullOrEmpty(state.AccountTag)
                 && !string.Equals(state.AccountTag, DirCacheAccountTag, StringComparison.Ordinal))
                 return false;
-            _curFid = string.IsNullOrEmpty(state.CurFid) ? "0" : state.CurFid;
+            _curFid = string.IsNullOrEmpty(state.CurFid) ? DriveRootFidOf(kind) : state.CurFid;
             _fidStack.Clear();
             for (int i = state.FidStack.Count - 1; i >= 0; i--)
                 _fidStack.Push(state.FidStack[i]);
@@ -593,6 +594,12 @@ namespace GeZi
             }
         }
 
+        /// <summary>「我的网盘」界面根目录 fid：天翼根目录是 -11（0 是同步盘），其余七家沿用 "0"。</summary>
+        private static string DriveRootFidOf(PanKind kind)
+        {
+            return kind == PanKind.Tianyi ? RootShareFidOf(kind, null) : "0";
+        }
+
         /// <summary>分享浏览的「根目录 ID」。</summary>
         private static string RootShareFidOf(PanKind kind, string startFid)
         {
@@ -846,7 +853,11 @@ namespace GeZi
                     }
                     try
                     {
-                        long total = await SumDirAsync(d.Fid, ct, () => _dirSizeBudget-- > 0, ctx);
+                        // 天翼同步盘 fid=0 与根目录 -11 已区分；这里再加一层仅天翼的防环保险。
+                        HashSet<string> visited = (!ShareMode && _panAccount.ActiveKind == PanKind.Tianyi)
+                            ? new HashSet<string>(StringComparer.Ordinal)
+                            : null;
+                        long total = await SumDirAsync(d.Fid, ct, () => _dirSizeBudget-- > 0, ctx, visited);
                         if (ct.IsCancellationRequested) return;
                         if (!IsDirSizeContextCurrent(ctx)) return;
                         _dirSizeCache[DirSizeKey(d.Fid)] = total;
@@ -1147,7 +1158,7 @@ namespace GeZi
             list.Add(new Crumb
             {
                 Name = "根目录",
-                Fid = chain.Count > 0 ? chain[0] : "0",
+                Fid = chain.Count > 0 ? chain[0] : (ShareMode ? "0" : DriveRootFidOf(_panAccount.ActiveKind)),
                 IsCurrent = _pathList.Count == 0,
             });
             for (int i = 0; i < _pathList.Count; i++)

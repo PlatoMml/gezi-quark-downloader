@@ -289,7 +289,7 @@ namespace GeZi
             if (!ShareMode && !deferBrowse)
             {
                 ResetNav();
-                await LoadDirAsync("0");
+                await LoadDirAsync(_curFid);
             }
             if (!deferBrowse)
                 await RefreshCapacityAsync();
@@ -557,7 +557,7 @@ namespace GeZi
                     if (!ShareMode && !deferBrowse)
                     {
                         ResetNav();
-                        await LoadDirAsync("0");
+                        await LoadDirAsync(_curFid);
                     }
 
                     if (!deferBrowse)
@@ -1147,7 +1147,7 @@ namespace GeZi
                     if (deferXunleiBrowse)
                         _ = LoadStartupXunleiBrowseAsync();
                     else
-                        await LoadDirAsync("0");
+                        await LoadDirAsync(_curFid);
                 }
 
                 if (!deferBrowse && !deferXunleiBrowse)

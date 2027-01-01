@@ -4614,3 +4614,15 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `197b8bfb8bb9c49a4932d0898908d8f1`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；无残留 GeZi 进程；已重新打包 `artifacts/GeZi-v2.5.1-win-x64.zip`（2,949,535 字节，SHA-256 `88b29cc6709d51f7ad729cceca1c1dcd9a256d9fa88955564edd47b9daf16dff`，包内 exe md5 与部署版一致）；WPF 探针实测 `SetResourceReference` 在窗口树中随亮/暗字典切换自动更新（亮 `#FF1F2430` → 暗 `#FFE8EAF0` → 亮 `#FF1F2430`）。
 **什么没验证**：真机「系统切主题 → 软件切亮/暗」完整操作链（未抢焦点操作窗口）；跟随系统模式下只切 Windows 主题时胶囊底色等细节的视觉；八家网盘逐家真机查看；解压新包启动。
 **下一步**：请用户按原步骤复测「当前状态」文字是否恢复；取新包使用。
+
+---
+
+## 2027-01-01 第九十二轮：修复天翼同步盘打不开、面包屑重复与大小计算卡住
+
+**用户反馈**：天翼云盘点击「同步盘」后，面包屑一直叠加「同步盘 / 同步盘 / 同步盘…」，列表仍是根目录内容，所有文件夹一直显示「计算中…」。
+**根因**：天翼特殊文件夹 ID：`0` = 我的同步（同步盘），`-11` = 我的文件（根目录）。`TianyiClient.ListOwnDirAsync` 与 `MainWindow.OwnListDirAsync` 都把 `"0"` 当归根目录并归一化成 `"-11"`，所以点击同步盘（fid=`0`）实际请求根目录；`EnterFolder` 追加面包屑后加载成功不回滚，反复双击不断叠加。大小计算 `SumDirAsync("0")` 又回到根目录列表，再次遇到 fid=`0` 的同步盘，递归自身形成循环；每次进入还 `ResetDirSizeScan()` 重置队列，所以一直「计算中…」。
+**改法**：`TianyiClient.ListOwnDirAsync` 只在空串时用 `-11`，`"0"` 原样传天翼接口；`MainWindow.OwnListDirAsync` 仅对天翼不把 `"0"` 归一化为根目录；新增 `DriveRootFidOf`（天翼 `-11`，其余七家仍 `"0"`），用于 `ResetNav`/`RememberDriveNav`/`RestoreDriveNav`/`BuildCrumbs` 根目录 fallback；`LoginFlow`/`PanState` 中 5 处 `LoadDirAsync("0")` 改为 `LoadDirAsync(_curFid)`（均在 `ResetNav()` 之后，其他七家 `_curFid` 仍为 `"0"`）；`SumDirAsync` 增加仅天翼传入的 `visited` 防环集合，其他七家传 null 行为不变。分享模式与迅雷专用启动补加载未改。
+**备份**：tag `backup-before-tianyi-sync-folder-fix-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-tianyi-sync-folder-fix-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `0409f08ad372af2aa7b791365c74dbdd`，用户 `GeZi.config.xml`/`GeZi.state.json` 部署前后哈希一致未被覆盖；无残留 GeZi 进程；已重新打包 `artifacts/GeZi-v2.5.1-win-x64.zip`（2,949,711 字节，SHA-256 `cbfd52dc7994c2b1edcccd4974eab867efdf22f19c440ad31e3cc53e060d2757`，包内 exe md5 与部署版一致）。
+**什么没验证**：真机天翼根目录双击「同步盘」是否显示同步盘内容、面包屑是否只增一层；天翼其他特殊文件夹（我的视频/图片/文档/音乐）逐个进入；「计算中…」是否结束；其他七家网盘回归；解压新包启动。
+**下一步**：请用户实测天翼同步盘与大小计算；取新包使用。

@@ -448,7 +448,7 @@ namespace GeZi
                 if (!ShareMode)
                 {
                     ResetNav();
-                    await LoadDirAsync("0");
+                    await LoadDirAsync(_curFid);
                 }
                 return;
             }
@@ -826,7 +826,7 @@ namespace GeZi
                 if (!ShareMode && !deferBrowse)
                 {
                     ResetNav();
-                    await LoadDirAsync("0");
+                    await LoadDirAsync(_curFid);
                 }
 
                 // 校验后台：失败仅提示，不阻塞。
