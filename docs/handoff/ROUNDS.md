@@ -4602,3 +4602,15 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `f9d59851cfc090fce2454c8aee74e4a1`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；无残留 GeZi 进程；已重新打包 `artifacts/GeZi-v2.5.1-win-x64.zip`（2,949,550 字节，SHA-256 `3bd008d391bb5e36b10a6c87627f316c87eacd9bad0cbbba7d7e4f6b2911c074`，包内 exe md5 与部署版一致）。
 **什么没验证**：真机天翼 IP 不一致时灵动岛实际显示（未抢焦点操作窗口）；其他七家不触发（代码条件已核对）；解压新包启动。
 **下一步**：请用户实测天翼切换时灵动岛提示；取新包使用。
+
+---
+
+## 2027-01-01 第九十一轮：修复切换系统主题后再切亮/暗色时「当前状态」文字消失
+
+**用户反馈**：软件运行中先在 Windows 里切换系统主题，再在软件里切换亮色/暗色主题，登录页「当前状态」面板的网盘名、昵称、容量文字消失，只剩色点、状态胶囊和「切换」按钮。
+**根因**：① `BuildPanStateRow` 构建行时用 `TryFindResource` 取 `TextPrimaryBrush`/`TextSecondaryBrush` 并直接赋给 `TextBlock.Foreground`，`ApplyPanCard` 也直接赋 `CapacityLowBrush`/`CapacityMidBrush`/`TextTertiaryBrush`；`ThemeManager.RemountBrushes` 换肤时会整份重建 `Brushes.xaml`，旧行/旧卡握着的旧画刷实例不会跟着变。② 跟随系统模式下 `ThemeManager.OnUserPreferenceChanged` 只换字典并触发 `ThemeChanged`，主窗口只重画托盘图标，没有重建「当前状态」/网盘卡。③ 手动换肤收尾 `RefreshPanStateList()` 未传 `force:true`，可能被 300ms 节流跳过。
+**改法**：`MainWindow.PanState.cs` 的网盘名、状态胶囊文字、副标题、清理图标描边、分隔线、行底边，以及 `MainWindow.Account.cs` 的网盘卡状态文字，全部改用 `SetResourceReference`（等价 DynamicResource），换肤时自动跟随；`MainWindow.Theme.cs` 换肤收尾改为 `RefreshPanStateList(force: true)`，顺带刷新胶囊底色等构建时取色的细节。八家网盘共用同一套行/卡构建逻辑，八家同时生效，未改任何网盘业务逻辑。
+**备份**：tag `backup-before-theme-panstate-fix-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-theme-panstate-fix-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `197b8bfb8bb9c49a4932d0898908d8f1`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；无残留 GeZi 进程；已重新打包 `artifacts/GeZi-v2.5.1-win-x64.zip`（2,949,535 字节，SHA-256 `88b29cc6709d51f7ad729cceca1c1dcd9a256d9fa88955564edd47b9daf16dff`，包内 exe md5 与部署版一致）；WPF 探针实测 `SetResourceReference` 在窗口树中随亮/暗字典切换自动更新（亮 `#FF1F2430` → 暗 `#FFE8EAF0` → 亮 `#FF1F2430`）。
+**什么没验证**：真机「系统切主题 → 软件切亮/暗」完整操作链（未抢焦点操作窗口）；跟随系统模式下只切 Windows 主题时胶囊底色等细节的视觉；八家网盘逐家真机查看；解压新包启动。
+**下一步**：请用户按原步骤复测「当前状态」文字是否恢复；取新包使用。

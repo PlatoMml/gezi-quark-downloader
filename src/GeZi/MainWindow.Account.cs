@@ -712,7 +712,7 @@ namespace GeZi
             if (live)
             {
                 status.Text = "已登录";
-                status.Foreground = (Brush)FindResource("CapacityLowBrush");
+                status.SetResourceReference(TextBlock.ForegroundProperty, "CapacityLowBrush");
                 if (hint != null)
                 {
                     // 2026-11-01：loggedHint可空。
@@ -735,13 +735,13 @@ namespace GeZi
             if (hasCredential)
             {
                 status.Text = "凭证已保存";
-                status.Foreground = (Brush)FindResource("CapacityMidBrush");
+                status.SetResourceReference(TextBlock.ForegroundProperty, "CapacityMidBrush");
                 if (hint != null) hint.Text = savedHint;
                 return;
             }
 
             status.Text = "未登录";
-            status.Foreground = (Brush)FindResource("TextTertiaryBrush");
+            status.SetResourceReference(TextBlock.ForegroundProperty, "TextTertiaryBrush");
             if (hint != null) hint.Text = emptyHint;
         }
 

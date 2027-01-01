@@ -256,9 +256,8 @@ namespace GeZi
                 {
                     Width = 1,
                     Margin = new Thickness(12, 6, 12, 6),
-                    Background = (Brush)(TryFindResource("BorderBrushSoft")
-                        ?? new SolidColorBrush(Color.FromRgb(0xEE, 0xEE, 0xF0))),
                 };
+                divider.SetResourceReference(Border.BackgroundProperty, "BorderBrushSoft");
                 Grid.SetColumn(divider, 1);
                 Grid.SetRow(divider, 0);
                 Grid.SetRowSpan(divider, 4);
@@ -957,15 +956,15 @@ namespace GeZi
                 Orientation = Orientation.Horizontal,
                 VerticalAlignment = VerticalAlignment.Center,
             };
-            line1.Children.Add(new TextBlock
+            var nameText = new TextBlock
             {
                 Text = PanUrlParser.DisplayNameOf(kind),
                 FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = (Brush)(TryFindResource("TextPrimaryBrush")
-                    ?? new SolidColorBrush(Color.FromRgb(0x1C, 0x1C, 0x1C))),
                 VerticalAlignment = VerticalAlignment.Center,
-            });
+            };
+            nameText.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+            line1.Children.Add(nameText);
 
             string pillText;
             string pillColorKey;
@@ -1007,6 +1006,13 @@ namespace GeZi
             }
             var pillFg = (Brush)(TryFindResource(pillColorKey)
                 ?? new SolidColorBrush(Color.FromRgb(0x88, 0x88, 0x88)));
+            var pillTextBlock = new TextBlock
+            {
+                Text = pillText,
+                FontSize = 10,
+                FontWeight = FontWeights.SemiBold,
+            };
+            pillTextBlock.SetResourceReference(TextBlock.ForegroundProperty, pillColorKey);
             line1.Children.Add(new Border
             {
                 Background = WithAlpha(pillFg, 0x1F),
@@ -1014,13 +1020,7 @@ namespace GeZi
                 Padding = new Thickness(6, 1, 6, 2),
                 Margin = new Thickness(7, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock
-                {
-                    Text = pillText,
-                    FontSize = 10,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = pillFg,
-                },
+                Child = pillTextBlock,
             });
 
             var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -1069,15 +1069,15 @@ namespace GeZi
             }
             if (!string.IsNullOrEmpty(sub))
             {
-                texts.Children.Add(new TextBlock
+                var subText = new TextBlock
                 {
                     Text = sub,
                     FontSize = 11,
                     Margin = new Thickness(0, 3, 0, 0),
-                    Foreground = (Brush)(TryFindResource("TextSecondaryBrush")
-                        ?? new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x66))),
                     TextTrimming = TextTrimming.CharacterEllipsis,
-                });
+                };
+                subText.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+                texts.Children.Add(subText);
             }
             Grid.SetColumn(texts, 1);
             grid.Children.Add(texts);
@@ -1126,17 +1126,17 @@ namespace GeZi
                     var trashIcon = TryFindResource("IconTrash") as Geometry;
                     if (trashIcon != null)
                     {
-                        cleanBtn.Content = new System.Windows.Shapes.Path
+                        var trashPath = new ShapePath
                         {
                             Data = trashIcon,
                             Stretch = Stretch.Uniform,
                             Width = 12,
                             Height = 12,
-                            Stroke = (Brush)(TryFindResource("TextSecondaryBrush")
-                                ?? new SolidColorBrush(Color.FromRgb(0x88, 0x88, 0x88))),
                             StrokeThickness = 1.4,
                             Fill = Brushes.Transparent,
                         };
+                        trashPath.SetResourceReference(ShapePath.StrokeProperty, "TextSecondaryBrush");
+                        cleanBtn.Content = trashPath;
                     }
                     else
                     {
@@ -1168,16 +1168,16 @@ namespace GeZi
                 grid.Children.Add(actions);
             }
 
-            return new Border
+            var rowBorder = new Border
             {
                 // 🎨2026-11-01（更简约）：
                 Background = Brushes.Transparent,
-                BorderBrush = (Brush)(TryFindResource("BorderBrushSoft")
-                    ?? new SolidColorBrush(Color.FromRgb(0xEE, 0xEE, 0xF0))),
                 BorderThickness = new Thickness(0, 0, 0, isLast ? 0 : 1),
                 Padding = new Thickness(2, 9, 14, 9),
                 Child = grid,
             };
+            rowBorder.SetResourceReference(Border.BorderBrushProperty, "BorderBrushSoft");
+            return rowBorder;
         }
 
     }
