@@ -125,7 +125,8 @@ namespace GeZi
                     if (ShareMode)
                         return;
                     ResetNav();
-                    await LoadDirAsync("0");
+                    RestoreDriveNav(_panAccount.ActiveKind);
+                    await LoadDirAsync(_curFid);
                     return;
                 }
             }
@@ -151,7 +152,8 @@ namespace GeZi
                     RequireLogin("浏览我的网盘");
                     return;
                 }
-                await LoadDirAsync("0");
+                RestoreDriveNav(_panAccount.ActiveKind);
+                await LoadDirAsync(_curFid);
             }
         }
 
@@ -231,6 +233,38 @@ namespace GeZi
             _loadingDir = false;
             _dirLoadingMore = false;
             SetBusy(false);
+        }
+
+        /// <summary>切走前记住当前网盘正在看的目录（fid + 面包屑栈），切回来时恢复。</summary>
+        private void RememberDriveNav()
+        {
+            if (ShareMode || !IsLoggedInAny) return;
+            _panNav[_panAccount.ActiveKind] = new DriveNavState
+            {
+                CurFid = string.IsNullOrEmpty(_curFid) ? "0" : _curFid,
+                FidStack = _fidStack.ToList(),
+                PathList = _pathList.ToList(),
+                AccountTag = DirCacheAccountTag,
+            };
+        }
+
+        /// <summary>恢复指定网盘上次看的目录；没有记录返回 false（调用方按根目录处理）。</summary>
+        private bool RestoreDriveNav(PanKind kind)
+        {
+            DriveNavState state;
+            if (!_panNav.TryGetValue(kind, out state) || state == null) return false;
+            // 账号变了（同一家换了账号）不恢复旧账号的目录。
+            if (!string.IsNullOrEmpty(state.AccountTag)
+                && !string.Equals(state.AccountTag, DirCacheAccountTag, StringComparison.Ordinal))
+                return false;
+            _curFid = string.IsNullOrEmpty(state.CurFid) ? "0" : state.CurFid;
+            _fidStack.Clear();
+            for (int i = state.FidStack.Count - 1; i >= 0; i--)
+                _fidStack.Push(state.FidStack[i]);
+            _pathList.Clear();
+            _pathList.AddRange(state.PathList);
+            UpdatePathText();
+            return true;
         }
 
         /// <summary>「解析」是否正在跑。</summary>

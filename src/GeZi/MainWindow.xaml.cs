@@ -109,6 +109,17 @@ namespace GeZi
 
         private readonly NavSnapshot _driveNav = new NavSnapshot();
 
+        /// <summary>每家网盘各自记住的「我的网盘」目录（fid + 面包屑栈），切回来时恢复。</summary>
+        private sealed class DriveNavState
+        {
+            public string CurFid = "0";
+            public List<string> FidStack = new List<string>();
+            public List<string> PathList = new List<string>();
+            public string AccountTag;
+        }
+
+        private readonly Dictionary<PanKind, DriveNavState> _panNav = new Dictionary<PanKind, DriveNavState>();
+
 
         /// <summary>文件列表的筛选视图 + 当前筛选词（空 = 不筛选）。</summary>
         private System.ComponentModel.ICollectionView _filesView;

@@ -456,7 +456,8 @@ namespace GeZi
 
             // 🚨2026-10-25「疯狂切误报未登录」：
             int seq = ++_panSwitchSeq;
-            // 2027-01-01：切换一开始就作废上一家仍在途的目录请求，避免旧文件在切换动画期间回填。
+            // 2027-01-01：切走前记住当前网盘目录；切换一开始就作废上一家仍在途的目录请求。
+            RememberDriveNav();
             InvalidateDirLoad();
 
             // 此次重建滑块须滑过去（PlaceDrivePanThumb）。
@@ -535,8 +536,9 @@ namespace GeZi
                 if (!ShareMode)
                 {
                     ResetNav();
+                    RestoreDriveNav(kind);
                     RefreshDrivePanTabs();
-                    await LoadDirAsync("0");
+                    await LoadDirAsync(_curFid);
                 }
                 else
                 {
@@ -630,9 +632,9 @@ namespace GeZi
             if (acc != null)
             {
                 if (LinkRoutePolicy.IsProviderKind(kind))
-                    await ApplyProviderLoginAsync(kind, acc.Cookie, deferBrowse: true);
+                    await ApplyProviderLoginAsync(kind, acc.Cookie, deferBrowse: true, keepPanNav: true);
                 else
-                    await ApplyLoginAsync(acc.Cookie, kind, deferBrowse: true);
+                    await ApplyLoginAsync(acc.Cookie, kind, deferBrowse: true, keepPanNav: true);
                 if (IsLoggedInAny && _panAccount.ActiveKind == kind)
                     return true;
             }
@@ -674,9 +676,9 @@ namespace GeZi
                 return false;
 
             if (LinkRoutePolicy.IsProviderKind(kind))
-                await ApplyProviderLoginAsync(kind, cred, deferBrowse: true);
+                await ApplyProviderLoginAsync(kind, cred, deferBrowse: true, keepPanNav: true);
             else
-                await ApplyLoginAsync(cred, kind, deferBrowse: true);
+                await ApplyLoginAsync(cred, kind, deferBrowse: true, keepPanNav: true);
             return IsLoggedInAny && _panAccount.ActiveKind == kind;
         }
 
@@ -817,7 +819,7 @@ namespace GeZi
                     _panAccount.LoginExpired = false;
                 }
 
-                InvalidateAccountCaches();
+                InvalidateAccountCaches(keepPanNav: true);
                 UpdateAccountCard(PanAccountName(kind), 0, 0, kind);
                 LogDetail("已切换到 " + PanUrlParser.DisplayNameOf(kind) + "（凭证直接激活，不等校验）");
                 RememberBrowsePan(kind);

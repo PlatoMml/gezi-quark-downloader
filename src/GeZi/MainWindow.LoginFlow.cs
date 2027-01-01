@@ -67,23 +67,28 @@ namespace GeZi
         /// 若一并清掉，当用户正停在「分享」模式时（<c>_files</c> 还显示着分享内容），
         /// 再点下载会因 <c>_share.PwdId</c>/<c>_share.Stoken</c> 变成 null 而失效 —— 那是自造的回归。
         /// </remarks>
-        private void InvalidateAccountCaches()
+        /// <param name="keepPanNav">true = 仅切网盘（同一批账号），保留各家目录记忆与目录缓存；登录/登出/换账号时传 false 全清。</param>
+        private void InvalidateAccountCaches(bool keepPanNav = false)
         {
             _linkCache.Clear();
-            // 目录键含"s:"/"d:"+指纹，整体清（分享侧仅重取，网盘必清）。
-            _dirCache.Clear();
-            _dirSizeCache.Clear();
+            if (!keepPanNav)
+            {
+                // 目录键含"s:"/"d:"+指纹，整体清（分享侧仅重取，网盘必清）。
+                _dirCache.Clear();
+                _dirSizeCache.Clear();
+                _panNav.Clear();
+
+                // 快照重置；ShareFileItem整体换新。
+                _driveNav.Files = new List<ShareFileItem>();
+                _driveNav.CurFid = "0";
+                _driveNav.FidStack = new List<string>();
+                _driveNav.PathList = new List<string>();
+                _driveNav.PwdId = null;
+                _driveNav.Stoken = null;
+            }
 
             // 账号变⇒重算指纹。
             _dirCacheAccountTag = null;
-
-            // 快照重置；ShareFileItem整体换新。
-            _driveNav.Files = new List<ShareFileItem>();
-            _driveNav.CurFid = "0";
-            _driveNav.FidStack = new List<string>();
-            _driveNav.PathList = new List<string>();
-            _driveNav.PwdId = null;
-            _driveNav.Stoken = null;
         }
 
         /// <summary>退出登录：清掉内存里的客户端 + 配置里保存的 Cookie/昵称/头像。</summary>
@@ -263,7 +268,7 @@ namespace GeZi
             }
 
             _panAccount.LoginExpired = false;
-            InvalidateAccountCaches();
+            InvalidateAccountCaches(keepPanNav: true);
 
             // 🚨方案A（2026-10-25）：切网盘=只切浏览，勿动ActivePanKind/Who/AvatarUrl/CurrentAccountKey。
             string nick = PanLiveNick(kind);
@@ -423,7 +428,7 @@ namespace GeZi
         /// <param name="deferBrowse">true = 只切指针，目录加载/容量刷新交给调用方在锁外做。</param>
         /// <param name="prevalidated">登录窗已校验通过的结果；非空时直接接管，不再重复校验/取账号信息。</param>
         private async Task ApplyLoginAsync(string cookie, PanKind kind, bool deferBrowse = false,
-            LoginCapture prevalidated = null, string accountKey = null)
+            LoginCapture prevalidated = null, string accountKey = null, bool keepPanNav = false)
         {
             // 2026-12-06卡顿打点（仅Detail）。
             var sw = Stopwatch.StartNew();
@@ -496,8 +501,8 @@ namespace GeZi
                     _panAccount.Client.CookieChanged += _cachedCookieChangedHandler;
                     _panAccount.Client.StartKeepAlive();
                     _panAccount.LoginExpired = false;   // 新登录成功 → 清掉"已过期"标记
-                    // 换账号⇒直链/目录/导航快照全废（InvalidateAccountCaches）。
-                    InvalidateAccountCaches();
+                    // 换账号⇒直链/目录/导航快照全废（InvalidateAccountCaches）；切网盘时保留各家目录记忆。
+                    InvalidateAccountCaches(keepPanNav);
                     // 凭证写对应网盘字段；混存则UC Cookie登夸克必败。
                     if (kind == PanKind.Uc)
                         _settings.UcCookie = client.CookieStr;
@@ -632,7 +637,7 @@ namespace GeZi
         private async Task<bool> ApplyProviderLoginAsync(PanKind kind, string credential,
             bool notifyFailure = false, string profileKey = null, bool deferBrowse = false,
             string xunleiDeviceOverride = null, LoginCapture prevalidated = null,
-            bool startupFast = false, string accountKey = null)
+            bool startupFast = false, string accountKey = null, bool keepPanNav = false)
         {
             // 2026-12-06启动分段计时（Detail）。
             var swLogin = Stopwatch.StartNew();
@@ -980,7 +985,7 @@ namespace GeZi
                 _panAccount.ActiveKind = kind;
                 _panAccount.ProviderCache[kind] = provider;
 
-                InvalidateAccountCaches();
+                InvalidateAccountCaches(keepPanNav);
 
                 // 登录成功写本家凭证字段；混存则别家凭证登本家必败。
                 switch (kind)

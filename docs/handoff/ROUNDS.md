@@ -4578,3 +4578,15 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `195907cceaa7e630dcd37a1880381724`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；无残留 GeZi 进程；已重新打包 `artifacts/GeZi-v2.5.1-win-x64.zip`（2,949,028 字节，SHA-256 `6a63003ad4b9fd291f975f2a427fc7c7b8c2b1ed3fffc5fde66a84d06e570a79`，包内 exe md5 与部署版一致）。
 **什么没验证**：真机快速连续切换网盘动画（未抢焦点操作窗口）；八家网盘逐家切换；解压新包启动。
 **下一步**：请用户实测快速切换；取新包使用。
+
+---
+
+## 2027-01-01 第八十九轮：每家网盘记住上次浏览目录
+
+**用户反馈**：在「我的网盘」选了面包屑目录，切到下一个网盘再切回，之前选的目录消失、回到根目录。
+**根因**：`OnDrivePanTabClick` 每次切回都 `ResetNav(); LoadDirAsync("0")`；`InvalidateAccountCaches` 在每次切网盘时清掉 `_driveNav` 与 `_dirCache`；没有按网盘保存目录状态。
+**改法**：`MainWindow.xaml.cs` 新增 `DriveNavState` 与 `_panNav`（按网盘保存 `CurFid`/`FidStack`/`PathList`/账号指纹）；`Browse.Files.cs` 新增 `RememberDriveNav`/`RestoreDriveNav`；`OnDrivePanTabClick` 切走前记住当前目录、切回后恢复并加载该 fid；`InvalidateAccountCaches(keepPanNav)` 切网盘时保留目录记忆与目录缓存，登录/登出/换账号仍全清；`OnModeChanged` 切回「我的网盘」也恢复；账号指纹不一致时不恢复，防串账号。
+**备份**：tag `backup-before-pan-dir-memory-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-pan-dir-memory-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `2f1d2a0b314e863dcb57a4bd5971a8f7`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；无残留 GeZi 进程。
+**什么没验证**：真机进子目录→切网盘→切回（未抢焦点操作窗口）；八家网盘逐家切换；登录/登出后目录记忆清空；解压新包启动。
+**下一步**：请用户实测切回目录；重新打包 v2.5.1。
