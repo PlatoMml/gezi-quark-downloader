@@ -4507,3 +4507,14 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `a8a4378874f27e6e042f14967a1f7fbb`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机启动部署版（PID 17616，验证后已关闭，无残留进程）截图 `C:/Users/dove/.capy/work/player_card_v4_crop_20270101.png` 确认按钮在右侧垂直居中；设置页按 Tab 仍直接落到「标准速度」单选，无整页虚线框。
 **什么没验证**：VLC 已就绪状态（本机未装 VLC，用户截图已确认布局）；深色主题；其他七家设置弹窗；下载目录回退未做真机断盘/改 ACL 复现；打包。
 **下一步**：请用户确认按钮居中效果；若同意，下轮修下载目录回退的日志误导、`OutDirFallbackFrom` 清理/保留原目录与界面提示。
+
+---
+
+## 2027-01-01 第八十三轮：关于页「检查更新出错」根因分析
+
+**用户反馈**：关于页点「检查更新」出现红字「检查更新出错：无法读取 GitHub Releases（网络不通或仓库地址有变）」。
+**根因**：不是网络不通，也不是仓库地址变了。`GitHubReleaseChecker` 请求 `https://api.github.com/repos/huaotem-bot/GeZi-downloader/releases/latest`，未带 token，GitHub 匿名 API 限额 60 次/小时/IP；当前出口 IP `52.53.151.33` 已用尽（HTTP 403 `rate limit exceeded`，`X-RateLimit-Limit: 60`、`Remaining: 0`、`Reset: 2027-01-01 13:29:45` 本地时间）。`GetStringAsync` 把所有异常/非 2xx 都吞成 null，`UpdateService.CheckNowAsync` 再统一抛固定文案，所以显示成「网络不通或仓库地址有变」。
+**实测**：Python urllib 请求 API 返回 403 限流响应头/正文；`https://github.com/huaotem-bot/GeZi-downloader/releases/latest` 返回 200 并跳到 `v2.5.0`，仓库存在；日志 13:02:47、13:03:11 两次检查更新失败；当前程序版本 2.5.1.0 高于最新 release v2.5.0，即使检查成功也是「已是最新版本」。本轮未改源码。
+**建议**：① `GetStringAsync` 保留 HTTP 状态/异常类型，403 限流时提示「GitHub 接口限流，约 13:29 后重试」；② API 限流时回退解析 `https://github.com/huaotem-bot/GeZi-downloader/releases/latest` 的跳转 tag，避开匿名 API 限额；③ 是否走系统代理可再评估（当前 `request.Proxy = null` 强制直连）。
+**什么没验证**：13:29 重置后再次点击检查更新；HTML 回退方案未实现；打包。
+**下一步**：等用户确认是否按建议修检查更新的限流提示与 HTML 回退。
