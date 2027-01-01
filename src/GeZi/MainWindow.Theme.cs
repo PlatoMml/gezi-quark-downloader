@@ -111,6 +111,7 @@ namespace GeZi
         {
             // 加载配置回填控件时也会触发 Checked，必须挡掉（否则会把 System 又写回成具体值）
             if (_applyingSettings) return;
+            if (BlockSettingsWhenBusy(sender)) return;
 
             AppTheme want;
             if (_settingsPage.ThemeDarkRadio.IsChecked == true) want = AppTheme.Dark;

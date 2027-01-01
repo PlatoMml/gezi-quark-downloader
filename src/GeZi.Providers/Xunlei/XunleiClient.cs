@@ -195,6 +195,18 @@ namespace GeZi.Providers.Xunlei
             get { return _panToken ?? ""; }
         }
 
+        /// <summary>当前网页登录 refresh_token（持久化用；续期可能轮换）。</summary>
+        public string WebRefreshToken
+        {
+            get { return _webRefreshToken ?? ""; }
+        }
+
+        /// <summary>当前账号登录 refresh_token（持久化用；续期可能轮换）。</summary>
+        public string AppRefreshToken
+        {
+            get { return _refreshToken ?? ""; }
+        }
+
         // ---- 分享列目录 ----
 
         /// <summary>列出分享目录。 迅雷的分享是两个接口，不是一个： 根目录 GET /drive/v1/share：带 share_id + pass_code， 返回文件列表、share_status 与 pass_code_toke…</summary>

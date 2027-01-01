@@ -148,6 +148,7 @@ namespace GeZi
         /// <summary>2026-12-26（用户：「超载的右边增加一个图标，像尺子但不像齿轮，点开之后可手动选择自己是什么盘，默认选择的是软件自动检测出来的盘，更改时要提示用户有风险」）。</summary>
         internal void OnDiskMediaClick(object sender, RoutedEventArgs e)
         {
+            if (BlockSettingsWhenBusy(sender)) return;
             try
             {
                 string outDir = _settings != null ? _settings.OutDir : "";
@@ -365,6 +366,7 @@ namespace GeZi
         internal void OnSpeedTierChanged(object sender, RoutedEventArgs e)
         {
             if (_applyingSettings) return;
+            if (BlockSettingsWhenBusy(sender)) return;
 
             int tier;
             if (ReferenceEquals(sender, _settingsPage.SpeedBoostRadio)) tier = SpeedTier.Boost;
@@ -549,6 +551,7 @@ namespace GeZi
             // 直接返回，等 SyncMaxTotalSpeedBox 回填。
             if (_settings == null) return;
             if (_applyingSettings) return;
+            if (BlockSettingsWhenBusy(sender)) return;
             int idx = _settingsPage.MaxTotalSpeedBox.SelectedIndex;
             if (idx < 0 || idx >= MaxTotalSpeedPresets.Length) idx = 0;
             _settings.MaxTotalSpeedKb = MaxTotalSpeedPresets[idx];
@@ -649,6 +652,8 @@ namespace GeZi
         {
             if (_settings == null) return;
             if (_applyingSettings) return;
+            if (_settingsPage != null && ReferenceEquals(sender, _settingsPage.CloseActionBox)
+                && BlockSettingsWhenBusy(sender)) return;
             ApplySettings();
         }
 
@@ -729,6 +734,7 @@ namespace GeZi
         internal void OnMemoryBufferChanged(object sender, RoutedEventArgs e)
         {
             if (_applyingSettings) return;
+            if (BlockSettingsWhenBusy(sender)) return;
             int mb;
             if (ReferenceEquals(sender, _settingsPage.MemBuf64Radio)) mb = 64;
             else if (ReferenceEquals(sender, _settingsPage.MemBuf128Radio)) mb = 128;

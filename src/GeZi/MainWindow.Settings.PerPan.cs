@@ -54,6 +54,7 @@ namespace GeZi
         internal void OnLinkPoolChanged(object sender, RoutedEventArgs e)
         {
             if (_applyingSettings) return;
+            if (BlockSettingsWhenBusy(sender)) return;
             try
             {
                 bool on = _settingsPage.LinkPoolOnRadio.IsChecked == true;

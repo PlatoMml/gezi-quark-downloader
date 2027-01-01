@@ -68,7 +68,26 @@ namespace GeZi
                         if (_settings == null)
                             return;
                         string oldPan = xunlei.LastRenewedOldPanToken ?? "";
-                        bool settingsOwns = string.IsNullOrEmpty(oldPan)
+                        bool activeProvider = ReferenceEquals(xunlei, _panAccount.OwnProvider);
+                        bool primaryRow = false;
+                        if (!string.IsNullOrEmpty(oldPan))
+                        {
+                            try
+                            {
+                                string primaryKey = PrimaryKeyOf(PanKind.Xunlei);
+                                primaryRow = !string.IsNullOrEmpty(primaryKey)
+                                    && string.Equals(
+                                        AccountStore.FindKeyByCredential((int)PanKind.Xunlei, oldPan),
+                                        primaryKey, StringComparison.Ordinal);
+                            }
+                            catch
+                            {
+                                // 账号库查询失败时退回按 settings 判断
+                            }
+                        }
+                        bool settingsOwns = activeProvider
+                            || primaryRow
+                            || string.IsNullOrEmpty(oldPan)
                             || string.Equals(_settings.XunleiPanToken, oldPan, StringComparison.Ordinal);
                         if (settingsOwns)
                         {
@@ -88,8 +107,13 @@ namespace GeZi
                         bool updatedRow = !string.IsNullOrEmpty(oldPan)
                             && AccountStore.UpdateXunleiSecretByOldPan(oldPan, access, refresh, fromWeb);
                         if (!updatedRow)
-                            MirrorXunleiSecret(access);
-                        LogDetail("迅雷令牌已在请求中自动续期并保存");
+                            MirrorXunleiSecret(access, null,
+                                fromWeb ? refresh : null,
+                                fromWeb ? null : refresh);
+                        string fp = string.IsNullOrEmpty(refresh)
+                            ? "无" : AccountIdentity.Fingerprint(refresh);
+                        LogDetail("迅雷令牌已在请求中自动续期并保存（"
+                            + (fromWeb ? "网页" : "账号") + "，refresh指纹=" + fp + "）");
                     }
                     catch (Exception ex)
                     {

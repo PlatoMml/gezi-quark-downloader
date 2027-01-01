@@ -347,15 +347,6 @@
                             <Setter TargetName="Bd" Property="Background"
                                     Value="{DynamicResource SurfaceSunkenBrush}"/>
                         </Trigger>
-                        <!-- 键盘焦点：WPF 默认会给一个虚线焦点框，套在圆角卡片上很难看，
-                             所以 FocusVisualStyle 已被关掉（见下方 Setter）。这里用主色描边
-                             顶上 —— 否则纯键盘操作时「当前落在哪一条」完全看不出来。
-                             只在 IsKeyboardFocused（不是 IsKeyboardFocusWithin）时生效：
-                             焦点落到卡片内部的按钮上时不该再高亮整张卡。 -->
-                        <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="Bd" Property="BorderBrush"
-                                    Value="{DynamicResource PrimaryBrush}"/>
-                        </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>

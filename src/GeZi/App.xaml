@@ -56,6 +56,11 @@
                 <ResourceDictionary Source="Resources/Styles.Misc.xaml" />
             </ResourceDictionary.MergedDictionaries>
 
+            <!-- 2027-01-01（用户要求）：全局隐藏系统虚线焦点框。 -->
+            <Style x:Key="{x:Static SystemParameters.FocusVisualStyleKey}" TargetType="{x:Type Control}">
+                <Setter Property="Template" Value="{x:Null}"/>
+            </Style>
+
             <!-- 文件类型 → 图标/颜色（文件列表按扩展名区分图片/视频/音频/PDF/压缩包/文档/表格/演示/代码/文本/可执行） -->
             <local:FileTypeIconConverter x:Key="FileTypeIcon" />
             <local:PanGroupIconConverter x:Key="PanGroupIcon" />

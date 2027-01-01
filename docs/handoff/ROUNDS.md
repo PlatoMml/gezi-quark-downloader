@@ -4440,3 +4440,23 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **教训**：验证时为了点屏幕外控件曾最大化/还原用户窗口，用户明确不满；以后不再改窗口大小/位置，改用 UIA 直接调用控件或请用户手动。
 **什么没验证**：深色主题；其他七家设置弹窗；隐藏焦点框后纯键盘 Tab 的焦点可见性（选中态白胶囊作为指示）；其他快捷键。
 **下一步**：不再动窗口；等用户确认焦点框/左右键效果；再验证深色主题和其他七家弹窗。
+
+---
+
+## 2027-01-01 第七十八轮：迅雷 refresh_token 保存链路修复 + 全局隐藏焦点框 + 下载中设置页无反馈拦截 + 协议 H1/H2 结论
+
+**用户反馈**：① 设置里改 H1/H2 是否有用，为什么迅雷下载仍显示 H1；② 我的网盘里迅雷有些文件点不进去、不显示文件夹大小；③ 把所有焦点框都隐藏；④ 下载任务进行时点击设置里的按钮为什么还会出现选中态等反馈，应该只提示禁止操作、按钮无任何反馈。
+**根因**：
+1. **迅雷登录过期**：日志 10:41:22 网页 refresh_token 刷新成功后，新 refresh_token 没有完整落盘。`PersistProviderTokenFrom` 只把 `PanToken` 写回配置/账号库，随后 `MirrorXunleiSecret` 用配置里的旧 refresh_token 覆盖账号库；`TokenRenewed` 回调在 `settingsOwns=false` 时也跳过配置保存。旧 refresh_token 被服务端判「已使用」，11:12 起列目录返回空列表、自动续期 HTTP 400、文件夹大小报「迅雷登录已过期」。当前已失效的 refresh_token 无法自动恢复，必须重新网页扫码登录一次。
+2. **焦点框**：`DrivePanTabButton`、`PanThreadSegment`、`SegmentedRadio`、`AppComboBox`、`AppCheckBox` 等样式没有 `FocusVisualStyle={x:Null}`；`PrimaryButton`/`SecondaryButton`/`DangerButton`/`GhostButton` 模板自带 `FocusRing`；`TaskListItem` 有键盘焦点描边；`AppComboBox` 有 2px 聚焦环。
+3. **下载中设置页反馈**：`SettingsGuard` 只覆盖并发/机械盘/代理/转存清理/严格校验/目录/每网盘分段；速度档位、内存写缓冲、主题、链接池、关闭行为、剪贴板、全局限速、磁盘类型未加守卫；且 `BlockSettingsWhenBusy` 在 Click/Checked 之后才回滚，会先出现选中态/勾选态/下拉展开；`RevertSettingControl` 还漏了 `StrictVerifyCheck` 与八段网盘选择器，导致被拦后仍保持选中。
+4. **协议 H1/H2**：设置已发布到 `PanProtocolPolicy`，`FusionDownloader.BuildOptions` 已传 `ProtocolPreference = PanProtocolPolicy.For(job.PanKind)`；夸克日志显示 `[h2] dl-pc-sz.drive.quark.cn 协议识别：HTTP/2`，说明设置生效。迅雷 CDN 主机（`vod17911-a12-vip-lixian.xunlei.com`、`vod0002-o03-vip-lixian.xunlei.com`）用 Python httpx(http2=True) 探测均返回 `403 HTTP/1.1`，日志也显示 `[h1] ... 协议识别：HTTP/1.1（H1 路线）`；迅雷服务器不支持 H2，强制 H2 会自动回退 H1，不是设置没生效。
+**改法**：
+1. `XunleiClient` 新增公开 `WebRefreshToken`/`AppRefreshToken`；`PersistProviderTokenFrom` 把 provider 当前两套 refresh_token 写回 `Settings` 并 `SettingsStore.Save`，`MirrorXunleiSecret` 用新值覆盖账号库；`XunleiArchiveSecret` 支持传入新 refresh_token；`TokenRenewed` 把当前 provider/主账号行视为 settingsOwns，更新配置与账号库，并在日志记录 refresh_token 指纹（不输出原文）。
+2. `App.xaml` 覆盖 `SystemParameters.FocusVisualStyleKey` 为空模板；`DrivePanTabButton`/`PanThreadSegment`/`SegmentedRadio`/`AppComboBox`/`AppComboBoxItem`/`DiskTypeCard`/`AppCheckBox`/`AppRadioButton`/`AppTextBox` 补 `FocusVisualStyle={x:Null}`；移除 `PrimaryButton`/`SecondaryButton`/`DangerButton`/`GhostButton` 的 `FocusRing` 与触发器、`TaskListItem` 的键盘焦点描边、`AppComboBox` 的 `Ring` 聚焦环。
+3. `SettingsPage` 增加 `PreviewMouseLeftButtonDown`/`PreviewKeyDown` 拦截：有任务在跑时，点击/键盘操作任何设置变更控件都在状态变化前拦下，只弹灵动岛提示「有任务正在进行，暂停任务后再改设置」，不出现选中态/勾选态/下拉展开/按下态；滚动条、打开下载目录、重新检测播放器、打开 VLC 下载页保持可用。`SettingsGuard` 补齐所有设置控件的回滚，并给速度档位、内存写缓冲、主题、链接池、关闭行为、剪贴板、全局限速、磁盘类型处理函数补守卫。
+4. 协议 H1/H2 不改强制回退逻辑；结论写入本轮记录。
+**备份**：tag `backup-before-xunlei-refresh-focus-busy-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-xunlei-refresh-focus-busy-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL，新增 `xl.cred_refresh_public`、`xl.cred_web_refresh_public`、`xl.defer_401_refresh_prop`）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `79859a0561341b857170c49381f9fe19`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；部署版启动冒烟 PID 8684 存活 6 秒后已关闭，无残留进程；启动日志显示策略行「迅雷 H2」，迅雷列目录仍因当前 refresh_token 已被服务端判「已使用」而失败（预期，需重新登录）。
+**什么没验证**：用户重新网页扫码登录迅雷后，新 refresh_token 是否保存、自动续期、目录/文件夹大小/取链/续传；真机检查主窗口网盘页签、设置页八段网盘选择器、协议分段、按钮/复选框/下拉框不再出现焦点框；真机下载任务进行时点击设置页速度档位/内存写缓冲/主题/链接池/关闭行为/剪贴板/全局限速/磁盘类型/复选框/下拉框/每网盘分段，确认只出现灵动岛提示且无选中态/勾选态/下拉展开；暂停任务后设置恢复正常；其他七家网盘与八家矩阵；深色主题；打包。
+**下一步**：请用户重新网页扫码登录迅雷一次，再验证目录/文件夹大小/续传；下载中点击设置页控件确认只提示无反馈；检查各页签与设置页焦点框；再跑八家矩阵与打包。

@@ -1301,6 +1301,8 @@ namespace GeZi.SelfTest
                     Check("xl.defer_401_ok", ok, "ok=" + ok + " err=" + xl.LastError);
                     Check("xl.defer_401_flag", xl.CaptchaDeferred);
                     Check("xl.defer_401_token", xl.PanToken == "NEW-TOKEN", xl.PanToken ?? "null");
+                    Check("xl.defer_401_refresh_prop", xl.AppRefreshToken == "NEW-RT",
+                        xl.AppRefreshToken ?? "null");
                     Check("xl.defer_401_callback", renewedAccess == "NEW-TOKEN" && renewedRefresh == "NEW-RT",
                         (renewedAccess ?? "null") + "/" + (renewedRefresh ?? "null"));
                     xl.DeferCaptcha = false;
@@ -1879,6 +1881,8 @@ namespace GeZi.SelfTest
                 var wrt = typeof(XunleiClient).GetField("_webRefreshToken", flags);
                 Check("xl.cred_refresh_wired", rt != null && (string)rt.GetValue(xl) == "RT");
                 Check("xl.cred_web_refresh_wired", wrt != null && (string)wrt.GetValue(xl) == "WRT");
+                Check("xl.cred_refresh_public", xl.AppRefreshToken == "RT", xl.AppRefreshToken ?? "null");
+                Check("xl.cred_web_refresh_public", xl.WebRefreshToken == "WRT", xl.WebRefreshToken ?? "null");
             }
         }
 

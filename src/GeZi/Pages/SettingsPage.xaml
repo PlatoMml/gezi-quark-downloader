@@ -832,7 +832,8 @@
                                                                            VerticalAlignment="Center"/>
                                                             </StackPanel>
                                                         </Button>
-                                                        <Button Click="OnOpenOutDir"
+                                                        <Button x:Name="OpenOutDirBtn"
+                                                                Click="OnOpenOutDir"
                                                                 Grid.Column="2"
                                                                 Style="{StaticResource SecondaryButton}"
                                                                 Margin="8,0,0,0"

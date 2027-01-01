@@ -132,21 +132,38 @@ namespace GeZi
                     string cur = x.PanToken ?? "";
                     if (string.IsNullOrEmpty(cur))
                         return;
-                    bool changed = cur != _settings.XunleiPanToken;
-                    if (changed)
+                    string webRt = x.WebRefreshToken ?? "";
+                    string appRt = x.AppRefreshToken ?? "";
+                    bool changed = false;
+                    if (cur != _settings.XunleiPanToken)
                     {
                         _settings.XunleiPanToken = cur;
-                        SettingsStore.Save(_settings);
+                        changed = true;
                     }
+                    if (!string.IsNullOrEmpty(webRt) && webRt != _settings.XunleiWebRefreshToken)
+                    {
+                        _settings.XunleiWebRefreshToken = webRt;
+                        changed = true;
+                    }
+                    if (!string.IsNullOrEmpty(appRt) && appRt != _settings.XunleiRefreshToken)
+                    {
+                        _settings.XunleiRefreshToken = appRt;
+                        changed = true;
+                    }
+                    if (changed)
+                        SettingsStore.Save(_settings);
                     // 2026-12-30：无论 settings 是否已由 TokenRenewed 回调更新，都要把最新
                     // access_token 写回账号库；否则账号库停在旧值，下次启动仍拿旧 token 校验。
+                    // 2027-01-01：refresh_token 同样必须用 provider 当前值写回；旧版只写
+                    // pan_token，随后用 settings 里的旧 refresh_token 覆盖账号库，导致续期后
+                    // 旧 refresh_token 被服务端判「已使用」而登录过期。
                     try
                     {
-                        MirrorXunleiSecret(cur);
+                        MirrorXunleiSecret(cur, null, webRt, appRt);
                     }
                     catch { /* 账号库同步失败不影响本次刷新；下次轮换或登录会再写。 */ }
                     if (changed)
-                        LogDetail("迅雷 pan_token 已更新，已保存。");
+                        LogDetail("迅雷 pan_token/refresh_token 已更新，已保存。");
                 }
                 else if (kind == PanKind.PikPak)
                 {
@@ -193,20 +210,24 @@ namespace GeZi
         }
 
         /// <summary>迅雷账号库记录：把 access_token、网页/账号两套 refresh_token、设备号一起打包，避免账号库只剩短期 token。</summary>
-        private string XunleiArchiveSecret(string accessToken, string deviceId = null)
+        private string XunleiArchiveSecret(string accessToken, string deviceId = null,
+            string newWebRefresh = null, string newAppRefresh = null)
         {
             if (string.IsNullOrEmpty(accessToken))
                 return "";
             string dev = !string.IsNullOrEmpty(deviceId) ? deviceId : _settings.XunleiWebDeviceId;
-            if (string.IsNullOrEmpty(_settings.XunleiWebRefreshToken)
-                && string.IsNullOrEmpty(_settings.XunleiRefreshToken)
+            string webRt = !string.IsNullOrEmpty(newWebRefresh)
+                ? newWebRefresh : _settings.XunleiWebRefreshToken;
+            string appRt = !string.IsNullOrEmpty(newAppRefresh)
+                ? newAppRefresh : _settings.XunleiRefreshToken;
+            if (string.IsNullOrEmpty(webRt)
+                && string.IsNullOrEmpty(appRt)
                 && string.IsNullOrEmpty(_settings.XunleiWebSub)
                 && string.IsNullOrEmpty(dev)
                 && string.IsNullOrEmpty(_settings.XunleiCaptchaToken))
                 return accessToken;
-            return XunleiProtocol.BuildRecord(accessToken, _settings.XunleiWebRefreshToken,
-                _settings.XunleiWebSub, dev, _settings.XunleiCaptchaToken,
-                _settings.XunleiRefreshToken);
+            return XunleiProtocol.BuildRecord(accessToken, webRt,
+                _settings.XunleiWebSub, dev, _settings.XunleiCaptchaToken, appRt);
         }
 
         /// <summary>把迅雷最新 access_token（必要时连同 refresh_token）写回账号库；传 accountKey 时只写那一行。</summary>
@@ -242,7 +263,7 @@ namespace GeZi
                     // 行读不到时退回主账号写回
                 }
             }
-            string secret = XunleiArchiveSecret(accessToken);
+            string secret = XunleiArchiveSecret(accessToken, null, newWebRefresh, newAppRefresh);
             string key = !string.IsNullOrEmpty(accountKey) ? accountKey : PrimaryKeyOf(PanKind.Xunlei);
             AccountMirror.MirrorSecret(PanKind.Xunlei, key,
                 GeZi.Core.Support.AccountIdentity.Fingerprint(secret, _settings.XunleiWebSub), secret);

@@ -36,14 +36,11 @@
         <Setter Property="Padding" Value="16,8"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Grid>
-                        <!-- 焦点环：默认隐藏，键盘聚焦时才出现（不改变按钮本体几何） -->
-                        <Border x:Name="FocusRing" Margin="-3" CornerRadius="11"
-                                BorderBrush="{DynamicResource BorderBrushStrong}"
-                                BorderThickness="2" Visibility="Collapsed"/>
                         <Border x:Name="Bd"
                                 Background="{TemplateBinding Background}"
                                 CornerRadius="8"
@@ -63,17 +60,6 @@
                             <Setter TargetName="Bd" Property="Background"
                                     Value="{DynamicResource SolidBtnBgBrush}"/>
                             <Setter TargetName="Bd" Property="Opacity" Value="0.72"/>
-                        </Trigger>
-                        <!--
-                            Focus 态：此前完全缺失 —— 用键盘 Tab 走一遍，界面上
-                            没有任何位置提示，这是无障碍硬伤（WCAG 2.4.7）。
-                            做法：用一层 Margin=-3 的外圈 Border 画出"焦点环"。
-                            为什么不改内部 Bd 的 BorderThickness：那会让按钮内容
-                            整体位移 1~2px（出现肉眼可见的抖动）。外圈独立绘制，
-                            按钮本体的几何完全不变。
-                        -->
-                        <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="FocusRing" Property="Visibility" Value="Visible"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Bd" Property="Opacity" Value="0.45"/>
@@ -101,13 +87,11 @@
         <Setter Property="Padding" Value="15,8"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Grid>
-                        <Border x:Name="FocusRing" Margin="-3" CornerRadius="11"
-                                BorderBrush="{DynamicResource BorderBrushStrong}"
-                                BorderThickness="2" Visibility="Collapsed"/>
                         <Border x:Name="Bd"
                                 Background="{TemplateBinding Background}"
                                 BorderBrush="{DynamicResource BorderBrushStrong}"
@@ -128,9 +112,6 @@
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Bd" Property="Background"
                                     Value="{DynamicResource SurfaceSunkenBrush}"/>
-                        </Trigger>
-                        <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="FocusRing" Property="Visibility" Value="Visible"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Bd" Property="Opacity" Value="0.45"/>
@@ -156,13 +137,11 @@
         <Setter Property="Padding" Value="16,8"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Grid>
-                        <Border x:Name="FocusRing" Margin="-3" CornerRadius="11"
-                                BorderBrush="{DynamicResource DangerLightBrush}"
-                                BorderThickness="2" Visibility="Collapsed"/>
                         <Border x:Name="Bd"
                                 Background="{TemplateBinding Background}"
                                 CornerRadius="8"
@@ -178,9 +157,6 @@
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Bd" Property="Opacity" Value="0.75"/>
-                        </Trigger>
-                        <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="FocusRing" Property="Visibility" Value="Visible"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Bd" Property="Opacity" Value="0.45"/>
@@ -200,13 +176,11 @@
         <Setter Property="Padding" Value="10,5"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Grid>
-                        <Border x:Name="FocusRing" Margin="-3" CornerRadius="12"
-                                BorderBrush="{DynamicResource BorderBrushStrong}"
-                                BorderThickness="2" Visibility="Collapsed"/>
                         <Border x:Name="Bd"
                                 Background="{TemplateBinding Background}"
                                 CornerRadius="8"
@@ -224,9 +198,6 @@
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Bd" Property="Background"
                                     Value="{DynamicResource BorderBrushSoft}"/>
-                        </Trigger>
-                        <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="FocusRing" Property="Visibility" Value="Visible"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Bd" Property="Opacity" Value="0.4"/>
@@ -251,6 +222,7 @@
         <Setter Property="Padding" Value="10,5"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <!-- 2026-11-01（用户要求）删掉 FocusRing 描边框：

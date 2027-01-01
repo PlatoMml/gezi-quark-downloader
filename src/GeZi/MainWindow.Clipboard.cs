@@ -137,6 +137,7 @@ namespace GeZi
         {
             // 回填控件时也会触发 Click（走 _applyingSettings 保护，同其它设置项）
             if (_applyingSettings) return;
+            if (BlockSettingsWhenBusy(sender)) return;
             try
             {
                 bool on = _settingsPage.ClipboardAutoParseCheck.IsChecked == true;
