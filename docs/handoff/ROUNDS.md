@@ -4415,3 +4415,15 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1439 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `6f5023a530494046117122eb61dc36ec`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机启动部署版（PID 20652，验证后已关闭，无残留进程），打开解析历史：今天两条迅雷链接 `/s/VP7usjfB`、`/s/VP8xxkNw` 均显示「已失效」，等待 8 秒复检后标签仍在；打开夸克网盘设置弹窗截图确认新样式（说明卡、滚轮白胶囊无竖线、大号 512 + 条 + 默认徽标、协议浅灰底白胶囊、按钮行）。
 **什么没验证**：其他七家失效分享空列表是否也会误判（已核对探活判据，未逐一真机）；深色主题下新弹窗样式；其他七家设置弹窗逐一真机；历史面板滚动/200+ 条；重新登录迅雷/PikPak 后续期；八家矩阵与打包。
 **下一步**：真机看深色主题和其他七家设置弹窗；用户重新登录迅雷/PikPak 后验证续期；再跑八家矩阵与打包。
+
+---
+
+## 2027-01-01 第七十六轮：说明卡文字垂直居中
+
+**用户反馈**：夸克网盘设置弹窗顶部说明卡里的文字偏上，和背景没对齐；另问 H2 的虚线焦点框和左右键移动（明确要求只思考不改）。
+**根因**：`DialogChrome.Tip` 内 `Hint` 行高 19 与 12px 字体，行盒下方留白比上方多；`Tip` 上下 padding 对称 12/12，文字视觉偏上约 2px。
+**改法**：`DialogChrome.Tip` 的 `Padding` 从 `14,12,14,12` 改为 `14,14,14,10`，把文字下移 2px；H2 焦点框与左右键逻辑未改。
+**备份**：tag `backup-before-tip-align-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-tip-align-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1439 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `21704781a51e4137fd3c7cacb289c420`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机启动部署版（PID 19624，验证后已关闭，无残留进程），打开夸克网盘设置弹窗截图并像素测量：说明卡 rows 16-72、文字 rows 37-51，上下各 21px 居中。
+**什么没验证**：深色主题下说明卡；其他七家设置弹窗；H2 虚线焦点框与左右键移动未改（按用户要求只思考）。
+**下一步**：等用户决定是否处理 H2 焦点框/左右键；再验证深色主题和其他七家弹窗。

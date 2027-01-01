@@ -475,7 +475,7 @@ namespace GeZi
                 BorderBrush = Res<Brush>("BorderBrushSoft", Brushes.LightGray),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(14, 12, 14, 12),
+                Padding = new Thickness(14, 14, 14, 10),
                 Margin = new Thickness(0, top, 0, bottom),
             };
         }
