@@ -4649,3 +4649,15 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；构建 exe FileVersion `2.0.0.0`、ProductVersion `2.0.0+d0fd983567c33363ff009117a68da2a5b3272517`；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `5826c7173d3b5aa830ab28dc0f0d6aa6`，部署版 FileVersion `2.0.0.0`，用户 `GeZi.config.xml`/`GeZi.state.json` 部署前后哈希一致未被覆盖；无残留 GeZi 进程。用户配置当前 `UpdateLatestVersion=2.5.0`，按 2.0.0 比较应触发更新提示。
 **什么没验证**：真机启动后是否弹出「发现新版本 v2.5.0」气泡、关于页红点与「检查更新」弹窗/下载更新流程；10 分钟节流期间启动检查是否被跳过（缓存提示不受影响）；未重新打包。
 **下一步**：请用户启动部署版测试更新提示与检查更新；测试完如需恢复 2.5.1 版本号再改回。
+
+---
+
+## 2027-01-01 第九十五轮：修复夸克更新下载未按普通下载顺序（转存→下载→完成后再删转存）
+
+**用户反馈**：夸克更新下载应走普通下载方式：先转存，再下载，下载完毕后才删除转存；只有无法转存（容量不足/转存失败）才使用免转存下载。当前实现没有按这个来。
+**根因**：`MainWindow.UpdateDownload.cs` 旧流程在转存成功但取链失败时立即清理转存副本并回退免转存；`finally` 无论下载成功/失败/取消都清理转存；`LinkRefresher` 在转存副本换链失败时也回退分享直链。结果失败时转存副本被提前删除，且转存成功后仍可能走免转存。
+**改法**：只改 `MainWindow.UpdateDownload.cs`，不动普通下载、清理服务、其他网盘或界面文案。转存成功标记 `transferred`，取链失败保留转存副本并报「获取安装包直链失败」，不回退免转存；只有未登录/中转目录失败/转存失败/容量不足才走免转存；下载完成（含本地已有完整同大小文件）才清理转存，失败/取消保留；`LinkRefresher` 转存成功时只取转存副本直链，不回退分享直链；新增 `_updateSavedFid`/`_updateSavedName`，失败/取消后重试同一安装包时复用已保留的转存副本；`CleanupUpdateTransferAfterDone` 在 `JobState.Completed` 时清理。
+**备份**：tag `backup-before-update-transfer-flow-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-update-transfer-flow-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `69d1ce4dbf051a57a01f9f8fadb84291`，部署版 FileVersion `2.0.0.0`，用户 `GeZi.config.xml`/`GeZi.state.json` 部署前后哈希一致未被覆盖；无残留 GeZi 进程；本次未重新打包。
+**什么没验证**：真机夸克更新下载全链路（转存成功→取链→下载→完成删转存；取链失败保留转存；下载失败/取消保留；重试复用；容量不足/转存失败免转存）；未重新打包。
+**下一步**：请用户启动部署版测试更新窗口「夸克下载」；测试完如需恢复 2.5.1 版本号再改回。
