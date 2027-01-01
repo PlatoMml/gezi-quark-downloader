@@ -262,6 +262,17 @@ namespace GeZi.Providers.Xunlei
                     if (status == "PASS_CODE_ERROR")
                         throw new QuarkApiException("迅雷分享提取码错误。");
 
+                    if (!string.IsNullOrEmpty(status)
+                        && !string.Equals(status, "OK", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // 2027-01-01：失效分享可能 HTTP 200 + files 空数组，不能当空目录解析成功。
+                        string statusText = PanJson.AsString(PanJson.Get(res, "share_status_text")) ?? "";
+                        if (status == "SENSITIVE_RESOURCE")
+                            throw new QuarkApiException("该迅雷分享涉及敏感资源，无法访问。");
+                        throw new QuarkApiException("迅雷分享已失效"
+                            + (string.IsNullOrEmpty(statusText) ? "。" : "：" + statusText));
+                    }
+
                     string pct = PanJson.AsString(PanJson.Get(res, "pass_code_token")) ?? "";
                     if (!string.IsNullOrEmpty(pct))
                         _sharePassCodeTokens[shareRef.ShareId] = pct;
@@ -336,6 +347,26 @@ namespace GeZi.Providers.Xunlei
                     {
                         Status = ShareProbeStatus.Unknown,
                         Reason = "需要提取码才能判断",
+                    };
+                }
+                if (!string.IsNullOrEmpty(status)
+                    && !string.Equals(status, "OK", StringComparison.OrdinalIgnoreCase))
+                {
+                    // 2027-01-01：迅雷失效分享仍可能 HTTP 200 + files 空数组，只有 share_status 非 OK 能区分；
+                    // 旧逻辑把这种响应当成空目录/有效，历史里失效链接不显示「已失效」或复检后标签消失。
+                    string statusText = PanJson.AsString(PanJson.Get(res, "share_status_text")) ?? "";
+                    if (status == "SENSITIVE_RESOURCE")
+                    {
+                        return new ShareProbeResult
+                        {
+                            Status = ShareProbeStatus.Invalid,
+                            Reason = "分享内容涉及敏感资源，无法访问",
+                        };
+                    }
+                    return new ShareProbeResult
+                    {
+                        Status = ShareProbeStatus.Invalid,
+                        Reason = string.IsNullOrEmpty(statusText) ? "链接已失效" : statusText,
                     };
                 }
 

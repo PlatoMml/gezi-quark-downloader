@@ -4401,3 +4401,17 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1437 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `902a2c4a69602513180d49476f3b3ecb`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机启动部署版（PID 7424，验证后已关闭，无残留进程），当前配置迅雷/PikPak 失效、夸克/UC/阿里已登录；用 UIAutomation 选中「我的网盘」后日志出现「已切换到 夸克网盘（复用已登录会话，未重新登录）」「目录加载完成: 本页 6 项」，未出现「浏览我的网盘需要先登录」提示；日志仍有迅雷 401/自动续期失败（当前 refresh_token 失效，预期）。
 **什么没验证**：用户重新登录迅雷/PikPak 后自动续期与目录/取链/续传；UC/阿里/移动/115/天翼作为自动切换目标逐一真机；全部网盘都未登录时仍提示登录；快照存在时自动切换行为；八家矩阵与打包。
 **下一步**：请用户重新登录迅雷（扫码）和 PikPak 一次，验证新 refresh_token 续期成功并落盘；再跑八家切换/续期/目录/续传矩阵与打包。
+
+---
+
+## 2027-01-01 第七十五轮：迅雷失效分享不显示「已失效」修复 + 每网盘设置弹窗美化
+
+**用户反馈**：解析历史第一条「（根目录）· 0 个文件」明明是失效链接却不显示失效；很多其他链接刚打开时闪一下「已失效」又消失；夸克网盘设置弹窗太丑，要更好看。
+**根因**：① 迅雷失效分享仍可能 HTTP 200 + `files` 空数组，只有 `share_status` 非 `OK`（如 `SHARE_STATUS_DELETED`/`SENSITIVE_RESOURCE`）能区分；`XunleiClient.ProbeShareAsync`/`ListShareAsync` 只识别 `PASS_CODE_*`，把空数组当空目录/有效。历史面板先按落盘 `Validity=2` 显示「已失效」，后台复检返回 verdict=1 又把标签收起，所以出现「闪一下失效再消失」。② 每网盘设置弹窗控件层次旧：说明裸文字、滚轮白胶囊带左右竖线、当前值单行小字、协议分段白底细边框加竖线。
+**改法**：
+1. `XunleiClient.ProbeShareAsync`/`ListShareAsync` 检查 `share_status`：非空且非 `OK` 判失效（`SENSITIVE_RESOURCE` 单独提示敏感资源）；`ListShareAsync` 抛明确异常，不再把失效分享解析成空目录；新增自检 `xl.share_status_probe_invalid`/`xl.share_status_list_throws`。
+2. 每网盘设置弹窗：说明改 `DialogChrome.Tip` 浅灰圆角说明卡；连接数滚轮容器加 1px 边框/圆角 14；当前值改大号数字 + 小号「条」+「默认」徽标；协议分段新增 `PanProtocolSegment` 样式（浅灰底容器 + 选中白底胶囊、去掉竖线）；`HorizontalWheelPicker` 白胶囊加 1px 描边并去掉左右竖线；弹窗宽 420→440，底部间距微调。
+**备份**：tag `backup-before-xunlei-share-status-ui-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-xunlei-share-status-ui-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1439 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `6f5023a530494046117122eb61dc36ec`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机启动部署版（PID 20652，验证后已关闭，无残留进程），打开解析历史：今天两条迅雷链接 `/s/VP7usjfB`、`/s/VP8xxkNw` 均显示「已失效」，等待 8 秒复检后标签仍在；打开夸克网盘设置弹窗截图确认新样式（说明卡、滚轮白胶囊无竖线、大号 512 + 条 + 默认徽标、协议浅灰底白胶囊、按钮行）。
+**什么没验证**：其他七家失效分享空列表是否也会误判（已核对探活判据，未逐一真机）；深色主题下新弹窗样式；其他七家设置弹窗逐一真机；历史面板滚动/200+ 条；重新登录迅雷/PikPak 后续期；八家矩阵与打包。
+**下一步**：真机看深色主题和其他七家设置弹窗；用户重新登录迅雷/PikPak 后验证续期；再跑八家矩阵与打包。

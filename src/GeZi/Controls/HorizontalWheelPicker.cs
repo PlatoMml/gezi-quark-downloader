@@ -103,7 +103,8 @@ namespace GeZi.Controls
             {
                 Width = ItemWidth * 1.45,
                 Height = ItemHeight * 1.45,
-                CornerRadius = new CornerRadius(11.5),
+                CornerRadius = new CornerRadius(12),
+                BorderThickness = new Thickness(1),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false,
@@ -228,43 +229,8 @@ namespace GeZi.Controls
 
         private Grid BuildIndicatorLayer()
         {
-            var overlay = new Grid { IsHitTestVisible = false };
-            overlay.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            overlay.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ItemWidth + 12) });
-            overlay.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            var slot = new Grid();
-            slot.Children.Add(new Border
-            {
-                Width = 1.5,
-                Height = 28,
-                CornerRadius = new CornerRadius(1),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-            slot.Children.Add(new Border
-            {
-                Width = 1.5,
-                Height = 28,
-                CornerRadius = new CornerRadius(1),
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-
-            // 两条竖线的颜色与主题一致（Load 后取资源）。
-            foreach (var b in slot.Children)
-            {
-                var line = b as Border;
-                if (line == null) continue;
-                line.Loaded += (s, e) =>
-                {
-                    if (_indicatorBrush != null) line.Background = _indicatorBrush;
-                };
-            }
-
-            Grid.SetColumn(slot, 1);
-            overlay.Children.Add(slot);
-            return overlay;
+            // 2027-01-01：选中项由白底胶囊 + 放大数字表示，不再画左右竖线（旧竖线像输入框光标）。
+            return new Grid { IsHitTestVisible = false };
         }
 
         private void RefreshBrushes()
@@ -276,7 +242,11 @@ namespace GeZi.Controls
                 ?? Brushes.LightGray;
             // 2026-12-26：选中项白底胶囊（像 iOS 滚轮选中条）。
             _surfaceBrush = TryFindResource("SurfaceBrush") as Brush ?? Brushes.White;
-            if (_thumb != null) _thumb.Background = _surfaceBrush;
+            if (_thumb != null)
+            {
+                _thumb.Background = _surfaceBrush;
+                _thumb.BorderBrush = TryFindResource("BorderBrushSoft") as Brush ?? _indicatorBrush;
+            }
 
             // 指示线不是普通 child（在 slot 里），遍历一次给它上色即可。
             foreach (var overlay in Children)

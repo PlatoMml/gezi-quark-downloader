@@ -95,6 +95,7 @@ namespace GeZi.SelfTest
                 Run("pan_contract_aliyun", TestAliyunContract);
                 Run("pan_contract_xunlei", TestXunleiContract);
                 Run("xunlei_own_share_fallback", TestXunleiOwnShareFallback);
+                Run("xunlei_share_status_invalid", TestXunleiShareStatusInvalid);
                 Run("xunlei_credential_wiring", TestXunleiCredentialWiring);
             Run("xunlei_captcha_retry", TestXunleiCaptchaRetry);
             Run("xunlei_captcha_defer", TestXunleiDeferCaptcha);
@@ -1831,6 +1832,33 @@ namespace GeZi.SelfTest
                 Check("xl.restore_other_error_reject",
                     !XunleiClient.IsRestoreOwnError(new QuarkApiException(
                         "迅雷云盘接口返回 HTTP 400：{\"error\":\"other\"}")));
+            }
+        }
+
+        /// <summary>迅雷失效分享 HTTP 200 + files 空数组：share_status 非 OK 必须判失效，不能当空目录。</summary>
+        private static void TestXunleiShareStatusInvalid()
+        {
+            using (var server = new MockHttpServer(req =>
+            {
+                string path = req.Path ?? "";
+                if (path.IndexOf("/drive/v1/share", StringComparison.Ordinal) >= 0)
+                    return new MockHttpServer.MockResponse(
+                        "{\"share_status\":\"SHARE_STATUS_DELETED\",\"share_status_text\":\"分享已失效\",\"files\":[]}");
+                return new MockHttpServer.MockResponse("{\"error\":\"unexpected\"}");
+            }))
+            {
+                using (var xl = new XunleiClient("PANTOK", "CAPTOK", server.BaseUrl, "DEV1"))
+                {
+                    var shareRef = new PanShareRef { Kind = PanKind.Xunlei, ShareId = "DEADSHARE" };
+                    var probe = xl.ProbeShareAsync(shareRef).GetAwaiter().GetResult();
+                    Check("xl.share_status_probe_invalid", probe != null && probe.IsInvalid,
+                        probe == null ? "null" : probe.Status + "/" + probe.Reason);
+
+                    bool listThrew = false;
+                    try { xl.ListShareAsync(shareRef, null).GetAwaiter().GetResult(); }
+                    catch (QuarkApiException) { listThrew = true; }
+                    Check("xl.share_status_list_throws", listThrew);
+                }
             }
         }
 

@@ -557,7 +557,7 @@ namespace GeZi
             };
             // 216 → 240：下拉框下面多了一行辅助说明（helper text），
             // 不加高度的话会把按钮行顶出窗口底部。
-            DialogChrome.StyleWindow(dlg, 420, 268);
+            DialogChrome.StyleWindow(dlg, 440, 268);
             // 白底：现代 modal 的内容区是「一张纸」，不是灰底上再摆一张白卡。
             var surface = TryFindResource("SurfaceBrush") as Brush;
             if (surface != null) dlg.Background = surface;
@@ -567,13 +567,7 @@ namespace GeZi
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 表单
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // 按钮
 
-            var hint = new TextBlock
-            {
-                Text = hintText,
-                FontSize = 12,
-                TextWrapping = TextWrapping.Wrap,
-            };
-            hint.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+            var hint = DialogChrome.Tip(hintText);
             Grid.SetRow(hint, 0);
             root.Children.Add(hint);
 
@@ -583,10 +577,10 @@ namespace GeZi
                     ? SpeedTier.VisiblePresets(Pan115ThreadPresets, _settings.SpeedTier)
                     : SpeedTier.VisiblePresets(ThreadPresets, _settings.SpeedTier);
 
-            var form = new StackPanel { Margin = new Thickness(0, 20, 0, 0) };
+            var form = new StackPanel { Margin = new Thickness(0, 16, 0, 0) };
 
-            // 2026-12-26（用户：「这个窗口的其他内容你也需要改我让它变好看」）：
-            // 按 iOS UIPickerView 的层次：上方标签「连接数」→ 浅灰底滚轮 → 下方居中当前值（粗体）→ 辅助说明。
+            // 2027-01-01：连接数区域改成「标签 + 浅灰滚轮容器 + 大号当前值 + 默认徽标」，
+            // 与协议分段统一成 iOS 设置面板的层次。
             var label = new TextBlock
             {
                 Text = "连接数",
@@ -596,54 +590,86 @@ namespace GeZi
             label.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
             form.Children.Add(label);
 
-            var valueText = new TextBlock
-            {
-                FontSize = 13,
-                FontWeight = FontWeights.SemiBold,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 8, 0, 0),
-            };
-            valueText.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
-
             int def = DefaultThreadsFor(kind);
             int initial = PresetIndexIn(presets, ThreadsFor(kind));
             if (initial < 0) initial = 0;
 
-            // 2026-12-26（用户：「我是让你用那种大厂的横向滚轮选择器的做法不是让你改成另一个」）：
-            // 恢复横向滚轮选择器（iOS UIPickerView / Android NumberPicker 的横向版：选中项居中放大 + 白底胶囊 + 两侧渐隐 + 吸附）。
-            // 外面包一层浅灰圆角容器（像 iOS 滚轮的浅灰底），与弹窗白底区分开。
             var labels = new List<string>(presets.Length);
             foreach (int v in presets) labels.Add(v.ToString());
 
             var wheelHost = new Border
             {
-                CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(4),
-                Margin = new Thickness(0, 6, 0, 0),
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(6),
+                Margin = new Thickness(0, 8, 0, 0),
+                BorderThickness = new Thickness(1),
             };
             wheelHost.SetResourceReference(Border.BackgroundProperty, "SurfaceSunkenBrush");
+            wheelHost.SetResourceReference(Border.BorderBrushProperty, "BorderBrushSoft");
 
             var picker = new GeZi.Controls.HorizontalWheelPicker();
             picker.SetItems(labels, initial);
             wheelHost.Child = picker;
             form.Children.Add(wheelHost);
 
+            var valueRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 10, 0, 0),
+            };
+            var valueNumber = new TextBlock
+            {
+                FontSize = 20,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            valueNumber.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+            var valueUnit = new TextBlock
+            {
+                Text = "条",
+                FontSize = 12,
+                Margin = new Thickness(4, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Bottom,
+            };
+            valueUnit.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+            var defaultBadgeText = new TextBlock { Text = "默认", FontSize = 10.5 };
+            defaultBadgeText.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+            var defaultBadge = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(6, 2, 6, 2),
+                Margin = new Thickness(8, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed,
+                Child = defaultBadgeText,
+            };
+            defaultBadge.SetResourceReference(Border.BackgroundProperty, "SurfaceSunkenBrush");
+            valueRow.Children.Add(valueNumber);
+            valueRow.Children.Add(valueUnit);
+            valueRow.Children.Add(defaultBadge);
+            form.Children.Add(valueRow);
+
             Action syncValueText = () =>
             {
                 int i = picker.SelectedIndex;
-                if (i < 0 || i >= presets.Length) { valueText.Text = ""; return; }
-                valueText.Text = presets[i] + " 条" + (presets[i] == def ? "  ·  默认" : "");
+                if (i < 0 || i >= presets.Length)
+                {
+                    valueNumber.Text = "";
+                    defaultBadge.Visibility = Visibility.Collapsed;
+                    return;
+                }
+                valueNumber.Text = presets[i].ToString();
+                defaultBadge.Visibility = presets[i] == def ? Visibility.Visible : Visibility.Collapsed;
             };
             syncValueText();
-
-            form.Children.Add(valueText);
 
             // 2026-12-05 用户要求：把那句话放成下拉框的辅助说明（helper text）。
             var boxTip = new TextBlock
             {
                 Text = "并非线程越多越快，大多时用默认即可",
                 FontSize = 11.5,
-                Margin = new Thickness(0, 6, 0, 0),
+                Margin = new Thickness(0, 8, 0, 0),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
             };
@@ -655,26 +681,23 @@ namespace GeZi
             {
                 Text = "协议",
                 FontSize = 12,
-                Margin = new Thickness(0, 14, 0, 0),
+                Margin = new Thickness(0, 16, 0, 0),
             };
             protoLabel.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
             form.Children.Add(protoLabel);
 
             var protoHost = new Border
             {
-                CornerRadius = new CornerRadius(8),
-                BorderThickness = new Thickness(1),
-                Height = 34,
-                Margin = new Thickness(0, 6, 0, 0),
+                CornerRadius = new CornerRadius(10),
+                Height = 38,
+                Padding = new Thickness(3),
+                Margin = new Thickness(0, 8, 0, 0),
             };
-            protoHost.SetResourceReference(Border.BorderBrushProperty, "BorderBrushSoft");
-            protoHost.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
+            protoHost.SetResourceReference(Border.BackgroundProperty, "SurfaceSunkenBrush");
 
             var protoGrid = new Grid();
             protoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            protoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
             protoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            protoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
             protoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             int currentProtocol = ReadPerPanProtocol(kind);
@@ -682,7 +705,7 @@ namespace GeZi
             string[] protoNames = { "自动", "H1", "H2" };
             string[] protoTips = { "自动：按服务器自动识别", "H1：强制 HTTP/1.1", "H2：强制 HTTP/2" };
             int[] protoValues = { PanProtocolPolicy.Auto, PanProtocolPolicy.H1, PanProtocolPolicy.H2 };
-            var protoStyle = TryFindResource("PanThreadSegment") as Style;
+            var protoStyle = TryFindResource("PanProtocolSegment") as Style;
             for (int i = 0; i < 3; i++)
             {
                 int value = protoValues[i];
@@ -705,15 +728,8 @@ namespace GeZi
                     if (ReadPerPanProtocol(kind) == value) return;
                     WritePerPanProtocol(kind, value);
                 };
-                Grid.SetColumn(rb, i * 2);
+                Grid.SetColumn(rb, i);
                 protoGrid.Children.Add(rb);
-                if (i < 2)
-                {
-                    var sep = new Border { Margin = new Thickness(0, 7, 0, 7) };
-                    sep.SetResourceReference(Border.BackgroundProperty, "BorderBrushSoft");
-                    Grid.SetColumn(sep, i * 2 + 1);
-                    protoGrid.Children.Add(sep);
-                }
             }
             protoHost.Child = protoGrid;
             form.Children.Add(protoHost);
@@ -771,14 +787,14 @@ namespace GeZi
 
             // 分隔线 + 右对齐按钮：完成是实心主按钮，恢复默认是文字按钮。
             // 2026-12-26（用户：「下方就俩按钮为什么他的背景会占上下这么宽的空间」）：收紧底部间距。
-            var footer = new StackPanel { Margin = new Thickness(0, 14, 0, 0) };
-            var divider = new Border { Height = 1, Margin = new Thickness(0, 0, 0, 10) };
+            var footer = new StackPanel { Margin = new Thickness(0, 16, 0, 0) };
+            var divider = new Border { Height = 1, Margin = new Thickness(0, 0, 0, 12) };
             divider.SetResourceReference(Border.BackgroundProperty, "BorderBrushSoft");
             footer.Children.Add(divider);
 
             var resetBtn = DialogChrome.SecondaryButton("恢复默认");
             resetBtn.ToolTip = "恢复成按这家服务端上限取好的默认值";
-            var okBtn = new Button { Content = "完成", MinWidth = 88 };
+            var okBtn = new Button { Content = "完成", MinWidth = 96 };
             var primaryStyle = TryFindResource("PrimaryButton") as Style;
             if (primaryStyle != null) okBtn.Style = primaryStyle;
             okBtn.Click += (s2, e2) => { dlg.Close(); };
@@ -838,7 +854,7 @@ namespace GeZi
 
             dlg.Content = root;
             // 2026-12-06：按内容取高度 —— 写死 268 会在「完成」下面留一大片空白（用户截图指出）。
-            DialogChrome.FitToContent(dlg, root, 420);
+            DialogChrome.FitToContent(dlg, root, 440);
             dlg.ShowDialog();
         }
 
