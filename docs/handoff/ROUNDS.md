@@ -4575,6 +4575,6 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **根因**：① 切换开始没有作废上一家仍在途的目录请求；② `LoadDirAsync` 的旧请求在 `catch/finally` 没有令牌保护，旧结果/失败可能回填或清掉新列表；③ `ResetNav` 没清 `_curDir`，滚动加载可能从旧目录继续 `RevealNextBatch`；④ `OnDrivePanTabClick` 在 `ResetNav` 之前就 `RefreshDrivePanTabs`，新页签先亮、旧列表还在。
 **改法**：`Browse.Files.cs` 新增 `InvalidateDirLoad`（切网盘/切模式时作废在途请求并复位加载态）；`LoadDirAsync` 的 `catch/finally` 加令牌判断；`ResetNav` 清 `_curDir`、重置目录大小扫描并刷新空态；`LoadMoreItems` 的 `finally` 加令牌保护并在新加载开始时复位 `_dirLoadingMore`；`PanState.cs` 切换开始时调用 `InvalidateDirLoad`，成功路径改为 `ResetNav` → `RefreshDrivePanTabs` → `LoadDirAsync`，失败路径才在 `finally` 刷新页签。
 **备份**：tag `backup-before-pan-switch-flash-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-pan-switch-flash-20270101.bundle`。
-**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `195907cceaa7e630dcd37a1880381724`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；无残留 GeZi 进程。
-**什么没验证**：真机快速连续切换网盘动画（未抢焦点操作窗口）；八家网盘逐家切换；打包（本轮修复后需重新打包）。
-**下一步**：请用户实测快速切换；重新打包 v2.5.1。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `195907cceaa7e630dcd37a1880381724`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；无残留 GeZi 进程；已重新打包 `artifacts/GeZi-v2.5.1-win-x64.zip`（2,949,028 字节，SHA-256 `6a63003ad4b9fd291f975f2a427fc7c7b8c2b1ed3fffc5fde66a84d06e570a79`，包内 exe md5 与部署版一致）。
+**什么没验证**：真机快速连续切换网盘动画（未抢焦点操作窗口）；八家网盘逐家切换；解压新包启动。
+**下一步**：请用户实测快速切换；取新包使用。
