@@ -4427,3 +4427,16 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1439 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `21704781a51e4137fd3c7cacb289c420`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机启动部署版（PID 19624，验证后已关闭，无残留进程），打开夸克网盘设置弹窗截图并像素测量：说明卡 rows 16-72、文字 rows 37-51，上下各 21px 居中。
 **什么没验证**：深色主题下说明卡；其他七家设置弹窗；H2 虚线焦点框与左右键移动未改（按用户要求只思考）。
 **下一步**：等用户决定是否处理 H2 焦点框/左右键；再验证深色主题和其他七家弹窗。
+
+---
+
+## 2027-01-01 第七十七轮：隐藏协议分段焦点框 + 左右键按焦点分流
+
+**用户反馈**：H2 周边有虚线焦点框；按左右键时还有东西在移动；同意隐藏焦点框并修这些问题。
+**根因**：① WPF `RadioButton` 默认 `FocusVisualStyle` 画虚线焦点框；② 弹窗 `PreviewKeyDown` 无条件把左右键交给连接数滚轮；③ `HorizontalWheelPicker` 鼠标点击不抢键盘焦点，点滚轮后焦点仍在协议按钮。
+**改法**：`PanProtocolSegment` 样式设 `FocusVisualStyle="{x:Null}"` 完全隐藏焦点框；`OpenPerPanThreadsDialog` 记录 `protoButtons`，焦点在协议分段时左右键切换协议并聚焦新按钮，不再动滚轮；焦点不在协议分段时保留左右键调连接数；`HorizontalWheelPicker.OnMouseDown` 点击时 `Focus()`，点滚轮后左右键调滚轮。
+**备份**：tag `backup-before-protocol-focus-keys-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-protocol-focus-keys-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1439 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `3b948e135dd3e51e1aa07049bb1c41b5`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；真机：H2 选中无虚线框；H2 按左键切到 H1、连接数不变；点滚轮后按左键连接数变化且协议保持 H1；验证后已把夸克恢复为 512/自动并关闭自己启动的 PID 6880，当前无 GeZi 进程。
+**教训**：验证时为了点屏幕外控件曾最大化/还原用户窗口，用户明确不满；以后不再改窗口大小/位置，改用 UIA 直接调用控件或请用户手动。
+**什么没验证**：深色主题；其他七家设置弹窗；隐藏焦点框后纯键盘 Tab 的焦点可见性（选中态白胶囊作为指示）；其他快捷键。
+**下一步**：不再动窗口；等用户确认焦点框/左右键效果；再验证深色主题和其他七家弹窗。

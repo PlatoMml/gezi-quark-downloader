@@ -495,6 +495,7 @@ namespace GeZi.Controls
             // 触摸不走自己的拖拽：WPF 把触摸提升成鼠标事件时，
             // 一旦这里 CaptureMouse，ScrollViewer 的 Panning（惯性滑动）就失效了。
             if (e.StylusDevice != null) return;
+            Focus();
             StopSnapTicking();
             _idleTimer.Stop();
             _dragStartX = e.GetPosition(_scroll).X;

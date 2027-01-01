@@ -706,6 +706,7 @@ namespace GeZi
             string[] protoTips = { "自动：按服务器自动识别", "H1：强制 HTTP/1.1", "H2：强制 HTTP/2" };
             int[] protoValues = { PanProtocolPolicy.Auto, PanProtocolPolicy.H1, PanProtocolPolicy.H2 };
             var protoStyle = TryFindResource("PanProtocolSegment") as Style;
+            var protoButtons = new List<RadioButton>();
             for (int i = 0; i < 3; i++)
             {
                 int value = protoValues[i];
@@ -730,6 +731,7 @@ namespace GeZi
                 };
                 Grid.SetColumn(rb, i);
                 protoGrid.Children.Add(rb);
+                protoButtons.Add(rb);
             }
             protoHost.Child = protoGrid;
             form.Children.Add(protoHost);
@@ -838,6 +840,30 @@ namespace GeZi
             // 2026-12-26（用户：「一直按着左键或右键切换的速度就会变快」）：按住连发（IsRepeat）直接跳档，不再等 220ms 吸附动画。
             dlg.PreviewKeyDown += (s2, e2) =>
             {
+                if (e2.Key == Key.Left || e2.Key == Key.Right)
+                {
+                    RadioButton focusedProto = null;
+                    foreach (var rb in protoButtons)
+                    {
+                        if (rb.IsKeyboardFocusWithin)
+                        {
+                            focusedProto = rb;
+                            break;
+                        }
+                    }
+                    if (focusedProto != null)
+                    {
+                        int idx = protoButtons.IndexOf(focusedProto);
+                        int next = e2.Key == Key.Left ? idx - 1 : idx + 1;
+                        if (next >= 0 && next < protoButtons.Count)
+                        {
+                            protoButtons[next].IsChecked = true;
+                            protoButtons[next].Focus();
+                        }
+                        e2.Handled = true;
+                        return;
+                    }
+                }
                 int cur = picker.SelectedIndex;
                 if (cur < 0) return;
                 if (e2.Key == Key.Left && cur > 0)
