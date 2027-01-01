@@ -17,7 +17,7 @@ namespace GeZi
         /// <summary>自动续期正在进行中（防重入）。</summary>
         private bool _aliyunAutoRenewing;
 
-        /// <summary>手动「内嵌登录」窗口是否正开着。</summary>
+        /// <summary>手动登录/注册窗口是否正开着（统一互斥，阻止后台自动续期/取码再开 WebView2）。</summary>
         private bool _panWebLoginOpen;
 
         /// <summary>连续失败后的冷却截止时间。</summary>

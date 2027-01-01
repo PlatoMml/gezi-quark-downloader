@@ -4543,3 +4543,15 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `c40bb666e88e5ad8d4d70113aba43aeb`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；无残留 GeZi 进程。反射探针实测 `ShouldCheck`：9 分钟返回 False、11 分钟返回 True；`RecordCheckAttempt` 写入 `UpdateLastCheckTicks` 并落盘成功。
 **什么没验证**：真机断网/限流导致启动检查失败后，10 分钟内重开软件不重复请求（代码路径已核对：记录在请求之前）；手动检查失败后重启的节流；打包。
 **下一步**：请用户实际开关软件观察日志/配置时间；若需要可补更新节流自检。
+
+---
+
+## 2027-01-01 第八十六轮：统一手动登录窗互斥 + 内存写缓冲自动档结论
+
+**用户反馈**：修复登录窗口互斥缺口；另问内存写缓冲选「自动」是否是最适合、不占内存又快的选择。
+**改法**：`MainWindow.LoginMenu.cs` 新增 `ShowLoginWindowWithGuard`，统一用 `try/finally` 置位/复位 `_panWebLoginOpen`；覆盖 `OnUcWebLogin`、`OpenWebLoginForRegister`、`OnQuarkWebLogin`、`OnXunleiAccountLogin`、`OpenProviderWebLogin`。`OpenPasswordLogin` 是原生 WPF 账密小窗、不开 WebView2，保持不包。`MainWindow.AliyunRenew.cs` 注释更新为手动登录/注册窗统一互斥。
+**自动档结论（未改代码）**：自动 = 总预算 128 MB，按实际活跃任务平分，单任务封顶 64 MB、最低 16 MB；单任务/双任务各 64 MB，三任务约 42 MB，四任务 32 MB，八任务 16 MB。是默认平衡档，不是绝对最快；显式 256/512 MB 可提高单任务缓冲但更占内存，512 MB 不建议长期用。
+**备份**：tag `backup-before-login-guard-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-login-guard-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `ae9667e87958471a33513c94f286df1b`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；无残留 GeZi 进程；静态核对 5 个手动登录/注册入口均走统一守卫，账密小窗保持原样。
+**什么没验证**：真机并发（注册阿里/迅雷时后台自动续期/取码是否被挡、关闭后恢复；迅雷短信登录期间后台取码被挡；夸克/UC 登录期间阿里/迅雷续期被挡）；WebView2 子进程数量；打包。
+**下一步**：请用户实测注册/短信登录时不再多开 WebView2；内存写缓冲保持自动即可，长跑再观察。

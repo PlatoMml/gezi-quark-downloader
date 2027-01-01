@@ -184,7 +184,7 @@ namespace GeZi
                 {
                     Owner = this,
                 };
-                win.ShowDialog();
+                ShowLoginWindowWithGuard(win);
             }
             catch (Exception ex)
             {
@@ -347,7 +347,7 @@ namespace GeZi
                     Owner = this,
                     Title = PanUrlParser.DisplayNameOf(kind) + " 注册",
                 };
-                win.ShowDialog();
+                ShowLoginWindowWithGuard(win);
             }
             catch (Exception ex)
             {
@@ -433,7 +433,7 @@ namespace GeZi
                 {
                     Owner = this,
                 };
-                win.ShowDialog();
+                ShowLoginWindowWithGuard(win);
             }
             catch (Exception ex)
             {
@@ -486,7 +486,7 @@ namespace GeZi
                 {
                     Owner = this,
                 };
-                win.ShowDialog();
+                ShowLoginWindowWithGuard(win);
             }
             catch (Exception ex)
             {
@@ -591,6 +591,14 @@ namespace GeZi
             }
         }
 
+        /// <summary>手动登录窗统一互斥：打开期间阻止后台自动续期/取码再开 WebView2。</summary>
+        private bool? ShowLoginWindowWithGuard(Window win)
+        {
+            _panWebLoginOpen = true;
+            try { return win.ShowDialog(); }
+            finally { _panWebLoginOpen = false; }
+        }
+
         /// <summary>provider 通道各家共用的内嵌登录入口（2026-12-22 起 PikPak 也支持内嵌网页登录）。</summary>
         private void OpenProviderWebLogin(PanKind kind, bool newAccount = false)
         {
@@ -677,15 +685,7 @@ namespace GeZi
                     Owner = this,
                 };
                 // 手动登录时自动续期让路：WebView2 user data folder 按网盘固定（profile-aliyun），不可双进程占用。
-                _panWebLoginOpen = true;
-                try
-                {
-                    win.ShowDialog();
-                }
-                finally
-                {
-                    _panWebLoginOpen = false;
-                }
+                ShowLoginWindowWithGuard(win);
             }
             catch (Exception ex)
             {
