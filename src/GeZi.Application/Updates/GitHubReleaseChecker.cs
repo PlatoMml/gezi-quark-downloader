@@ -30,41 +30,138 @@ namespace GeZi.Services
         public const string ReleasesPageUrl =
             "https://github.com/" + RepoOwner + "/" + RepoName + "/releases";
 
+        /// <summary>最新发布页（API 限流/失败时回退读取跳转后的 tag，不消耗匿名 API 配额）。</summary>
+        public const string LatestPageUrl =
+            "https://github.com/" + RepoOwner + "/" + RepoName + "/releases/latest";
+
         /// <summary>GitHub API 要求的 User-Agent。</summary>
         private const string UserAgent = "GeZi-Updater (https://github.com/" + RepoOwner + "/" + RepoName + ")";
 
         private readonly TimeSpan _timeout;
+
+        /// <summary>最近一次查询失败的原因（供上层显示，不再一律说网络不通/仓库地址有变）。</summary>
+        public string LastError { get; private set; }
 
         public GitHubReleaseChecker(TimeSpan? timeout = null)
         {
             _timeout = timeout ?? TimeSpan.FromSeconds(10);
         }
 
-        /// <summary>查最新发布。取不到 / 解析失败 / 版本号不认识时返回 null。</summary>
+        /// <summary>查最新发布。API 失败时回退读取 Releases 最新页的跳转 tag；都失败返回 null。</summary>
         public async Task<GitHubRelease> FindLatestAsync(CancellationToken ct = default(CancellationToken))
         {
-            string json = await GetStringAsync(LatestApiUrl, ct).ConfigureAwait(false);
-            if (string.IsNullOrEmpty(json))
-                return null;
-            return Parse(json);
+            LastError = null;
+
+            FetchResult api = await FetchAsync(LatestApiUrl, "application/vnd.github+json", ct).ConfigureAwait(false);
+            if (api.Status == HttpStatusCode.OK && !string.IsNullOrEmpty(api.Body))
+            {
+                GitHubRelease parsed = Parse(api.Body);
+                if (parsed != null) return parsed;
+                LastError = "GitHub Releases 返回内容无法解析";
+            }
+            else if (api.RateLimited)
+            {
+                LastError = FormatRateLimit(api.RateLimitResetLocal);
+            }
+            else if (!string.IsNullOrEmpty(api.Error))
+            {
+                LastError = "GitHub 接口请求失败：" + api.Error;
+            }
+            else
+            {
+                LastError = "GitHub 接口返回 HTTP " + (int)api.Status;
+            }
+
+            // API 限流/失败时回退到网页：/releases/latest 会 302 到 /releases/tag/vX.Y.Z。
+            FetchResult page = await FetchAsync(LatestPageUrl, "text/html,application/xhtml+xml", ct).ConfigureAwait(false);
+            if (page.Status == HttpStatusCode.OK && page.FinalUri != null)
+            {
+                string tag = ExtractTagFromReleaseUrl(page.FinalUri.ToString());
+                UpdateVersion v;
+                if (!string.IsNullOrEmpty(tag) && UpdateVersion.TryParse(tag, out v) && v != null)
+                {
+                    return new GitHubRelease
+                    {
+                        TagName = tag,
+                        Version = v,
+                        HtmlUrl = page.FinalUri.ToString(),
+                    };
+                }
+                if (string.IsNullOrEmpty(LastError))
+                    LastError = "GitHub Releases 页面无法解析版本号";
+            }
+            else if (!string.IsNullOrEmpty(LastError))
+            {
+                LastError += "；发布页也读取失败";
+            }
+            else if (!string.IsNullOrEmpty(page.Error))
+            {
+                LastError = "GitHub Releases 页面请求失败：" + page.Error;
+            }
+            else
+            {
+                LastError = "GitHub Releases 页面返回 HTTP " + (int)page.Status;
+            }
+            return null;
         }
 
-        /// <summary>GET 一个 URL 并返回响应体；HTTP 非 2xx / 超时 / 网络错误一律返回 null （由上层决定"静默跳过"还是"如实报错"）。</summary>
-        private async Task<string> GetStringAsync(string url, CancellationToken ct)
+        /// <summary>从 /releases/tag/vX.Y.Z 或 /releases/latest 跳转后的地址里取 tag。</summary>
+        internal static string ExtractTagFromReleaseUrl(string url)
         {
+            if (string.IsNullOrEmpty(url)) return null;
+            try
+            {
+                var uri = new Uri(url);
+                string path = uri.AbsolutePath.TrimEnd('/');
+                const string marker = "/releases/tag/";
+                int idx = path.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+                if (idx < 0) return null;
+                string tag = Uri.UnescapeDataString(path.Substring(idx + marker.Length));
+                int slash = tag.IndexOf('/');
+                if (slash >= 0) tag = tag.Substring(0, slash);
+                return string.IsNullOrEmpty(tag) ? null : tag;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static string FormatRateLimit(DateTime? resetLocal)
+        {
+            string when = resetLocal.HasValue
+                ? "，约 " + resetLocal.Value.ToString("HH:mm") + " 后重试"
+                : "，请稍后再试";
+            return "GitHub 接口限流（匿名接口每小时 60 次）" + when;
+        }
+
+        private sealed class FetchResult
+        {
+            public string Body;
+            public Uri FinalUri;
+            public HttpStatusCode Status;
+            public string Error;
+            public bool RateLimited;
+            public DateTime? RateLimitResetLocal;
+        }
+
+        /// <summary>GET 一个 URL，保留 HTTP 状态/限流头/最终跳转地址；失败不抛，写进 Error。</summary>
+        private async Task<FetchResult> FetchAsync(string url, string accept, CancellationToken ct)
+        {
+            var result = new FetchResult();
             var request = (HttpWebRequest)WebRequest.Create(url);
             request.Method = "GET";
             request.UserAgent = UserAgent;
-            request.Accept = "application/vnd.github+json";
+            request.Accept = accept;
             request.Timeout = (int)_timeout.TotalMilliseconds;
             request.ReadWriteTimeout = (int)_timeout.TotalMilliseconds;
+            request.AllowAutoRedirect = true;
             // 与下载器同一套纪律：本机开着代理会拖慢/卡死直连
             request.Proxy = null;
 
             try
             {
-                // 取更新接口返回体失败就向上抛：由 UpdateService 判定为「检查失败、静默」，这里不做降级
-                using (ct.Register(() => { try { request.Abort(); } catch { } }))
+                using (ct.Register(() => { try { request.Abort(); } catch { /* 取消时中止请求，异常不影响返回结果 */ } }))
                 {
                     // 2026-12-27：HttpWebRequest.Timeout 对 GetResponseAsync 不生效（.NET Framework 已知行为），
                     // 直连 GitHub 被丢包时会永远卡住——这里用 Task.WhenAny 加真超时。
@@ -72,22 +169,64 @@ namespace GeZi.Services
                     var done = await Task.WhenAny(getTask, Task.Delay(_timeout, ct)).ConfigureAwait(false);
                     if (done != getTask)
                     {
-                        try { request.Abort(); } catch { /* 超时后中止请求，异常不影响返回 null */ }
-                        return null;
+                        try { request.Abort(); } catch { /* 超时后中止请求，异常不影响返回结果 */ }
+                        result.Error = "请求超时";
+                        return result;
                     }
                     using (var resp = (HttpWebResponse)await getTask.ConfigureAwait(false))
-                    using (var stream = resp.GetResponseStream())
                     {
-                        if (stream == null) return null;
-                        using (var reader = new System.IO.StreamReader(stream, System.Text.Encoding.UTF8))
-                            return await reader.ReadToEndAsync().ConfigureAwait(false);
+                        result.Status = resp.StatusCode;
+                        result.FinalUri = resp.ResponseUri;
+                        using (var stream = resp.GetResponseStream())
+                        {
+                            if (stream != null)
+                            {
+                                using (var reader = new System.IO.StreamReader(stream, System.Text.Encoding.UTF8))
+                                    result.Body = await reader.ReadToEndAsync().ConfigureAwait(false);
+                            }
+                        }
                     }
                 }
             }
-            catch
+            catch (WebException wex)
             {
-                return null;
+                var errResp = wex.Response as HttpWebResponse;
+                if (errResp != null)
+                {
+                    result.Status = errResp.StatusCode;
+                    result.FinalUri = errResp.ResponseUri;
+                    string remaining = errResp.Headers["X-RateLimit-Remaining"];
+                    string reset = errResp.Headers["X-RateLimit-Reset"];
+                    result.RateLimited = errResp.StatusCode == HttpStatusCode.Forbidden && remaining == "0";
+                    long resetSec;
+                    if (result.RateLimited && long.TryParse(reset, out resetSec) && resetSec > 0)
+                    {
+                        try
+                        {
+                            result.RateLimitResetLocal = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+                                .AddSeconds(resetSec).ToLocalTime();
+                        }
+                        catch
+                        {
+                            // 时间戳异常时只显示「请稍后再试」
+                        }
+                    }
+                    result.Error = "HTTP " + (int)errResp.StatusCode + " " + errResp.StatusDescription;
+                }
+                else
+                {
+                    result.Error = wex.Status.ToString();
+                }
             }
+            catch (OperationCanceledException)
+            {
+                result.Error = "已取消";
+            }
+            catch (Exception ex)
+            {
+                result.Error = ex.Message;
+            }
+            return result;
         }
 
         /// <summary>把 GitHub 的 release JSON 解析成 。</summary>

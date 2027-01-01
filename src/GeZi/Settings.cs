@@ -270,8 +270,11 @@ namespace GeZi
         /// <summary>🚨 2026-11-14：上次「迅雷自动续期失败」的时刻（UTC Ticks），0 = 从未失败。</summary>
         public long XunleiRenewFailedTicks { get; set; }
 
-        /// <summary>2026-12-22：用户勾过「此后不再提示」的网盘（PanKind 枚举名）。</summary>
+        /// <summary>2026-12-22：用户勾过「此后不再提示」的网盘（PanKind 枚举名，旧版按网盘记）。</summary>
         public List<string> ThreadRiskWarnSkipped { get; set; } = new List<string>();
+
+        /// <summary>2027-01-01：勾过一次「此后不再提示」后，八家网盘统一不再弹线程风险提示。</summary>
+        public bool ThreadRiskWarnSkippedAll { get; set; }
     }
 
     /// <summary>主窗口「关闭」按钮的行为。</summary>

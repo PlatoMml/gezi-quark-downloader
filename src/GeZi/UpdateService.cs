@@ -134,6 +134,12 @@ namespace GeZi
                 // 🚨
                 var checker = new GitHubReleaseChecker();
                 found = await checker.FindLatestAsync();
+                if (found == null)
+                {
+                    FileLog.Write(GeZi.Core.Support.LogLevel.Detail,
+                        "[更新] 查询最新版本失败: " + (checker.LastError ?? "未知原因"));
+                    return;
+                }
             }
             catch (Exception ex)
             {
@@ -154,7 +160,7 @@ namespace GeZi
             var found = await checker.FindLatestAsync();
             if (found == null)
                 throw new InvalidOperationException(
-                    "无法读取 GitHub Releases（网络不通或仓库地址有变）。");
+                    checker.LastError ?? "无法读取 GitHub Releases（网络不通或仓库地址有变）。");
             return found;
         }
 

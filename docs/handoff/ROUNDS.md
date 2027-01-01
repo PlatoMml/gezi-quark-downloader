@@ -4518,3 +4518,16 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **建议**：① `GetStringAsync` 保留 HTTP 状态/异常类型，403 限流时提示「GitHub 接口限流，约 13:29 后重试」；② API 限流时回退解析 `https://github.com/huaotem-bot/GeZi-downloader/releases/latest` 的跳转 tag，避开匿名 API 限额；③ 是否走系统代理可再评估（当前 `request.Proxy = null` 强制直连）。
 **什么没验证**：13:29 重置后再次点击检查更新；HTML 回退方案未实现；打包。
 **下一步**：等用户确认是否按建议修检查更新的限流提示与 HTML 回退。
+
+---
+
+## 2027-01-01 第八十四轮：检查更新限流回退 + 八网盘线程警告统一 + 内存写缓冲悬浮提示 + 八网盘功能审计
+
+**用户反馈**：① 关于页「检查更新出错：无法读取 GitHub Releases（网络不通或仓库地址有变）」；② 八家网盘任意一家把线程调到默认值以上都弹同一风险提示，文案不带网盘名，勾选「此后不再提示」后八家都不再弹；③ 鼠标悬浮「磁盘缓存/内存写缓冲」标签显示简洁好看的悬浮提示；④ 检测八网盘下载、获取直链、续传、文件收尾是否异常、下载完会不会文件错误。
+**根因**：① 匿名 GitHub API 限额 60 次/小时/IP，当前出口已用尽（403，`X-RateLimit-Remaining: 0`），旧代码把所有失败吞成固定文案；② 旧逻辑只对非夸克弹提示、文案带网盘名、跳过记录按网盘分别保存；③ 标签无 ToolTip；④ 收尾默认 `StrictVerify=false` 只做分片覆盖+长度，严格校验/哈希不符/长度不符仍可能按完成保留文件（2026-12-28「永不判失败」策略的副作用）。
+**改法**：① `GitHubReleaseChecker` 保留 HTTP 状态/限流头/最终跳转地址，新增 `LatestPageUrl` 网页回退（`/releases/latest` 302 到 `/releases/tag/vX.Y.Z` 取 tag），`LastError` 给出限流重置时间或具体失败原因；`UpdateService` 启动检查记日志、手动检查抛真实原因。② `Settings.ThreadRiskWarnSkippedAll` 全局跳过；`MainWindow.Settings.PerPan.cs` 改为 `chosen > def` 八家统一提示，文案去掉网盘名，勾选一次后八家都不再弹；旧配置已有任意跳过记录也视为全局跳过。③ `SettingsPage.xaml` 给「内存写缓冲」标签与滑块加同一句简洁 ToolTip（自动模式总预算 128 MB、单任务最多 64 MB）。④ 只审计未改收尾策略。
+**八网盘审计**：下载/直链/续传/收尾四家老网盘与四家新网盘（移动139/115/天翼/PikPak）在 `PanProviderRegistry`、`CreateProviderFor`/`CreateExtendedPanProvider`、`LinkRoutePolicy`/`ResumeRoutePolicy` 均有分支，SelfTest 覆盖路由与续传守卫；未逐家真机实测。风险：默认快速校验只查覆盖+长度；严格校验哈希/长度不符、`CrossCheckDamaged`、`FusionDownloader` 长度不符、`CompletionAudit` 均只记录/提示而不判失败，存在「任务显示完成但文件内容/长度不对」的路径；`VerifyContentAsync` 的 `HashExpectation` 未设 `ExpectedLength`。
+**备份**：tag `backup-before-update-warn-tooltip-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-update-warn-tooltip-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `210171868f1d0dfcde73c51c93e34e0f`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；无残留 GeZi 进程。检查更新回退在补注释前同一行为构建上实测：API 403 限流时网页回退成功，日志 13:13:56「正在检查更新…」、13:13:58「已是最新版本。」；最终构建仅多一条 catch 注释。
+**什么没验证**：API 与网页同时失败时的具体错误文案；线程警告弹窗真机（用户配置已有旧跳过记录，按新逻辑八家均跳过）；内存写缓冲 ToolTip 真机视觉（用户在用电脑，未抢焦点截图）；八家网盘逐家真机下载/直链/续传/收尾；严格校验/哈希不符/长度不符真机复现；深色主题；打包。
+**下一步**：请用户确认是否把收尾校验改为「哈希/长度不符时明确提示或判失败」（会改变此前「永不判失败」策略）；再安排八家网盘逐家真机下载/直链/续传验证；补更新回退自检。

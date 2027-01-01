@@ -749,18 +749,17 @@ namespace GeZi
                 int chosen = presets[picker.SelectedIndex];
                 int prev = ThreadsFor(kind);
 
-                // 夸克是按连接线性加速的（文件里写明），加连接基本只有收益；
-                if (chosen > def && kind != PanKind.Quark)
+                // 2027-01-01（用户）：八家网盘统一处理；超过默认值就提示，文案不再带网盘名。
+                if (chosen > def)
                 {
-                    // 2026-12-22（用户）：文案改成正常弹窗话术 + 加「此后不再提示」，
-                    // 按网盘分别记住：勾过的网盘不再弹，其它网盘照常弹。
-                    bool skipped = _settings.ThreadRiskWarnSkipped != null
-                        && _settings.ThreadRiskWarnSkipped.Contains(kind.ToString());
+                    bool skipped = _settings.ThreadRiskWarnSkippedAll
+                        || (_settings.ThreadRiskWarnSkipped != null
+                            && _settings.ThreadRiskWarnSkipped.Count > 0);
                     if (!skipped)
                     {
                         bool dontAsk;
                         var warn = AppDialog.ShowWithDontAsk(dlg,
-                            "将「" + name + "」的单文件并发数从 " + def + " 调到 " + chosen + "。\n"
+                            "将单文件并发数从 " + def + " 调到 " + chosen + "。\n"
                             + "并发过高时，网盘可能限速甚至临时封禁，建议保持默认值。",
                             "确认调高并发数",
                             "仍然调高", "保持默认",
@@ -776,10 +775,9 @@ namespace GeZi
                         }
                         if (dontAsk)
                         {
-                            if (_settings.ThreadRiskWarnSkipped == null)
-                                _settings.ThreadRiskWarnSkipped = new List<string>();
-                            if (!_settings.ThreadRiskWarnSkipped.Contains(kind.ToString()))
-                                _settings.ThreadRiskWarnSkipped.Add(kind.ToString());
+                            _settings.ThreadRiskWarnSkippedAll = true;
+                            if (_settings.ThreadRiskWarnSkipped != null)
+                                _settings.ThreadRiskWarnSkipped.Clear();
                             SettingsStore.Save(_settings);
                         }
                     }

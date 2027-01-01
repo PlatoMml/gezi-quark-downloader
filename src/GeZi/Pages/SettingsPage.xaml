@@ -737,7 +737,13 @@
                                                 <StackPanel x:Name="MemBufRow" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"
                                                             HorizontalAlignment="Left">
                                                     <Border CornerRadius="6" Background="{DynamicResource PrimaryLightBrush}"
-                                                            Padding="8,3" VerticalAlignment="Center" Margin="0,0,8,0">
+                                                            Padding="8,3" VerticalAlignment="Center" Margin="0,0,8,0"
+                                                            ToolTipService.ShowDuration="20000"
+                                                            ToolTipService.InitialShowDelay="250">
+                                                        <Border.ToolTip>
+                                                            <TextBlock Text="下载时临时占用的内存缓冲，不是磁盘缓存；自动模式总预算 128 MB，单任务最多 64 MB。"
+                                                                       TextWrapping="Wrap" MaxWidth="260" LineHeight="19"/>
+                                                        </Border.ToolTip>
                                                         <TextBlock Text="内存写缓冲" FontSize="11" FontWeight="SemiBold"
                                                                    VerticalAlignment="Center"
                                                                    Foreground="{DynamicResource PrimaryBrush}"/>
@@ -746,7 +752,7 @@
                                                             Background="{DynamicResource SurfaceSunkenBrush}"
                                                             Padding="3" Height="30"
                                                             HorizontalAlignment="Left"
-                                                            ToolTip="内存写缓冲（临时中转站，不是磁盘缓存）总预算；自动 = 128 MB 按实际活跃任务平分（单任务封顶 64 MB）">
+                                                            ToolTip="下载时临时占用的内存缓冲，不是磁盘缓存；自动模式总预算 128 MB，单任务最多 64 MB。">
                                                         <Grid local:SegmentedSlider.IsEnabled="True"
                                                               local:SegmentedSlider.Thumb="{x:Reference MemBufThumb}">
                                                             <Border x:Name="MemBufThumb" CornerRadius="6"
