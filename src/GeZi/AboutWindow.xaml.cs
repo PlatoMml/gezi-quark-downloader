@@ -58,7 +58,7 @@ namespace GeZi
             try
             {
                 var ver = Assembly.GetExecutingAssembly().GetName().Version;
-                VersionPillText.Text = "v" + (ver != null ? ver.ToString(3) : "2.0.0");
+                VersionPillText.Text = "v" + (ver != null ? ver.ToString(3) : "2.5.1");
             }
             catch
             {

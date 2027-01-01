@@ -4685,3 +4685,14 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：日志确认上一轮修复生效：16:33:48 与 16:34:20 两次夸克更新下载均完成，16:33:50 / 16:34:22 快速校验通过、长度 2,904,959 字节一致；PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `e9e22558d26b56965a56dbb2badf8f9d`，部署版 FileVersion `2.0.0.0`，用户 `GeZi.config.xml`/`GeZi.state.json` 部署前后哈希一致未被覆盖；无残留 GeZi 进程；本次未重新打包。
 **什么没验证**：真机首次打开更新窗口→点「夸克下载」→下载完成后窗口是否始终居中（未抢焦点操作窗口）；取消下载回到说明面板时窗口是否重新居中；八家网盘普通下载回归；未重新打包。
 **下一步**：请用户启动部署版复测更新窗口位置；测试完如需恢复 2.5.1 版本号再改回。
+
+---
+
+## 2027-01-01 第九十八轮：恢复版本号 2.5.1 并重新打包
+
+**用户要求**：将版本号改回并打包。
+**改法**：按第九十四轮降级前的原值恢复：5 个 csproj `<Version>` 2.0.0 → 2.5.1（GeZi / GeZi.Application / GeZi.Core / GeZi.DownloadEngine / GeZi.Providers）；`src/GeZi/packages.lock.json`、`tests/GeZi.SelfTest/packages.lock.json` 项目引用 `[2.0.0, )` → `[2.5.1, )`；`AboutWindow.xaml.cs` 版本回退值 → `2.5.1`。与 `eec3623^` 逐文件比对一致；README/使用手册/RELEASE/package_release.py 原本就是 2.5.1，未改。
+**备份**：tag `backup-before-version-restore-2.5.1-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-version-restore-2.5.1-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；构建 exe FileVersion `2.5.1.0`、ProductVersion `2.5.1+b99aa263f9f8d7cfb92c2e93c7bf1b0d7fdc09f7`；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `8ad9b4aa72c6275d6d9c90e3f2a3ed6a`，部署版 FileVersion `2.5.1.0`，用户 `GeZi.config.xml`/`GeZi.state.json` 部署前后哈希一致未被覆盖；无残留 GeZi 进程；已重新打包 `artifacts/GeZi-v2.5.1-win-x64.zip`（2,950,257 字节，SHA-256 `14301254defeb04661584c65332d47e4d04efbd940080aeaf7a1afed7483b3bc`，zip 内顶层 `GeZi/`，包内 exe md5 与部署版一致）。
+**什么没验证**：解压新包启动冒烟；真机复测更新窗口位置与更新下载全链路（未抢焦点操作窗口）；八家网盘普通下载回归。
+**下一步**：请用户取 `artifacts/GeZi-v2.5.1-win-x64.zip` 使用；如需继续测试更新功能再临时降版本号。
