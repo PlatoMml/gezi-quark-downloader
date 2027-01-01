@@ -226,6 +226,15 @@ namespace GeZi
             UpdateEmptyStates();
         }
 
+        /// <summary>天翼登录 IP 与当前请求 IP 不一致（check ip error）；只对天翼生效。</summary>
+        private bool IsTianyiIpMismatch(Exception ex)
+        {
+            if (ex == null || ShareMode || _panAccount.ActiveKind != PanKind.Tianyi) return false;
+            string msg = ex.Message ?? "";
+            return msg.IndexOf("天翼登录 IP 与当前请求 IP 不一致", StringComparison.Ordinal) >= 0
+                || msg.IndexOf("check ip error", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         /// <summary>作废当前在途的目录加载（切网盘/切模式时用），避免旧网盘结果回填到新网盘。</summary>
         private void InvalidateDirLoad()
         {
@@ -736,6 +745,8 @@ namespace GeZi
                 if (token != _dirLoadToken) return true;
                 // 2026-11-01失败勿只记日志。
                 Log("加载目录失败: " + ex.Message);
+                if (IsTianyiIpMismatch(ex))
+                    RunOnUi(() => ShowIslandNotice("天翼登录 IP 与当前请求 IP 不一致，请查看是否关闭代理"));
                 try
                 {
                     if (keepOnFailure && _files.Count > 0)

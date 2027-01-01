@@ -4590,3 +4590,15 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `2f1d2a0b314e863dcb57a4bd5971a8f7`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；无残留 GeZi 进程；已重新打包 `artifacts/GeZi-v2.5.1-win-x64.zip`（2,949,369 字节，SHA-256 `9e14b6088e8dca5824d240f193a84fc9a731b64298e5874acd8f5571443d3831`，包内 exe md5 与部署版一致）。
 **什么没验证**：真机进子目录→切网盘→切回（未抢焦点操作窗口）；八家网盘逐家切换；登录/登出后目录记忆清空；解压新包启动。
 **下一步**：请用户实测切回目录；取新包使用。
+
+---
+
+## 2027-01-01 第九十轮：天翼登录 IP 不一致时灵动岛提示
+
+**用户反馈**：天翼网盘不显示文件目录；要求出现该问题时灵动岛提示「天翼登录 IP 与当前请求 IP 不一致，请查看是否关闭代理」。
+**根因**：日志 15:06:40 显示天翼返回 `check ip error`：Cookie 绑定 IPv4 登录 IP，当前 API 请求出口为 IPv6；`LoadDirAsync` 只写日志/空态，没有灵动岛提示。
+**改法**：`MainWindow.Browse.Files.cs` 新增 `IsTianyiIpMismatch`（仅 `!ShareMode && ActiveKind == Tianyi` 且异常含「天翼登录 IP 与当前请求 IP 不一致」或 `check ip error`）；`LoadDirAsync` 的 `catch` 命中时 `RunOnUi(() => ShowIslandNotice("天翼登录 IP 与当前请求 IP 不一致，请查看是否关闭代理"))`。只影响天翼，其他七家条件不成立不触发。
+**备份**：tag `backup-before-tianyi-ip-notice-20270101`；bundle `C:/Users/dove/GeZiTest/backup-before-tianyi-ip-notice-20270101.bundle`。
+**验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `f9d59851cfc090fce2454c8aee74e4a1`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；无残留 GeZi 进程。
+**什么没验证**：真机天翼 IP 不一致时灵动岛实际显示（未抢焦点操作窗口）；其他七家不触发（代码条件已核对）；解压新包启动。
+**下一步**：请用户实测天翼切换时灵动岛提示；重新打包 v2.5.1。
