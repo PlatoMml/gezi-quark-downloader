@@ -4555,3 +4555,14 @@ ToolTip 新样式在各处显示效果；阿里设备名额是否不再重复占
 **验收（实测）**：PowerShell Rebuild 0 警告 0 错误；GeZi.SelfTest.exe 末行 SELFTEST_OK（1442 PASS / 0 FAIL）；空 catch 门禁 43/43；部署 deploy.py Release 成功，部署 exe 与构建 exe md5 一致 `ae9667e87958471a33513c94f286df1b`，用户 `GeZi.config.xml`/`GeZi.state.json` 未被覆盖；无残留 GeZi 进程；静态核对 5 个手动登录/注册入口均走统一守卫，账密小窗保持原样。
 **什么没验证**：真机并发（注册阿里/迅雷时后台自动续期/取码是否被挡、关闭后恢复；迅雷短信登录期间后台取码被挡；夸克/UC 登录期间阿里/迅雷续期被挡）；WebView2 子进程数量；打包。
 **下一步**：请用户实测注册/短信登录时不再多开 WebView2；内存写缓冲保持自动即可，长跑再观察。
+
+---
+
+## 2027-01-01 第八十七轮：打包 v2.5.1 并清理旧打包产物
+
+**用户要求**：将新版打包，并删除这次打包目录里的所有旧文件。
+**操作**：清空 `artifacts/` 旧产物（12 个旧目录 + 14 个旧文件，含旧版本 zip、sha256、SHA256SUMS、sbom、旧解压目录与 test 目录）；执行 `python tools/package_release.py --from-build --out artifacts`。
+**产物**：`artifacts/GeZi-v2.5.1-win-x64.zip`（2,948,954 字节，25 个条目，顶层 `GeZi/`），SHA-256 `22fa9558f36dbb186868910cf481d924bcf909790e4180817604148551bd9248`；同目录 `GeZi-v2.5.1-win-x64.zip.sha256`、`SHA256SUMS.txt`、`sbom.json`。包内 `GeZi/GeZi-download.exe` md5 `ae9667e87958471a33513c94f286df1b`，与部署版/构建版一致；包内无 `GeZi.config.xml`/`GeZi.state.json`/`GeZi.log`/`accounts/` 等敏感文件；空 catch 门禁与交接文档一致性检查均通过。
+**验收（实测）**：打包脚本退出码 0；zip 清单/时间戳自检通过（25 项）；zip 顶层仅 `GeZi/`；`artifacts/` 现仅保留本次 4 个新文件。
+**什么没验证**：解压新包后实际启动运行（包内 exe 与已部署 exe 哈希一致，未另起进程）；打包后未再改源码。
+**下一步**：用户可直接取 `artifacts/GeZi-v2.5.1-win-x64.zip` 解压使用。
